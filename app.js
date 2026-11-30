@@ -918,7 +918,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     }</section>
 <section data-debug="raw"><h3>컷 나누기 AI가 쓴 원본</h3>${
       mine.length ? `<p class="hint">이 컷에서 사이트가 바로잡은 것:</p><ul class="debug-list">${mine.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""
-    }${raw ? `<pre class="prompt-preview debug-raw">${esc(raw)}</pre>` : `<p class="hint">원본이 없어. 직접 만든 컷이거나 V6.3 이전에 나눈 컷이야.</p>`}${
+    }${raw ? `<div class="row between"><button class="btn small subtle" type="button" data-copy-raw>전체 복사</button></div><pre class="prompt-preview debug-raw">${esc(raw)}</pre>` : `<p class="hint">원본이 없어. 직접 만든 컷이거나 V6.3 이전에 나눈 컷이야.</p>`}${
       notes.length
         ? `<details class="compact-detail"><summary>지난 컷 나누기에서 바로잡은 상태 전체 · ${notes.length}곳${state.planInfo.model ? ` · ${esc(state.planInfo.model)}` : ""}</summary><ul class="debug-list">${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></details>`
         : ""
@@ -3121,7 +3121,25 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     refresh();
     status();
     refreshAnlas();
-    // Returning users land on the page they were working on; newcomers start at the story.
+    // Returning users land on the page they were working on; newcomers start 
+  document.getElementById("clear-story")?.addEventListener("click", () => {
+    const ta = document.getElementById("story");
+    if (!ta) return;
+    if (!ta.value.trim() || confirm("스토리 칸을 전부 지울까?")) {
+      ta.value = "";
+      ta.dispatchEvent(new Event("input"));
+      toast("스토리를 지웠어.");
+    }
+  });
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-copy-raw]");
+    if (!btn) return;
+    const pre = btn.closest("section")?.querySelector(".debug-raw");
+    if (!pre) return;
+    navigator.clipboard.writeText(pre.textContent || "").then(() => toast("원본 JSON을 복사했어.")).catch(() => toast("복사에 실패했어."));
+  });
+
+at the story.
     setPane(restored ? "page" : "story");
     window.addEventListener("resize", () => !drag && renderCanvas());
   }
