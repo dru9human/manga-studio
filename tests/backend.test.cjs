@@ -64,6 +64,20 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   for (const bad of [{}, { pages: [] }, { pages: [{ panels: [] }] }, { pages: [{ panels: [{ nope: 1 }] }] }, { pages: Array.from({ length: 21 }, () => ({ panels: [{ summary: "x" }] })) }])
     { assert.throws(() => B.validatePlan(bad)); checks++; }
 
+  // ---- answers that bend the format a little are still read
+  const s3 = (o) => B.validatePlan(o).pages.map((p) => p.panels.map((c) => c.summary));
+  eq(s3({ pages: [{ cuts: [{ summary: "a" }, { description: "b" }] }] }), [["a", "b"]], "'cuts' and 'description' are understood");
+  eq(s3({ 페이지: [{ 컷: [{ 장면: "가" }, { 내용: "나" }] }] }), [["가", "나"]], "Korean key names are understood");
+  eq(s3({ panels: [{ summary: "one page" }] }), [["one page"]], "a bare panel list is one page");
+  eq(s3([{ summary: "x", lines: [{ speaker: 1, text: "hi" }], sfx: ["쾅"], tags: ["t"] }, { summary: "y" }]), [["x", "y"]], "a top-level list of panels is one page (lines/sfx are not mistaken for panels)");
+  eq(s3([[{ summary: "p1" }], [{ summary: "p2" }]]), [["p1"], ["p2"]], "a list of panel lists is a list of pages");
+  eq(s3({ pages: [{ page: 1, panels: ["문장 하나", "문장 둘"] }] }), [["문장 하나", "문장 둘"]], "panels given as plain sentences become summaries");
+  eq(s3({ pages: [{ scenes_here: [{ summary: "q" }] }] }), [["q"]], "an unknown list name holding panels is used");
+  const gap = B.validatePlan({ pages: [{ panels: [] }, { panels: [{ summary: "b" }] }, { panels: [{ nope: 1 }] }, { panels: [{ summary: "d" }] }] }, { pages: 4 });
+  eq([gap.pages.map((p) => p.panels[0].summary), gap.warnings.some((w) => w.startsWith("1, 3페이지는 컷이 비어 있어서 뺐어"))], [["b", "d"], true], "empty pages are dropped with a warning instead of failing everything");
+  const none = (() => { try { B.validatePlan({ pages: [{ panels: [] }, { panels: [] }] }); } catch (e) { return e; } })();
+  ok(none.kind === "empty" && /컷이 하나도 없어/.test(none.message), "no panels at all is a clear error");
+
   // ---- Gemini model choice
   const ranked = ["gemini-4.0-flash-preview", "gemini-3.6-flash-lite", "gemini-3.6-flash", "gemini-2.5-pro", "gemini-3.6-flash-001", "text-embedding-004", "gemini-3.6-flash-image", "gemini-3.6-pro"].sort((a, b) => B.rankGeminiModel(b) - B.rankGeminiModel(a));
   eq(ranked.slice(0, 3), ["gemini-3.6-flash", "gemini-3.6-flash-001", "gemini-3.6-flash-lite"], "stable flash first");
@@ -139,6 +153,35 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   ok(/한도/.test(quota.message) && /채팅 AI/.test(quota.message) && !quota.message.includes("g-secret-456"), "quota error points to the chat-AI route");
   script = [response(200, { candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [{ text: "{" }] } }] })];
   ok(/끊겼어/.test((await B.planWithGemini({ story: "s", pages: 1, minCuts: 1, maxCuts: 2 }).catch((x) => x)).message), "cut-off answers are reported");
+  const planOnce = () => B.planWithGemini({ story: "s", pages: 2, minCuts: 1, maxCuts: 2 }).catch((x) => x);
+  calls.length = 0;
+  script = [answer({ pages: [{ panels: [] }, { panels: [] }] }), answer({ pages: [{ panels: [{ summary: "다시 해서 됨" }] }] })];
+  r = await planOnce();
+  eq([calls.length, r.pages[0].panels[0].summary], [2, "다시 해서 됨"], "an answer without panels is retried once");
+  calls.length = 0;
+  script = [answer({ pages: [{ panels: [] }] }), answer({ pages: [] })];
+  let e = await planOnce();
+  ok(calls.length === 2 && e.kind === "empty" && /두 번 다/.test(e.message) && /성적인 장면/.test(e.message) && /기존 작업은 그대로/.test(e.message), `two empty answers are explained: ${e.message}`);
+  for (const [body, words, kind] of [
+    [{ promptFeedback: { blockReason: "PROHIBITED_CONTENT" } }, /스토리 내용 때문에 답을 거절했어 \(PROHIBITED_CONTENT\)/, "blocked"],
+    [{ promptFeedback: { blockReason: "OTHER" } }, /거절했어 \(BLOCKED\)/, "blocked"],
+    [{ candidates: [{ finishReason: "SAFETY", content: { parts: [] } }] }, /거절했어 \(SAFETY\)/, "blocked"],
+    [{ candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [{ text: '{"pa' }] } }] }, /너무 길어서/, "truncated"],
+    [{ candidates: [{ finishReason: "RECITATION" }] }, /RECITATION/, "recitation"],
+    [{ candidates: [] }, /멈췄어 \(NO_ANSWER\)/, "stopped"],
+    [{ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "sorry, I can't" }] } }] }, /JSON 형식이 아니라서/, "broken"],
+  ]) {
+    calls.length = 0;
+    const tries = ["broken", "stopped", "recitation"].includes(kind) ? 2 : 1; // passing glitches get one more try
+    script = Array.from({ length: tries }, () => response(200, body));
+    e = await planOnce();
+    ok(words.test(e.message) && e.kind === kind && calls.length === tries, `Gemini answer ${JSON.stringify(body).slice(0, 60)} → ${e.message} (${calls.length} calls)`);
+  }
+  calls.length = 0;
+  script = [response(200, { candidates: [{ finishReason: "STOP", content: { parts: [{ text: "not json" }] } }] }), answer({ pages: [{ panels: [{ summary: "두 번째에 됨" }] }] })];
+  r = await planOnce();
+  eq([calls.length, r.pages[0].panels[0].summary], [2, "두 번째에 됨"], "a broken answer is retried once");
+
   // ---- picture-based lettering placement
   calls.length = 0;
   script = [answer({ panels: [{ panel: 2, items: [{ item: 1, x: 0.8, y: 0.2, tailX: 0.5, tailY: 0.45, rotation: 0, background: "light" }, { item: 2, x: 1.7, y: -3, tailX: 0.3, tailY: 0.9, rotation: 80, background: "dark" }, { item: 9, x: 0.5, y: 0.5 }, { item: 1, x: 0.1, y: 0.1 }] }, { panel: 5, items: [{ item: 1, x: 0.5, y: 0.5 }] }] })];
@@ -149,5 +192,8 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   const sent = JSON.parse(calls[0].options.body).contents[0].parts;
   ok(sent.length === 3 && sent[2].inline_data.mime_type === "image/jpeg" && sent[2].inline_data.data === "QUJD" && sent[0].text.includes("right to left") && sent[0].text.includes('"text":"안녕"') && !sent[0].text.includes("Panel 3"), "pictures go as inline JPEGs with the item list; panels without a picture are skipped");
   eq(await B.placeTexts({ panels: [{ panel: 1, jpeg: null, items: [] }] }), { panels: [] }, "nothing to place means no request");
+  script = [response(200, { candidates: [{ finishReason: "IMAGE_SAFETY" }] })];
+  e = await B.placeTexts({ panels: [{ panel: 1, jpeg: "QUJD", items: [{ item: 1, kind: "speech", text: "x", speaker: 1 }] }] }).catch((x) => x);
+  ok(/컷 그림 내용 때문에/.test(e.message), "a refused picture says it was the picture");
   console.log(`PASS: ${checks} backend assertions (prompts, parsing, NovelAI request, ZIP, keys, errors).`);
 })().catch((e) => { console.error(e); process.exit(1); });

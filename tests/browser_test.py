@@ -59,7 +59,7 @@ def fake_plan(pages=2, cuts=5):
 
 class Mocks:
     def __init__(self):
-        self.novelai, self.gemini, self.fail_next, self.fonts, self.placements = [], [], [], [], []
+        self.novelai, self.gemini, self.fail_next, self.fonts, self.placements, self.plan_answers = [], [], [], [], [], []
 
     def attach(self, context):
         context.route("https://generativelanguage.googleapis.com/**", self.on_gemini)
@@ -107,7 +107,7 @@ class Mocks:
         if "inline_data" in (req.post_data or ""):
             text = json.dumps(self.placement(json.loads(req.post_data)))
         else:
-            text = json.dumps({"ok": True}) if "Reply with the JSON" in (req.post_data or "") else json.dumps(fake_plan())
+            text = json.dumps({"ok": True}) if "Reply with the JSON" in (req.post_data or "") else json.dumps(self.plan_answers.pop(0) if self.plan_answers else fake_plan())
         body = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": text}]}}]}
         route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
 
@@ -241,6 +241,31 @@ def run_desktop(browser, url, mocks):
     ok("키 있음" in page.inner_text("#gemini-status") and "키 있음" in page.inner_text("#novelai-status"), "key status pills update")
     stored = page.evaluate("localStorage.getItem('manga-studio-keys-v1')")
     ok(GEMINI_KEY in stored and NOVELAI_TOKEN in stored, "keys are remembered on this device when asked")
+
+    # --- long stories: the field shows its length and stops at 60,000 characters instead of losing the end later
+    page.fill("#story", "가" * 25000)
+    ok("25,000 / 60,000자" in page.inner_text("#story-count") and "나눠서" in page.inner_text("#story-count"), f"long stories get a gentle warning: {page.inner_text('#story-count')}")
+    page.fill("#story", "나" * 70000)
+    ok(len(page.input_value("#story")) == 60000 and "꽉 찼어" in page.inner_text("#story-count"), "the field stops at 60,000 characters and says so")
+
+    # --- Gemini answers with no panels (a quiet refusal): retried once, then explained; nothing is replaced
+    page.fill("#story", "바닷가에 사는 무언가가 낚시를 하다가 상어를 만난다. 둘은 친구가 된다.")
+    page.fill("#page-count", "2")
+    before_pages = json.dumps(state(page)["pages"])
+    plan_calls = len([g for g in mocks.gemini if g["body"] and "<story>" in g["body"]])
+    mocks.plan_answers[:] = [{"pages": [{"panels": []}, {"panels": []}]}, {"pages": [{"panels": []}]}]
+    page.click("#ai-plan")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('두 번 다')", timeout=20000)
+    ok("성적인 장면" in page.inner_text("#toast") and "기존 작업은 그대로" in page.inner_text("#toast"), f"empty answers are explained: {page.inner_text('#toast')}")
+    ok(len([g for g in mocks.gemini if g["body"] and "<story>" in g["body"]]) - plan_calls == 2, "the empty answer was retried once")
+    settle(page)
+    ok(json.dumps(state(page)["pages"]) == before_pages, "the current pages are kept")
+    mocks.plan_answers[:] = [{"pages": [{"panels": []}, {"panels": fake_plan(1, 4)["pages"][0]["panels"]}]}]
+    page.click("#ai-plan")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('비어 있어서 뺐어')", timeout=20000)
+    settle(page)
+    ok(len(state(page)["pages"]) == 1 and len(state(page)["pages"][0]) == 4, "a plan whose first page is empty keeps the other pages")
+    page.click("#undo")
 
     # --- one-click: story → panels → layout → pictures (with one simulated busy answer)
     page.evaluate("window.MangaStudioTest = { retryWait: 0.2 }")
@@ -477,6 +502,15 @@ def run_desktop(browser, url, mocks):
     s = state(page)
     ok(len(s["pages"]) == 3 and all(len(p) == 4 for p in s["pages"]), "pasted plan applied")
     ok(len(mocks.gemini) == gemini_calls, "pasting a plan calls no API")
+    page.click("#paste-plan")
+    page.fill("#plan-paste", '{"pages":[{"panels":[]}]}')
+    page.click("#apply-pasted-plan")
+    ok("컷이 하나도 없어" in page.inner_text("#paste-status"), f"an empty pasted plan is explained: {page.inner_text('#paste-status')}")
+    page.fill("#plan-paste", json.dumps({"페이지": [{"컷": ["상어가 나타난다", "둘이 웃는다"]}]}, ensure_ascii=False))
+    page.click("#apply-pasted-plan")
+    settle(page)
+    ok([p["summary"] for p in state(page)["pages"][0]] == ["상어가 나타난다", "둘이 웃는다"], "a pasted plan with Korean keys and plain sentences is applied")
+    page.click("#undo")
     page.click("#paste-plan")
     page.fill("#plan-paste", "{ this is not json")
     page.click("#apply-pasted-plan")

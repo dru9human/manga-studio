@@ -278,24 +278,53 @@ ${story}
     }
   }
   const cleanText = (value, max = 3000) => (typeof value === "string" ? value.trim().slice(0, max) : "");
+  /* Chat AIs do not always keep the exact answer shape, so a few common variations are accepted:
+     other names for the page and panel lists, a bare list of panels, and panels given as plain sentences. */
+  const PAGE_KEYS = ["pages", "page", "페이지"],
+    PANEL_KEYS = ["panels", "cuts", "frames", "panel", "cut", "컷", "컷들"],
+    SUMMARY_KEYS = ["summary", "description", "scene", "content", "요약", "설명", "장면", "내용"],
+    NOT_PANEL_LISTS = ["lines", "sfx", "dialogue", "tags", "characters"];
+  const isObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+  const panelLike = (v) => typeof v === "string" || (isObject(v) && Object.values(v).some((x) => typeof x === "string"));
+  function panelList(page) {
+    if (Array.isArray(page)) return page;
+    if (!isObject(page)) return [];
+    for (const k of PANEL_KEYS) if (Array.isArray(page[k])) return page[k];
+    for (const [k, v] of Object.entries(page))
+      if (!NOT_PANEL_LISTS.includes(k) && Array.isArray(v) && v.length && v.every(panelLike)) return v;
+    return [];
+  }
+  function pageList(plan) {
+    if (Array.isArray(plan)) return plan.every((p) => Array.isArray(p) || isObject(p)) && plan.some((p) => panelList(p).length) ? plan : [plan];
+    if (!isObject(plan)) return [];
+    for (const k of PAGE_KEYS) if (Array.isArray(plan[k])) return plan[k];
+    return PANEL_KEYS.some((k) => Array.isArray(plan[k])) ? [plan] : []; // one page given directly
+  }
+  function planError(message, kind) {
+    const e = new Error(message);
+    e.kind = kind;
+    return e;
+  }
   function validatePlan(plan, expected = {}) {
-    const list = Array.isArray(plan) ? plan : plan?.pages;
-    if (!Array.isArray(list) || !list.length) throw Error("컷 구성에 페이지가 없어. 다시 시도해 줘.");
+    const list = pageList(plan);
+    if (!list.length) throw planError("답에서 페이지 목록을 찾지 못했어. 답이 {\"pages\":[{\"panels\":[...]}]} 모양인지 확인해 줘.", "empty");
     if (list.length > 20) throw Error("페이지가 20장을 넘어. 페이지 수를 줄여 다시 시도해 줘.");
     const warnings = [],
-      pages = [];
+      pages = [],
+      skipped = [];
     list.forEach((page, pi) => {
-      let panels = Array.isArray(page) ? page : page?.panels;
-      if (!Array.isArray(panels) || !panels.length) throw Error(`${pi + 1}페이지에 컷이 없어. 다시 시도해 줘.`);
+      let panels = panelList(page)
+        .map((p) => (typeof p === "string" ? { summary: p } : p))
+        .filter((p) => isObject(p) && (SUMMARY_KEYS.some((k) => cleanText(p[k])) || PANEL_TEXT.some((k) => cleanText(p[k]))));
+      if (!panels.length) return skipped.push(pi + 1);
       if (panels.length > 8) {
         warnings.push(`${pi + 1}페이지가 8컷을 넘어 앞의 8컷만 사용했어.`);
         panels = panels.slice(0, 8);
       }
       pages.push({
         panels: panels.map((p) => {
-          if (!p || typeof p !== "object" || Array.isArray(p) || typeof p.summary !== "string")
-            throw Error("컷 설명 형식이 잘못됐어. 다시 시도해 줘.");
           const c = Object.fromEntries(PANEL_TEXT.map((k) => [k, cleanText(p[k])]));
+          c.summary = cleanText(p[SUMMARY_KEYS.find((k) => cleanText(p[k]))]);
           // Older answers used a single "dialogue" string.
           const rawLines = Array.isArray(p.lines) ? p.lines : cleanText(p.dialogue) ? [{ speaker: 1, text: p.dialogue, tone: "speech" }] : [];
           c.lines = rawLines
@@ -316,6 +345,9 @@ ${story}
         }),
       });
     });
+    if (!pages.length)
+      throw planError("답에 컷이 하나도 없어. 답이 {\"pages\":[{\"panels\":[{\"summary\":...}]}]} 모양인지, 컷 목록이 비어 있지 않은지 확인해 줘.", "empty");
+    if (skipped.length) warnings.push(`${skipped.join(", ")}페이지는 컷이 비어 있어서 뺐어.`);
     if (expected.pages && pages.length !== expected.pages)
       warnings.push(`요청은 ${expected.pages}페이지였는데 ${pages.length}페이지가 왔어. 받은 그대로 적용했어.`);
     return { pages, warnings };
@@ -366,7 +398,18 @@ ${story}
       retryable: status === 429 || status >= 500,
     });
   }
-  async function geminiCall(model, prompt, schema) {
+  /* Why Gemini gave no usable answer, in words. `subject` names what was sent ("스토리", "컷 그림"). */
+  const CONTENT_REASONS = ["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "IMAGE_SAFETY"];
+  function geminiRefusal(reason, subject) {
+    if (reason === "MAX_TOKENS")
+      return new ApiError("Gemini 답이 너무 길어서 중간에 끊겼어. 페이지 수나 최대 컷 수를 줄이거나, 스토리를 나눠서 다시 해 줘. 기존 작업은 그대로야.", { provider: "Gemini", kind: "truncated" });
+    if (reason === "RECITATION")
+      return new ApiError("Gemini가 원문을 그대로 옮기는 답이 된다며 멈췄어 (RECITATION). 다시 시도해 줘. 기존 작업은 그대로야.", { provider: "Gemini", kind: "recitation", retryable: true });
+    if (CONTENT_REASONS.includes(reason) || reason === "BLOCKED")
+      return new ApiError(`Gemini가 ${subject} 내용 때문에 답을 거절했어 (${reason}). 성적인 장면처럼 Gemini가 다루지 않는 부분을 빼고 다시 해 줘. 기존 작업은 그대로야.`, { provider: "Gemini", kind: "blocked" });
+    return new ApiError(`Gemini가 답을 끝까지 쓰지 못하고 멈췄어 (${reason}). 잠시 뒤 다시 시도해 줘. 기존 작업은 그대로야.`, { provider: "Gemini", kind: "stopped", retryable: true });
+  }
+  async function geminiCall(model, prompt, schema, subject = "스토리") {
     const body = {
       // A prompt is plain text, or a list of parts when pictures are attached.
       contents: [{ parts: Array.isArray(prompt) ? prompt : [{ text: prompt }] }],
@@ -380,25 +423,29 @@ ${story}
     );
     if (!res.ok) throw geminiError(res.status, await errorDetail(res));
     const result = await res.json().catch(() => null);
+    const blocked = result?.promptFeedback?.blockReason;
+    if (blocked) throw geminiRefusal(CONTENT_REASONS.includes(blocked) ? blocked : "BLOCKED", subject);
+    const candidate = result?.candidates?.[0];
+    if (!candidate) throw geminiRefusal("NO_ANSWER", subject);
+    const finish = candidate.finishReason || "STOP";
+    if (finish !== "STOP") throw geminiRefusal(finish, subject);
+    const text = (candidate.content?.parts || [])
+      .filter((p) => !p.thought)
+      .map((p) => p.text || "")
+      .join("");
     try {
-      const candidate = result.candidates[0];
-      if ((candidate.finishReason || "STOP") !== "STOP") throw Error("incomplete");
-      const text = candidate.content.parts
-        .filter((p) => !p.thought)
-        .map((p) => p.text || "")
-        .join("");
       return JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
     } catch {
-      throw new ApiError("Gemini 답변이 차단됐거나 중간에 끊겼어. 기존 작업은 그대로야. 컷 수를 줄여 다시 시도해 줘.", { provider: "Gemini" });
+      throw new ApiError("Gemini 답이 JSON 형식이 아니라서 읽지 못했어. 기존 작업은 그대로야. 다시 시도해 줘.", { provider: "Gemini", kind: "broken", retryable: true });
     }
   }
   /* Uses the saved model; if none is saved or it is gone (404), picks the best available one. */
-  async function geminiJson(prompt, schema) {
+  async function geminiJson(prompt, schema, subject) {
     if (!keys.get("gemini")) throw new ApiError("Gemini API 키를 ‘API 연결’에 먼저 넣어 줘.", { provider: "Gemini" });
     let model = keys.get("geminiModel");
     if (model) {
       try {
-        return { data: await geminiCall(model, prompt, schema), model };
+        return { data: await geminiCall(model, prompt, schema, subject), model };
       } catch (e) {
         if (e.status !== 404) throw e;
       }
@@ -406,13 +453,29 @@ ${story}
     const available = await listGeminiModels();
     if (!available.length) throw new ApiError("이 키로 쓸 수 있는 Gemini 모델을 찾지 못했어.", { provider: "Gemini" });
     model = available[0];
-    const data = await geminiCall(model, prompt, schema);
+    const data = await geminiCall(model, prompt, schema, subject);
     keys.set({ geminiModel: model }, !!readStored().gemini);
     return { data, model };
   }
+  /* An answer with no panels at all is usually a quiet refusal (the schema leaves no room for words),
+     sometimes a glitch, like a broken or stopped answer: try once more, then say so plainly. */
+  const RETRY_KINDS = ["empty", "broken", "stopped", "recitation"];
   async function planWithGemini({ story, pages, minCuts, maxCuts, direction, globals, sfxLang }) {
-    const { data, model } = await geminiJson(storyboardPrompt(story, pages, minCuts, maxCuts, direction, globals, { sfxLang }), PLAN_SCHEMA);
-    return { ...validatePlan(data, { pages }), model };
+    const prompt = storyboardPrompt(story, pages, minCuts, maxCuts, direction, globals, { sfxLang });
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const { data, model } = await geminiJson(prompt, PLAN_SCHEMA, "스토리");
+        return { ...validatePlan(data, { pages }), model };
+      } catch (e) {
+        if (RETRY_KINDS.includes(e.kind) && attempt < 2) continue;
+        if (e.kind === "empty")
+          throw new ApiError(
+            "Gemini가 두 번 다 컷이 하나도 없는 빈 답을 보냈어. 스토리 내용 때문에 거절했을 수 있어. 성적인 장면처럼 Gemini가 다루지 않는 부분이 있으면 빼고 다시 해 줘. 그런 장면이 없다면 잠시 뒤 다시 시도해 줘. 기존 작업은 그대로야.",
+            { provider: "Gemini", kind: "empty" },
+          );
+        throw e;
+      }
+    }
   }
   /* Lettering placement by looking at the finished pictures. One request per page:
      panels = [{ panel, jpeg (base64), items: [{ item, kind, text, speaker, w, h }] }]. */
@@ -449,7 +512,7 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     if (!usable.length) return { panels: [] };
     const parts = [{ text: placementPrompt(usable, direction, globals) }];
     for (const p of usable) parts.push({ text: `Panel ${p.panel} picture:` }, { inline_data: { mime_type: "image/jpeg", data: p.jpeg } });
-    const { data, model } = await geminiJson(parts, PLACE_SCHEMA);
+    const { data, model } = await geminiJson(parts, PLACE_SCHEMA, "컷 그림");
     const unit = (v, fallback) => (Number.isFinite(Number(v)) ? Math.max(0, Math.min(1, Number(v))) : fallback);
     const out = [];
     for (const entry of Array.isArray(data?.panels) ? data.panels : []) {
@@ -691,7 +754,7 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     if (!models.length) throw new ApiError("이 키로 쓸 수 있는 Gemini 모델이 없어.", { provider: "Gemini" });
     const saved = keys.get("geminiModel"),
       model = saved && models.includes(saved) ? saved : models[0];
-    const data = await geminiCall(model, 'Reply with the JSON object {"ok":true} and nothing else.', null);
+    const data = await geminiCall(model, 'Reply with the JSON object {"ok":true} and nothing else.', null, "진단 요청");
     return { ok: data?.ok === true || !!data, model, models: models.slice(0, 8) };
   }
 

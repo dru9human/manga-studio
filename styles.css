@@ -286,6 +286,13 @@ input[type="color"] {
 input::placeholder {
   color: #656273;
 }
+.story-count {
+  margin: -9px 0 12px;
+  text-align: right;
+}
+.story-count.warn {
+  color: #f3c3c8;
+}
 .story {
   min-height: 182px !important;
   font-size: 12px;

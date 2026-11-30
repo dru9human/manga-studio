@@ -332,6 +332,7 @@
   }
   function syncBasics() {
     $("story").value = state.story;
+    storyCount();
     $("page-count").value = state.planPages;
     $("min-cut-count").value = state.planMinCuts;
     $("max-cut-count").value = state.planMaxCuts;
@@ -952,6 +953,19 @@ ${story}`;
     state.planMaxCuts = maxCuts;
     return { pages, minCuts, maxCuts };
   }
+  /* Long novels: the field holds 60,000 characters, and one AI planning run makes at most 48 panels. */
+  function storyCount() {
+    const n = $("story").value.length,
+      el = $("story-count");
+    el.classList.toggle("warn", n >= 20000);
+    el.textContent = !n
+      ? ""
+      : n >= 60000
+        ? `${n.toLocaleString()} / 60,000자 · 칸이 꽉 찼어. 뒷부분은 들어가지 않았어. 장면별로 나눠서 넣어 줘.`
+        : n >= 20000
+          ? `${n.toLocaleString()} / 60,000자 · 한 번에 최대 48컷이라 많이 줄어들어. 장면별로 나눠서 하는 게 좋아.`
+          : `${n.toLocaleString()}자`;
+  }
   function confirmReplace(message) {
     return confirm(message + "\n현재 작업은 실행 취소로 되돌릴 수 있어.");
   }
@@ -1403,7 +1417,9 @@ ${story}`;
       }),
     );
     $("story").oninput = () => {
+      if ($("story").value.length > 60000) $("story").value = $("story").value.slice(0, 60000); // same limit as saving
       state.story = $("story").value;
+      storyCount();
       persist();
     };
     for (const id of ["page-count", "min-cut-count", "max-cut-count"])
