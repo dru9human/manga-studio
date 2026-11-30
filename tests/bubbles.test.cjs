@@ -234,4 +234,17 @@ T.drawGroup(ctx2, [T.layout(talk, box, undefined, { style: "pen", ink: "#1a2b6c"
 const strokes = paint.filter((v) => v[0] === "stroke"), fills = paint.filter((v) => v[0] === "fill");
 ok(strokes.some((v) => v[1] === "#1a2b6c" && v[3] === 4.4) && strokes.length === 1 + 3 && fills.some((v) => v[2] === T.PAPER) && fills.filter((v) => v[2] !== T.PAPER).length === 3, "canvas: the same line colour and width, no line for the plain balloon, dark fill for the black one");
 ok(paint.filter((v) => v[0] === "strokeText").length === capGeo.lines.length && paint.some((v) => v[0] === "fillText" && v[2] === "#c81e1e") && paint.some((v) => v[0] === "fillText" && v[2] === T.PAPER), "canvas: caption halo and colour, white words in the black balloon");
-console.log(`PASS: ${checks} lettering assertions (wrapping, shapes, placement, drawing, project model, styles).`);
+// ---- V6.9 effect marks and effects lettered by an AI
+eq(Object.keys(T.SYMBOLS), ["shake", "sweat", "surprise", "note", "anger", "sparkle", "heart", "gloom", "motion", "impact"], "ten effect marks, the four old ones first");
+for (const symbol of Object.keys(T.SYMBOLS))
+  for (const tone of ["dark", "light"]) {
+    const geo = T.layout(T.normalizeItem({ kind: "symbol", symbol, size: 80, tone, x: 0.5, y: 0.5 }), box);
+    ok(geo.shapes.length >= 1 && geo.shapes.every((s) => /^M[-\d.]+ [-\d.]+/.test(s.d) && !/NaN|undefined/.test(s.d) && s.stroke && s.halo && s.haloW > 0) && geo.hw > 0, `mark ${symbol} (${tone}) draws real paths with an edge`);
+  }
+const shiver = T.layout(T.normalizeItem({ kind: "symbol", symbol: "anger", size: 80 }), box), shiverLight = T.layout(T.normalizeItem({ kind: "symbol", symbol: "anger", size: 80, tone: "light" }), box);
+ok(shiver.shapes[0].stroke === T.INK && shiverLight.shapes[0].stroke === T.PAPER, "marks follow the lettering colour like the old ones");
+eq([T.normalizeItem({ kind: "sfx", text: "쾅", ai: true }).ai, T.normalizeItem({ kind: "symbol", symbol: "heart", ai: true }).ai, "ai" in T.normalizeItem({ kind: "speech", text: "x", ai: true }), "ai" in T.normalizeItem({ kind: "sfx", text: "쾅", ai: "yes" }), T.normalizeItem({ kind: "symbol", symbol: "dance" }).symbol],
+  [true, true, false, false, "shake"], "only sound effects and marks carry the AI mark, and only when it is true; unknown marks become a shiver");
+const fromPlanner = T.fromPlan([{ speaker: 1, text: "가자", tone: "speech" }], ["쾅"]);
+ok(!("ai" in fromPlanner[0]) && fromPlanner[1].kind === "sfx" && fromPlanner[1].ai === true, "the planner's sound effects are marked as lettered by an AI; its dialogue is not");
+console.log(`PASS: ${checks} lettering assertions (wrapping, shapes, placement, drawing, project model, styles, effect marks).`);

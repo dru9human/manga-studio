@@ -1634,3 +1634,27 @@ body.text-editing .toast {
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+/* V6.9 cast: personality and reference sheet of a character */
+.cast-nature {
+  min-height: 54px;
+}
+.cast-sheet {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 8px;
+}
+.cast-sheet img {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.cast-sheet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

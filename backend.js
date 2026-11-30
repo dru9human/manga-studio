@@ -336,7 +336,7 @@ Fields of each panel:
     Use [] when the actor has no continuing condition.
   - side: left | center | right | auto, where the actor stands in the picture. Within one scene keep each actor on the same side unless the story moves them (two people talking: one left, one right, every panel). Use auto for a lone actor or when it does not matter.
 - lines: what is said in this panel, in speaking order, at most 3. Each is {speaker, text, tone}. speaker: the cast id of who speaks, 0 for a caption with no speaker. text: natural spoken Korean, at most about 20 characters; split a longer speech into two lines with the same speaker. tone: speech | shout | thought | narration. Use [] when nobody speaks. Lines become speech balloons added by the editor; they are NOT drawn by the image model.
-- sfx: 0 to 2 hand-lettered sound effects or mimetic words for this panel, each 1-4 characters, written in ${sfxLanguage}. Use real onomatopoeia that matches the physical action or feeling (e.g. "꽈악", "스윽", "벌컥", "푸욱", "꽉", "두근"). Do NOT use verbs, nouns, or dialogue words (never "벌려", "삽입", "놀람" etc.). Use [] when the panel is quiet. Do not repeat the same word on every panel.
+- sfx: 0 to 2 hand-lettered sound effects or mimetic words for this panel, each 1-4 characters, written in ${sfxLanguage}. Only real onomatopoeia or mimetic words for what is heard or felt in this very panel: a hit or a fall, a quick movement, water, footsteps, a small click or rustle, a heartbeat, a shiver, a blush, shine, silence. Never verbs, nouns or words from the dialogue (not "놀람", "달린다", "문"). [] when the panel is quiet: better none than a weak one. Do not repeat the same word on every panel.
 - camera: shot size and angle. Inside a scene change the shot size one step at a time (wide shot, medium shot, close-up) and keep looking from the same side; open a new scene with a wider shot.
 - setting: only what is special about this panel's spot inside the scene (e.g. "at the railing"). Do not repeat the scene tags. "" is fine.
 - interaction, composition, mood, common: compact English image tags. common is for anything not covered by the others.
@@ -401,13 +401,29 @@ ${story}
   }
   /* ---- cast, scenes and actors: one cleaning routine for planner answers and for the request builder ---- */
   const positiveInt = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 && Number(v) < 100000 ? Number(v) : 0);
+  /* A character's reference sheet: a picture kept in the project on this device and sent only to NovelAI,
+     with the panels that character is in. Anything that is not a PNG, JPEG or WebP picture is dropped. */
+  function castReference(value) {
+    const image = value && typeof value === "object" ? value.image : null;
+    if (typeof image !== "string" || image.length > 12000000 || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(image)) return null;
+    return { image, width: positiveInt(value.width) || 0, height: positiveInt(value.height) || 0 };
+  }
   function normalizeCast(list) {
     const out = [];
     for (const c of Array.isArray(list) ? list : []) {
       if (!c || typeof c !== "object") continue;
       let id = positiveInt(c.id);
       if (!id || out.some((o) => o.id === id)) id = Math.max(0, ...out.map((o) => o.id)) + 1;
-      out.push({ id, name: cleanText(c.name, 40) || `등장인물 ${id}`, kind: c.kind === "prop" ? "prop" : "character", look: cleanText(c.look, 2000), outfit: cleanText(c.outfit, 1000) });
+      const kind = c.kind === "prop" ? "prop" : "character",
+        entry = { id, name: cleanText(c.name, 40) || `등장인물 ${id}`, kind, look: cleanText(c.look, 2000), outfit: cleanText(c.outfit, 1000) };
+      if (kind === "character") {
+        // what the story writer is told about this character's nature and way of talking (never sent with pictures)
+        const personality = cleanText(c.personality, 1000),
+          reference = castReference(c.reference);
+        if (personality) entry.personality = personality;
+        if (reference) entry.reference = reference;
+      }
+      out.push(entry);
       if (out.length >= MAX_CAST) break;
     }
     return out;
@@ -639,7 +655,8 @@ ${story}
       const taken = mine.some((m) => m.id === c.id),
         id = taken ? Math.max(0, ...mine.map((m) => m.id)) + 1 : c.id,
         owner = taken ? mine.find((m) => m.id === c.id) : null;
-      mine.push({ ...c, id });
+      const { personality, reference, ...plain } = c; // a newcomer from the AI brings no picture or personality
+      mine.push({ ...plain, id });
       map.set(c.id, id);
       claimed.add(id);
       // A plain newcomer is not a correction; a newcomer that reused somebody's number is.
@@ -1155,6 +1172,77 @@ Sound effects (sfx):
 background: "dark" if the picture under the item is dark, otherwise "light" (decides the lettering colour).
 Return ONLY JSON matching the schema, with one entry per panel and one per item.
 ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`;
+  }
+  /* Sound effects and effect marks chosen by looking at the finished pictures. One request per page:
+     panels = [{ panel, jpeg, summary, lines: [text], planned: [word], keep: [{ kind, text, x, y, w, h }] }]. */
+  const MARKS = ["shake", "sweat", "surprise", "anger", "sparkle", "heart", "gloom", "motion", "impact", "note"];
+  const EFFECTS_SCHEMA = plainSchema({
+    panels: {
+      type: "ARRAY",
+      items: plainSchema({
+        panel: INT,
+        sfx: { type: "ARRAY", items: plainSchema({ text: STR, x: NUM, y: NUM, size: pick(["S", "M", "L"]), rotation: NUM, vertical: BOOL, background: pick(["dark", "light"]) }) },
+        marks: { type: "ARRAY", items: plainSchema({ mark: pick(MARKS), x: NUM, y: NUM, size: pick(["S", "M", "L"]), rotation: NUM, background: pick(["dark", "light"]) }) },
+      }),
+    },
+  });
+  function effectsPrompt(panels, sfxLang) {
+    const language = SFX_LANGUAGE[sfxLang] || SFX_LANGUAGE.mix;
+    return `You are the sound-effect artist of a general-audience manga. For each panel picture below, add hand-lettered sound effects and small effect marks that fit what is DRAWN in that picture.
+Coordinates are fractions of that panel picture: x 0 = left edge, 1 = right edge; y 0 = top, 1 = bottom.
+Sound effects (sfx): onomatopoeia or mimetic words written in ${language}, 1 to 4 characters, for what is heard or felt in this very picture: a hit or a fall, a quick movement, water, footsteps, a small click or rustle, a heartbeat, a shiver, a blush, shine, silence. Never a verb, a noun or a word from the dialogue. 0 to 3 per panel: a quiet panel may have none, a loud or busy one more. Words the story planned for a panel ("planned") may be used when the picture fits them. Do not repeat the same word in every panel.
+- size: "L" for hits, crashes and big movement, "M" for ordinary sounds, "S" for soft or background sounds.
+- x, y: the centre, right next to what makes the sound or the movement (the feet for steps, the door that slams, the body that shivers), on background. Never on a face, eyes, or the hands doing the action, and never on top of the items listed as already there (their centre x, y and their size w, h are given as fractions of the picture).
+- rotation: -25 to 25 degrees, following the motion. vertical: true only where a tall narrow space suits top-to-bottom lettering.
+Effect marks (marks): small drawn symbols beside a character, only where the drawn feeling or action calls for one, 0 to 2 per panel:
+shake = trembling lines beside a shivering body or a shaking thing; sweat = drops by the head (nervous, embarrassed, working hard); surprise = shock lines above a head; anger = anger mark by the head; sparkle = shine, joy or something special; heart = affection or delight; gloom = lines hanging over a gloomy head; motion = speed lines behind something moving fast (rotation along the movement); impact = burst lines where something hits; note = humming or cheerfulness.
+- size: "L", "M" or "S". Beside the head or the body, never on the face. rotation: -30 to 30.
+background (both kinds): "dark" if the picture under it is dark, otherwise "light".
+Return ONLY JSON matching the schema, with one entry per panel listed: {"panels":[{"panel":1,"sfx":[{"text":"","x":0.5,"y":0.5,"size":"M","rotation":0,"vertical":false,"background":"light"}],"marks":[{"mark":"shake","x":0.5,"y":0.5,"size":"M","rotation":0,"background":"light"}]}]}
+${panels
+  .map(
+    (p) =>
+      `Panel ${p.panel}: what happens: ${cleanText(p.summary, 300) || "(see the picture)"}; dialogue: ${JSON.stringify((p.lines || []).slice(0, 4))}; planned: ${JSON.stringify(p.planned || [])}; already there: ${JSON.stringify(p.keep || [])}`,
+  )
+  .join("\n")}`;
+  }
+  async function effectsWithAI({ panels, sfxLang, ai = plannerId() }) {
+    const usable = (panels || []).filter((p) => p.jpeg);
+    if (!usable.length) return { panels: [] };
+    const parts = [{ text: effectsPrompt(usable, sfxLang) }];
+    for (const p of usable) parts.push({ text: `Panel ${p.panel} picture:` }, { inline_data: { mime_type: "image/jpeg", data: p.jpeg } });
+    const { data, model } = await aiJson(parts, EFFECTS_SCHEMA, "컷 그림", ai);
+    // A missing coordinate (null, "") is no place at all, not the corner 0.
+    const unit = (v) => ((typeof v === "number" || (typeof v === "string" && v.trim())) && Number.isFinite(Number(v)) ? Math.max(0.04, Math.min(0.96, Number(v))) : null),
+      size = (v) => (["S", "M", "L"].includes(v) ? v : "M"),
+      dialogue = new Set(usable.flatMap((p) => (p.lines || []).map((l) => String(l).replace(/\s+/g, "")))),
+      out = [];
+    for (const entry of Array.isArray(data?.panels) ? data.panels : []) {
+      const source = usable.find((p) => p.panel === Number(entry?.panel));
+      if (!source || out.some((o) => o.panel === source.panel)) continue;
+      const sfx = [],
+        marks = [];
+      for (const raw of Array.isArray(entry.sfx) ? entry.sfx : []) {
+        const words = cleanText(raw?.text, 12).split(/\s+/).filter(Boolean),
+          // "두근 두근" is one sound written twice; "이건 문장이야" is a phrase
+          text = words.length > 1 && words.every((w) => w === words[0]) ? words.join("") : words.length === 1 ? words[0] : "",
+          x = unit(raw?.x),
+          y = unit(raw?.y);
+        // A sound is a short word with letters in it; a phrase or a line of the dialogue is not.
+        if (!text || [...text].length > 5 || !/[\p{L}]/u.test(text) || dialogue.has(text) || x == null || y == null) continue;
+        sfx.push({ text, x, y, size: size(raw.size), rotation: Math.max(-25, Math.min(25, Number(raw.rotation) || 0)), vertical: raw.vertical === true, background: raw.background === "dark" ? "dark" : "light" });
+        if (sfx.length >= 3) break;
+      }
+      for (const raw of Array.isArray(entry.marks) ? entry.marks : []) {
+        const x = unit(raw?.x),
+          y = unit(raw?.y);
+        if (!MARKS.includes(raw?.mark) || x == null || y == null) continue;
+        marks.push({ mark: raw.mark, x, y, size: size(raw.size), rotation: Math.max(-30, Math.min(30, Number(raw.rotation) || 0)), background: raw.background === "dark" ? "dark" : "light" });
+        if (marks.length >= 3) break;
+      }
+      out.push({ panel: source.panel, sfx, marks });
+    }
+    return { panels: out, model };
   }
   async function placeTexts({ panels, direction, globals, ai = plannerId() }) {
     const usable = (panels || []).filter((p) => p.jpeg && p.items?.length);
@@ -1961,10 +2049,11 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     const list = normalizeCast(cast).filter((c) => c.name);
     if (!list.length) return "";
     const one = (c) => {
-      const look = [c.look, c.outfit].map((t) => String(t || "").trim()).filter(Boolean).join(", ");
-      return `- ${c.name}${c.kind === "prop" ? " (소품)" : ""}${look ? `: ${look}` : ""}`;
+      const look = [c.look, c.outfit].map((t) => String(t || "").trim()).filter(Boolean).join(", "),
+        nature = String(c.personality || "").replace(/\s*\n\s*/g, " ").trim();
+      return `- ${c.name}${c.kind === "prop" ? " (소품)" : ""}${look ? `: ${look}` : ""}${nature ? `\n  성격·말투: ${nature}` : ""}`;
     };
-    return `이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서):\n${list.map(one).join("\n")}\n`;
+    return `이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서, 성격과 말투는 그대로 살려서):\n${list.map(one).join("\n")}\n`;
   }
   /* One block per scene of a plot written in PLOT_FORMAT; a plot in another shape is one block.
      Scene heads may come with markdown (**1. …**, ### 1. …) or as "장면 1:"; a time like 12:30 is not a head. */
@@ -2077,6 +2166,9 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     generateImage,
     writePlot,
     readChat,
+    effectsWithAI,
+    effectsPrompt,
+    MARKS,
     revisePlot,
     writeScene,
     plotScenes,

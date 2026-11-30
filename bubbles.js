@@ -17,7 +17,18 @@
   const BALLOONS = ["speech", "shout", "thought", "narration", "inner"];
   const KINDS = [...BALLOONS, "caption", "sfx", "symbol"];
   const TAILED = ["speech", "shout", "thought", "inner"];
-  const SYMBOLS = { shake: "떨림", sweat: "땀", surprise: "놀람", note: "음표" };
+  const SYMBOLS = {
+    shake: "떨림",
+    sweat: "땀",
+    surprise: "놀람",
+    note: "음표",
+    anger: "화남",
+    sparkle: "반짝",
+    heart: "하트",
+    gloom: "침울",
+    motion: "속도선",
+    impact: "충격",
+  };
   const DEFAULT_SIZE = { speech: 24, shout: 28, thought: 23, narration: 21, inner: 22, caption: 25, sfx: 36, symbol: 64 };
   const INK = "#151518",
     PAPER = "#ffffff";
@@ -137,6 +148,8 @@
       manual: raw?.manual === true,
     };
     if (kind === "symbol") item.symbol = SYMBOLS[raw?.symbol] ? raw.symbol : "shake";
+    // Effects lettered by an AI (the planner, or the picture pass) until the user edits or moves them.
+    if ((kind === "sfx" || kind === "symbol") && raw?.ai === true) item.ai = true;
     // Lettering without a balloon may have a colour of its own (red words with a white edge, say).
     if (kind === "caption") item.color = isHex(raw?.color) ? raw.color.toLowerCase() : "";
     return item;
@@ -165,7 +178,7 @@
     }
     for (const word of Array.isArray(sfx) ? sfx.slice(0, 3) : []) {
       const text = String(word ?? "").trim();
-      if (text) items.push(newItem("sfx", text.slice(0, 16)));
+      if (text) items.push(newItem("sfx", text.slice(0, 16), { ai: true }));
     }
     return items;
   }
@@ -394,6 +407,44 @@
           haloW: sw * 2,
         },
       ];
+    if (item.symbol === "anger")
+      // the cross of four bent strokes drawn by an angry head
+      return [
+        [1, 1],
+        [1, -1],
+        [-1, 1],
+        [-1, -1],
+      ].map(([sx, sy]) => ({ ...line, sw: sw * 1.25, d: `M${r(sx * 0.12)} ${r(sy * 0.52)}Q${r(sx * 0.13)} ${r(sy * 0.13)} ${r(sx * 0.52)} ${r(sy * 0.12)}` }));
+    if (item.symbol === "sparkle") {
+      const star = (x, y, k) =>
+        `M${r(x)} ${r(y - 0.55 * k)}Q${r(x + 0.07 * k)} ${r(y - 0.07 * k)} ${r(x + 0.55 * k)} ${r(y)}Q${r(x + 0.07 * k)} ${r(y + 0.07 * k)} ${r(x)} ${r(y + 0.55 * k)}Q${r(x - 0.07 * k)} ${r(y + 0.07 * k)} ${r(x - 0.55 * k)} ${r(y)}Q${r(x - 0.07 * k)} ${r(y - 0.07 * k)} ${r(x)} ${r(y - 0.55 * k)}Z`;
+      return [star(-0.08, 0.06, 0.9), star(0.42, -0.4, 0.36)].map((d) => ({ d, fill: halo, stroke: ink, sw: sw * 0.8, halo, haloW: sw * 2.2 }));
+    }
+    if (item.symbol === "heart")
+      return [
+        {
+          d: `M0 ${r(0.46)}C${r(-0.62)} ${r(0.06)} ${r(-0.48)} ${r(-0.52)} 0 ${r(-0.2)}C${r(0.48)} ${r(-0.52)} ${r(0.62)} ${r(0.06)} 0 ${r(0.46)}Z`,
+          fill: halo,
+          stroke: ink,
+          sw: sw * 0.9,
+          halo,
+          haloW: sw * 2.2,
+        },
+      ];
+    if (item.symbol === "gloom")
+      // lines hanging over a gloomy head
+      return [-0.42, -0.21, 0, 0.21, 0.42].map((x, i) => ({ ...line, sw: sw * 0.75, d: `M${r(x)} ${r(-0.55)}L${r(x)} ${r([0.1, 0.38, 0.5, 0.3, 0.05][i])}` }));
+    if (item.symbol === "motion")
+      // speed lines; the item's rotation turns them along the movement
+      return [-0.3, -0.1, 0.1, 0.3].map((y, i) => ({ ...line, sw: sw * 0.8, d: `M${r([-0.6, -0.35, -0.55, -0.2][i])} ${r(y)}L${r([0.55, 0.62, 0.4, 0.6][i])} ${r(y)}` }));
+    if (item.symbol === "impact")
+      // a burst of short lines where something hits
+      return Array.from({ length: 8 }, (_, i) => {
+        const a = (i * Math.PI) / 4 + Math.PI / 8,
+          from = 0.2,
+          to = i % 2 ? 0.46 : 0.62;
+        return { ...line, d: `M${r(from * Math.cos(a))} ${r(from * Math.sin(a))}L${r(to * Math.cos(a))} ${r(to * Math.sin(a))}` };
+      });
     // shake: three wobbly strokes, like a shiver drawn beside a character
     return [-0.3, 0, 0.3].map((x, i) => {
       const top = -0.46 + (i === 1 ? -0.06 : 0.04),

@@ -83,6 +83,7 @@ class Mocks:
         self.novelai, self.gemini, self.fail_next, self.fonts, self.placements, self.plan_answers = [], [], [], [], [], []
         self.anlas, self.cast_requests, self.grok = 10234, [], []
         self.writer, self.writer_script = [], []  # NovelAI text API: requests seen, and per-request answers to force (None = normal)
+        self.effect_requests = []  # the picture pass for sound effects and marks
 
     def attach(self, context):
         context.route("https://generativelanguage.googleapis.com/**", self.on_gemini)
@@ -97,9 +98,22 @@ class Mocks:
         self.fonts.append(route.request.url)
         route.fulfill(status=200, content_type="text/css", headers={"Access-Control-Allow-Origin": "*"}, body="/* test */")
 
+    def effects(self, parts):
+        """Stand-in for the vision model asked for sound effects and marks: a loud word and a shiver per panel,
+        plus a phrase and an unknown mark that the site has to drop."""
+        listed = [int(line[6:line.index(":")]) for line in parts[0]["text"].splitlines() if line.startswith("Panel ") and ": what happens:" in line]
+        self.effect_requests.append({"prompt": parts[0]["text"], "pictures": [p["inline_data"] for p in parts if "inline_data" in p], "panels": listed})
+        return {"panels": [{"panel": n,
+                            "sfx": [{"text": "쾅", "x": 0.7, "y": 0.75, "size": "L", "rotation": -12, "vertical": False, "background": "dark"},
+                                    {"text": "이건 문장이라서 빠져", "x": 0.5, "y": 0.5, "size": "M", "rotation": 0, "vertical": False, "background": "light"}],
+                            "marks": [{"mark": "shake", "x": 0.2, "y": 0.4, "size": "M", "rotation": 4, "background": "light"},
+                                      {"mark": "dance", "x": 0.5, "y": 0.5, "size": "M", "rotation": 0, "background": "light"}]} for n in listed]}
+
     def placement(self, request):
         """Stand-in for the vision model: balloons along the top, sound effects bottom-left on 'dark' art."""
         parts = request["contents"][0]["parts"]
+        if "sound-effect artist" in parts[0]["text"]:
+            return self.effects(parts)
         pictures = [part["inline_data"] for part in parts if "inline_data" in part]
         listed = {}
         for line in parts[0]["text"].splitlines():
@@ -865,6 +879,60 @@ def run_desktop(browser, url, mocks):
     page.click("#mode-view")
     ok(not page.locator("#text-editor").is_visible() and not page.evaluate("document.body.classList.contains('text-editing')"), "leaving lettering mode closes the editor")
 
+    # --- V6.9: sound effects and marks chosen by looking at the pictures; what an AI lettered is replaced, the rest stays
+    page.click("#mode-text")
+    fx_auto = lambda t: t["kind"] in ("sfx", "symbol") and t.get("ai") is True and not t["manual"]
+    before_fx = state(page)["pages"][0]
+    auto_ids = [t["id"] for p in before_fx for t in p["texts"] if fx_auto(t)]
+    kept_ids = [t["id"] for p in before_fx for t in p["texts"] if not fx_auto(t)]
+    pictured = [ci for ci, p in enumerate(before_fx) if p.get("image")]
+    ok(auto_ids and any(t["kind"] == "sfx" and t.get("ai") for p in before_fx for t in p["texts"]), "the planner's sound effects are marked as lettered by an AI")
+    mocks.effect_requests.clear()
+    page.evaluate("document.querySelector('#toast').textContent = ''")
+    page.click("#effects-page")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('그림에 맞춰 넣었어')", timeout=20000)
+    settle(page)
+    seen = mocks.effect_requests[-1] if mocks.effect_requests else {"pictures": [], "prompt": "", "panels": []}
+    ok(len(mocks.effect_requests) == 1 and len(seen["pictures"]) == len(pictured) and seen["panels"] == [ci + 1 for ci in pictured], "one picture-reading request for the page, with every drawn panel")
+    ok("general-audience manga" in seen["prompt"] and "Japanese kana for physical sounds" in seen["prompt"] and '"저기, 이제 돌아가자~"' in seen["prompt"] and 'planned: ["ざっ"]' in seen["prompt"],
+       "the prompt carries the sound-effect language, the dialogue to avoid, and the planner's words as suggestions")
+    after_fx = state(page)["pages"][0]
+    texts_after = [t for p in after_fx for t in p["texts"]]
+    new_sfx = [t for t in texts_after if t["kind"] == "sfx" and t.get("ai") and t["text"] == "쾅"]
+    new_marks = [t for t in texts_after if t["kind"] == "symbol" and t.get("ai") and t["symbol"] == "shake"]
+    ok(not any(t["id"] in auto_ids for t in texts_after) and all(any(t["id"] == k for t in texts_after) for k in kept_ids), "AI-lettered effects are replaced; balloons and the user's lettering stay")
+    ok(len(new_sfx) == len(pictured) == len(new_marks) and all(t["rot"] == -12 and t["tone"] == "light" and 22 <= t["size"] <= 96 and t["placed"] for t in new_sfx)
+       and all(36 <= t["size"] <= 130 and t["rot"] == 4 for t in new_marks) and not any("문장" in t["text"] for t in texts_after) and not any(t.get("symbol") == "dance" for t in texts_after),
+       "each drawn panel gets the word and the mark as answered, sized for the panel; a phrase and an unknown mark are dropped")
+    ok(f"효과음 {len(pictured)}개와 효과 {len(pictured)}개를 그림에 맞춰 넣었어 (전에 AI가 넣은 {len(auto_ids)}개는 바꿨어)" in page.inner_text("#toast"), f"the toast says what changed: {page.inner_text('#toast')}")
+    page.click("#undo")
+    ok([t["id"] for p in state_now(page)["pages"][0] for t in p["texts"]] == [t["id"] for p in before_fx for t in p["texts"]], "one undo puts every panel's lettering back")
+    page.click("#redo")
+    mine = new_sfx[0]
+    if page.locator("#text-editor").is_visible():
+        page.click("#text-done")  # the editor of an earlier selection would sit over the panel
+    page.mouse.click(*centre_of(f"#page-svg [data-text='{mine['id']}'] tspan"))
+    ok(page.inner_text("#text-editor-title") == "효과음 · 손글씨", "clicking an AI sound effect opens its editor")
+    page.fill("#text-content", "쿵")
+    page.click("#text-done")
+    settle(page)
+    page.click("#effects-page")
+    page.wait_for_function("document.querySelectorAll('#busy-status[hidden]').length === 1", timeout=20000)
+    settle(page)
+    again = [t for p in state(page)["pages"][0] for t in p["texts"]]
+    ok(any(t["id"] == mine["id"] and t["text"] == "쿵" and "ai" not in t for t in again) and '"text": "쿵"' not in seen["prompt"] and '"text":"쿵"' in mocks.effect_requests[-1]["prompt"],
+       "an effect the user edited is theirs: it stays, and the next pass is told it is already there")
+    # back to the lettering the later checks expect, one undo step at a time
+    target = [(t["id"], t["text"]) for p in before_fx for t in p["texts"]]
+    for _ in range(8):
+        if [(t["id"], t["text"]) for p in state_now(page)["pages"][0] for t in p["texts"]] == target:
+            break
+        page.click("#undo")
+    ok([(t["id"], t["text"]) for p in state_now(page)["pages"][0] for t in p["texts"]] == target, "undo brings the page back to before the picture passes")
+    if page.locator("#text-editor").is_visible():
+        page.click("#text-done")
+    page.click("#mode-view")
+
     # --- the automatic picture-reading step can be switched off (nothing is sent to Gemini then)
     page.click("#mode-text")
     page.click("#text-more > summary")
@@ -1066,7 +1134,7 @@ def run_desktop(browser, url, mocks):
     page.wait_for_selector("#busy-status", state="hidden")
     asked = mocks.writer[-1]["body"]["messages"][1]["content"]
     ok("지금 플롯:\n1. 출항" in asked and "문어가 미끼를 문다." in asked and asked.endswith("수정사항:\n2번에서 문어가 먼저 장난치게\n/nothink"), "a revision sends the plot on screen, the notes last")
-    ok("이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서):\n- 피즈: blue yordle\n- 문어: red octopus" in asked and state_now(page)["writer"]["useCast"] is True, "switched on, the cast list goes with the request: names and looks")
+    ok("이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서, 성격과 말투는 그대로 살려서):\n- 피즈: blue yordle\n- 문어: red octopus" in asked and state_now(page)["writer"]["useCast"] is True, "switched on, the cast list goes with the request: names and looks")
     ok(page.inner_text("#plot-version").startswith("2/2번째 버전 · 고친 내용: 2번에서 문어가") and page.input_value("#plot-notes") == "", "it becomes version 2, labelled with its notes; the notes box empties")
     page.click("#plot-prev")
     ok("문어가 미끼를 문다." in page.input_value("#story-plot") and page.inner_text("#plot-version") == "1/2번째 버전" and page.is_disabled("#plot-prev"), "◀ shows the first version again")
@@ -1133,11 +1201,13 @@ def run_desktop(browser, url, mocks):
        and "warn" in page.get_attribute("#writer-status", "class") and len(state_now(page)["writer"]["plots"]) == 2, f"an all-thinking reply is explained under the writer: {status_line}")
     # ‘이 소설로 만화 만들기’: the story box gets the novel, after asking; undo puts the old story back
     dialogs.clear()
+    plan_before = [page.input_value(s) for s in ("#page-count", "#min-cut-count", "#max-cut-count")]
     page.click("#use-story")
     ok(any("스토리 칸의 지금 내용을 이 소설로 바꿀까" in d for d in dialogs) and page.input_value("#story") == novel, "the novel replaces the story after a question")
-    ok("장면이 3개라 2~3페이지쯤이 알맞아" in page.inner_text("#toast"), f"and a page count is suggested: {page.inner_text('#toast')}")
+    ok([page.input_value(s) for s in ("#page-count", "#min-cut-count", "#max-cut-count")] == ["3", "3", "5"] and [state_now(page)[k] for k in ("planPages", "planMinCuts", "planMaxCuts")] == [3, 3, 5]
+       and f"3페이지, 페이지당 3~5컷으로 맞췄어 (장면 3개, {len(novel):,}자)" in page.inner_text("#toast"), f"pages and cuts are fitted to the novel and said: {page.inner_text('#toast')}")
     page.click("#undo")
-    ok(page.input_value("#story") == "s", "undo puts the old story back")
+    ok(page.input_value("#story") == "s" and [page.input_value(s) for s in ("#page-count", "#min-cut-count", "#max-cut-count")] == plan_before, "undo puts the old story and the old page and cut counts back")
     page.click("#redo")
     settle(page)
     page.reload()
@@ -1171,6 +1241,57 @@ def run_desktop(browser, url, mocks):
     ok(page.input_value("#story-plot") == "1. 출항 — 부두, 아침\n등장: 피즈\n내용: 숫자로 온 플롯\n\n2. 친구 — 해변, 저녁\n등장: 피즈, 문어\n내용: 둘이 웃는다."
        and page.inner_text("#plot-version") == "4/4번째 버전" and page.inner_text("#writer-status") == "소설 " + f"{len(novel):,}자 · glm-4-6", f"NovelAI's token numbers are turned into the plot: {page.input_value('#story-plot')!r} / {page.inner_text('#writer-status')}")
     ok(page.evaluate("performance.getEntriesByType('resource').filter(e => e.name.includes('vendor/glm4-tokens.txt')).length") == 1, "the token table is loaded once, when NovelAI first sends numbers")
+
+    # --- V6.9: a character's personality and reference sheet, from the cast list, for the writer and for NovelAI
+    page.uncheck("#writer-use-cast")
+    fizz = page.locator("#cast-list .cast-item").first
+    page.evaluate("document.querySelector('#toast').textContent = ''")
+    fizz.locator("[data-cast-field='personality']").fill("착하지만 지독한 장난꾸러기.\n반말, 바다 말장난")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('등장인물 목록을 쓰게 켰어')")
+    ok(page.is_checked("#writer-use-cast") and state_now(page)["globals"]["cast"][0]["personality"] == "착하지만 지독한 장난꾸러기.\n반말, 바다 말장난" and page.locator("#cast-list .cast-item").nth(1).locator("[data-cast-field='personality']").count() == 1,
+       "a character's personality is written in the cast list, and doing so switches the writer to the cast list")
+    page.click("#gen-plot")
+    page.wait_for_function("document.querySelector('#plot-version').textContent.startsWith('5/5')", timeout=20000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    asked = mocks.writer[-1]["body"]["messages"][1]["content"]
+    ok("- 피즈: blue yordle\n  성격·말투: 착하지만 지독한 장난꾸러기. 반말, 바다 말장난\n- 문어: red octopus\n" in asked and asked.endswith("아이디어:\n피즈가 거대한 문어를 낚다가 친구가 되는 이야기. 코믹하게.\n/nothink"),
+       "the writer is told each character's personality; the idea box holds only the idea")
+    sheet = io.BytesIO()
+    Image.new("RGBA", (900, 1200), (255, 120, 40, 0)).save(sheet, "PNG")  # see-through: must turn white, not black
+    with page.expect_file_chooser() as chooser:
+        fizz.locator("[data-cast-sheet-upload]").click()
+    chooser.value.set_files({"name": "fizz-sheet.png", "mimeType": "image/png", "buffer": sheet.getvalue()})
+    page.wait_for_selector("#cast-list img[data-cast-sheet-img='1']")
+    stored = state_now(page)["globals"]["cast"][0]["reference"]
+    corner = Image.open(io.BytesIO(__import__("base64").b64decode(stored["image"].split(",", 1)[1]))).convert("RGB").getpixel((5, 5))
+    ok(stored["image"].startswith("data:image/jpeg;base64,") and (stored["width"], stored["height"]) == (900, 1200) and min(corner) > 240
+       and "레퍼런스 시트를 넣었어" in page.inner_text("#toast") and page.locator("#cast-list img[data-cast-sheet-img='1']").evaluate("i => i.naturalWidth") == 900,
+       f"a reference sheet is kept with the character, on white, and shown: {corner}")
+    page.click("#undo")
+    ok("reference" not in state_now(page)["globals"]["cast"][0] and page.locator("#cast-list img[data-cast-sheet-img='1']").count() == 0, "undo takes the sheet out again")
+    page.click("#redo")
+    ok(state_now(page)["globals"]["cast"][0].get("reference", {}).get("image", "") == stored["image"] and page.locator("#cast-list img[data-cast-sheet-img='1']").count() == 1, "and redo puts it back")
+    body64 = stored["image"].split(",", 1)[1]
+    head = body64[len(body64) // 2 : len(body64) // 2 + 160]  # from the middle: every JPEG starts alike
+    page.click("#page-svg .panel-group[data-cut='0']")
+    mocks.novelai.clear()
+    page.click("#generate")
+    page.wait_for_function("document.querySelector('#generate-status').textContent.includes('완료')", timeout=30000)
+    params = mocks.novelai[-1]["parameters"]
+    ok(len(params.get("director_reference_images", [])) == 1 and params["director_reference_descriptions"][0]["caption"]["base_caption"] == "character",
+       "a panel with that character is drawn with the character's sheet as NovelAI's reference")
+    page.locator("#actor-list .actor-item").first.locator("[data-actor-field='on']").uncheck()
+    mocks.novelai.clear()
+    page.click("#generate")
+    page.wait_for_function("document.querySelector('#generate-status').textContent.includes('완료')", timeout=30000)
+    ok("director_reference_images" not in mocks.novelai[-1]["parameters"], "a panel without that character gets no reference")
+    page.locator("#actor-list .actor-item").first.locator("[data-actor-field='on']").check()
+    ok(not any(head in json.dumps(r, ensure_ascii=False) for r in mocks.gemini + mocks.grok + mocks.writer), "the sheet never goes to Gemini, Grok or the writer")
+    settle(page)
+    page.reload()
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    ok(page.locator("#cast-list img[data-cast-sheet-img='1']").count() == 1 and page.input_value("#cast-list .cast-item >> nth=0 >> [data-cast-field='personality']") == "착하지만 지독한 장난꾸러기.\n반말, 바다 말장난",
+       "the sheet and the personality are kept with the project")
 
     # --- old V5.1 projects (row layouts) still open
     legacy = {"schemaVersion": 5, "title": "old", "story": "옛 프로젝트", "pages": [[{"summary": "a"}, {"summary": "b"}, {"summary": "c"}]],

@@ -17,6 +17,7 @@
     emptyPanel,
     safeImage,
     normalizeProject,
+    planFit,
     imageRect,
     breakoutRect,
     defaultActors,
@@ -32,7 +33,7 @@
     toastTimer,
     drag = null,
     batch = null,
-    referenceCache = null,
+    referenceCache = new Map(), // NovelAI-sized copies of reference pictures, by picture
     selectedText = null,
     editSession = null,
     measureCtx = null,
@@ -568,14 +569,25 @@
     if (g.seed === -1 && state.settings.sceneSeed && scene && !image) body.seed = scene.seed;
     return body;
   }
-  /* The reference picture is resized once per model family and reused for every panel. */
-  async function referencePayload() {
-    const r = state.reference,
+  /* The reference picture for a panel: the sheet of the first character in it who has one, otherwise the
+     project's picture. NovelAI blends several character references into one face, so a panel gets one. */
+  function panelReference(p) {
+    const r = state.reference;
+    if (!r.enabled) return null;
+    for (const a of p?.actors || []) {
+      const c = state.globals.cast.find((m) => m.id === a.id);
+      if (c?.kind === "character" && c.reference?.image) return { image: c.reference.image, type: r.type === "style" ? "character" : r.type, name: c.name };
+    }
+    return r.image ? { image: r.image, type: r.type, name: "" } : null;
+  }
+  /* Each picture is resized once per model family and reused for every panel. */
+  async function referencePayload(p) {
+    const pick = panelReference(p),
       fit = B.MODELS[state.globals.model]?.referenceFit;
-    if (!r.enabled || !r.image || !fit) return null;
-    const key = `${fit}|${r.image.length}|${r.image.slice(-64)}`;
-    if (referenceCache?.key !== key) {
-      const im = await bitmap(r.image),
+    if (!pick || !fit) return null;
+    const key = `${fit}|${pick.image.length}|${pick.image.slice(-64)}`;
+    if (!referenceCache.has(key)) {
+      const im = await bitmap(pick.image),
         canvas = document.createElement("canvas"),
         ctx = canvas.getContext("2d");
       if (fit === "bucket") {
@@ -594,13 +606,14 @@
         canvas.height = Math.max(1, Math.round(im.height * k));
         ctx.drawImage(im, 0, 0, canvas.width, canvas.height);
       }
-      referenceCache = { key, base64: canvas.toDataURL("image/png").split(",")[1] };
+      referenceCache.set(key, canvas.toDataURL("image/png").split(",")[1]);
+      if (referenceCache.size > 6) referenceCache.delete(referenceCache.keys().next().value);
     }
-    return { base64: referenceCache.base64, type: r.type, strength: r.strength };
+    return { base64: referenceCache.get(key), type: pick.type, strength: state.reference.strength };
   }
   async function renderPanelImage(pi, ci) {
     const body = generationBody(pi, ci);
-    body.reference = await referencePayload();
+    body.reference = await referencePayload(body.panel);
     const result = await B.generateImage(body),
       im = await bitmap(result.image);
     return safeImage({ ...result, width: im.width, height: im.height });
@@ -741,7 +754,9 @@ ${story}`;
   <div class="cast-row"><span class="char-dot" style="background:${castColor(c.id)}"></span><input data-cast-field="name" value="${esc(c.name)}" maxlength="40" aria-label="등장인물 이름"><select data-cast-field="kind" aria-label="종류"><option value="character"${c.kind === "character" ? " selected" : ""}>인물·생물</option><option value="prop"${c.kind === "prop" ? " selected" : ""}>소품</option></select><button class="icon-btn delete" data-cast-remove type="button" title="삭제" aria-label="${esc(c.name)} 삭제">×</button></div>
   <label class="mini-label">${c.kind === "prop" ? "생김새" : "고정 외형 · 안 바뀌는 몸과 색"}<textarea data-cast-field="look" class="field" spellcheck="false" placeholder="${c.kind === "prop" ? "old silver camera" : "octopus monster, red skin, yellow eyes"}">${esc(c.look)}</textarea></label>${
     c.kind === "character" ? `
-  <label class="mini-label">기본 차림 · 평소 입는 옷<input data-cast-field="outfit" value="${esc(c.outfit)}" spellcheck="false" placeholder="dark jacket, blue jeans (없으면 비워 둬)"></label>` : ""
+  <label class="mini-label">기본 차림 · 평소 입는 옷<input data-cast-field="outfit" value="${esc(c.outfit)}" spellcheck="false" placeholder="dark jacket, blue jeans (없으면 비워 둬)"></label>
+  <label class="mini-label">성격 · 말투 <span class="muted">소설 쓰기에 써</span><textarea data-cast-field="personality" class="field cast-nature" rows="2" placeholder="예: 착하지만 지독한 장난꾸러기. 반말, 바다 말장난을 좋아함. 화나면 짓궂은 장난으로 갚음">${esc(c.personality || "")}</textarea></label>
+  <div class="cast-sheet">${c.reference ? `<img data-cast-sheet-img="${c.id}" alt="${esc(c.name)} 레퍼런스 시트">` : ""}<div class="cast-sheet-actions"><button class="btn small subtle" data-cast-sheet-upload type="button">${c.reference ? "레퍼런스 시트 바꾸기" : "＋ 레퍼런스 시트"}</button>${c.reference ? `<button class="btn small subtle" data-cast-sheet-remove type="button">빼기</button>` : ""}</div></div>` : ""
   }${
     cast.length > 1
       ? `
@@ -755,6 +770,11 @@ ${story}`;
           )
           .join("")
       : `<p class="hint">등장인물이 없어. ‘＋ 등장인물 추가’로 넣거나 ‘✦ 소설에서 뽑기’를 눌러 줘. 비워 두면 컷 나누기 AI가 채워.</p>`;
+    // Sheets are set after the list is drawn, so the pictures never pass through the HTML text.
+    for (const img of $("cast-list").querySelectorAll("[data-cast-sheet-img]")) {
+      const c = cast.find((m) => m.id === Number(img.dataset.castSheetImg));
+      if (c?.reference) img.src = c.reference.image;
+    }
   }
   function renderActors() {
     const p = panel(),
@@ -1116,6 +1136,94 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     }
     return moved;
   }
+  /* Effects an AI lettered and nobody has touched since: the picture pass may replace them. */
+  const autoEffect = (t) => (t.kind === "sfx" || t.kind === "symbol") && t.ai === true && !t.manual;
+  /* Lettering size for the picture pass, from the panel's size: big panels get big lettering. */
+  function effectSize(kind, size, box) {
+    const side = Math.min(box.w, box.h),
+      k = { S: 0.075, M: 0.11, L: 0.16 }[size] * (kind === "symbol" ? 1.7 : 1),
+      [lo, hi] = kind === "symbol" ? [36, 130] : [22, 96];
+    return Math.round(L.clamp(side * k, lo, hi));
+  }
+  /* The planner AI looks at the finished pictures and letters sound effects and effect marks that fit them
+     (shivers, sweat, anger…). What an AI lettered before and nobody touched is replaced by the new choice;
+     balloons and everything the user added, moved or edited stay, and the AI is told to keep clear of them. */
+  async function addEffects(pageIndexes) {
+    if (busy) return;
+    const ai = B.planner();
+    if (!ai.ready) return openKeys(`그림을 보고 효과음을 넣으려면 ${ai.name} 키가 필요해.`);
+    const pages = pageIndexes.filter((pi) => state.pages[pi].some((p) => p.image));
+    if (!pages.length) return toast("그림이 들어간 컷이 없어. 그림을 먼저 그려 줘.", true);
+    remember();
+    setBusy(true, `${ai.i} 컷 그림을 보고 효과음을 고르는 중…`);
+    let sfx = 0,
+      marks = 0,
+      replaced = 0,
+      failure = null;
+    const round2 = (v) => Math.round(v * 100) / 100;
+    try {
+      for (const [n, pi] of pages.entries()) {
+        $("busy-label").textContent = `${ai.i} 컷 그림을 보고 효과음을 고르는 중 ${n + 1}/${pages.length}`;
+        const boxes = L.geometry(state.layouts[pi], state.settings).boxes,
+          fonts = fontChoice(),
+          request = [];
+        for (const [ci, p] of state.pages[pi].entries()) {
+          if (!p.image) continue;
+          request.push({
+            panel: ci + 1,
+            jpeg: await panelSnapshot(pi, ci, boxes[ci]),
+            summary: p.summary,
+            lines: p.texts.filter((t) => T.BALLOONS.includes(t.kind) || t.kind === "caption").map((t) => t.text.replace(/\n/g, " ")),
+            planned: p.texts.filter((t) => autoEffect(t) && t.kind === "sfx").map((t) => t.text),
+            keep: p.texts
+              .filter((t) => !autoEffect(t))
+              .map((t) => {
+                const g = T.layout(t, boxes[ci], measure, fonts);
+                return {
+                  kind: t.kind === "symbol" ? `mark ${t.symbol}` : t.kind,
+                  text: t.kind === "symbol" ? "" : t.text.replace(/\n/g, " ").slice(0, 40),
+                  x: round2(t.x),
+                  y: round2(t.y),
+                  w: round2((g.hw * 2) / boxes[ci].w),
+                  h: round2((g.hh * 2) / boxes[ci].h),
+                };
+              }),
+          });
+        }
+        const answer = await B.effectsWithAI({ panels: request, sfxLang: state.settings.sfxLang });
+        for (const entry of answer.panels) {
+          const p = state.pages[pi][entry.panel - 1],
+            box = boxes[entry.panel - 1];
+          if (!p || !box) continue;
+          const before = p.texts.length;
+          p.texts = p.texts.filter((t) => !autoEffect(t));
+          replaced += before - p.texts.length;
+          for (const s of entry.sfx) {
+            if (p.texts.length >= 24) break;
+            p.texts.push(
+              T.normalizeItem({ kind: "sfx", text: s.text, x: s.x, y: s.y, size: effectSize("sfx", s.size, box), rot: s.rotation, vertical: s.vertical, tone: s.background === "dark" ? "light" : "dark", placed: true, ai: true }),
+            );
+            sfx++;
+          }
+          for (const m of entry.marks) {
+            if (p.texts.length >= 24) break;
+            p.texts.push(T.normalizeItem({ kind: "symbol", symbol: m.mark, x: m.x, y: m.y, size: effectSize("symbol", m.size, box), rot: m.rotation, tone: m.background === "dark" ? "light" : "dark", placed: true, ai: true }));
+            marks++;
+          }
+        }
+      }
+    } catch (e) {
+      failure = e;
+    } finally {
+      if (!sfx && !marks && !replaced) undoStack.pop();
+      setBusy(false);
+      changed();
+      renderTextBar();
+      const done = sfx || marks ? `효과음 ${sfx}개와 효과 ${marks}개를 그림에 맞춰 넣었어${replaced ? ` (전에 AI가 넣은 ${replaced}개는 바꿨어)` : ""}.` : "";
+      if (failure) toast(`${done ? done + " " : ""}효과음 넣기를 멈췄어: ${failure.message}`, true);
+      else toast(done ? `${done} 어색한 건 끌어서 옮기거나 지워 줘. 실행 취소 한 번이면 전으로 돌아가.` : "그림에 어울리는 효과음이 없다고 했어. 조용한 컷들인가 봐.");
+    }
+  }
   function refresh() {
     selected = [
       Math.min(selected[0], state.pages.length - 1),
@@ -1165,6 +1273,8 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       "auto-texts",
       "smart-texts",
       "smart-texts-all",
+      "effects-page",
+      "effects-all",
       "text-delete",
       "text-rewrap",
       "ref-upload",
@@ -1540,8 +1650,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     state.pages.forEach((p, pi) => p.forEach((v, ci) => v.image || targets.push([pi, ci])));
     if (!targets.length)
       return toast("이미지가 없는 컷이 없어. 다시 그리려면 컷을 골라 ‘선택 컷 이미지 1장 생성’을 눌러 줘.");
-    const usingReference =
-      state.reference.enabled && state.reference.image && B.MODELS[state.globals.model]?.referenceFit;
+    const usingReference = B.MODELS[state.globals.model]?.referenceFit && targets.some(([pi, ci]) => panelReference(state.pages[pi][ci]));
     if (
       !options.confirmed &&
       !confirm(
@@ -1874,13 +1983,21 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       state.story = novel.slice(0, 60000);
       $("story").value = state.story;
       storyCount();
+      // Pages and cuts follow the novel: its scenes and its length (one undo step with the story).
+      const scenes = B.plotScenes(writer().plots[writer().plotIndex]?.text || "").length,
+        fit = planFit(scenes, state.story.length);
+      state.planPages = fit.pages;
+      state.planMinCuts = fit.min;
+      state.planMaxCuts = fit.max;
+      $("page-count").value = fit.pages;
+      $("min-cut-count").value = fit.min;
+      $("max-cut-count").value = fit.max;
       persist();
       $("story").scrollIntoView({ behavior: "smooth", block: "center" });
-      const scenes = B.plotScenes(writer().plots[writer().plotIndex]?.text || "").length;
       toast(
-        `스토리 칸에 넣었어.${scenes > 1 ? ` 장면이 ${scenes}개라 ${Math.max(1, Math.ceil(scenes / 2))}~${scenes}페이지쯤이 알맞아.` : ""}${
+        `스토리 칸에 넣고 ${fit.pages}페이지, 페이지당 ${fit.min}~${fit.max}컷으로 맞췄어 (${scenes > 1 ? `장면 ${scenes}개, ` : ""}${state.story.length.toLocaleString()}자).${
           writer().useCast ? "" : " 인물이 새로 나오는 이야기면 등장인물의 ‘✦ 소설에서 뽑기’로 목록부터 새로 만들어."
-        } 페이지 수를 정하고 ‘뚝딱 만들기’나 ‘컷만 나누기’를 눌러 줘.`,
+        } 바로 ‘뚝딱 만들기’나 ‘컷만 나누기’를 눌러도 돼.`,
       );
     };
     $("story").oninput = () => {
@@ -1950,14 +2067,24 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     };
     // ---- cast: who and what appears, each with a fixed look ----
     const castOf = (el) => state.globals.cast.find((c) => c.id === Number(el.closest("[data-cast]")?.dataset.cast));
-    $("cast-list").addEventListener("focusin", () => busy || remember());
+    $("cast-list").addEventListener("focusin", (e) => busy || e.target.matches("button, select[data-cast-merge]") || remember());
     $("cast-list").addEventListener("input", (e) => {
       if (e.target.matches("[data-cast-merge]")) return;
       const c = castOf(e.target),
         field = e.target.dataset.castField;
       if (!c || !field) return;
-      c[field] = field === "kind" ? (e.target.value === "prop" ? "prop" : "character") : e.target.value.slice(0, field === "name" ? 40 : field === "outfit" ? 1000 : 2000);
-      if (field === "kind") renderCast(); // a prop has no outfit
+      c[field] = field === "kind" ? (e.target.value === "prop" ? "prop" : "character") : e.target.value.slice(0, field === "name" ? 40 : field === "outfit" || field === "personality" ? 1000 : 2000);
+      if (field === "kind" && c.kind === "prop") {
+        delete c.personality;
+        delete c.reference;
+      }
+      if (field === "kind") renderCast(); // a prop has no outfit, personality or sheet
+      // Writing a personality means the story writer should use the cast list: switch it on once, and say so.
+      if (field === "personality" && c.personality.trim() && !writer().useCast) {
+        writer().useCast = true;
+        renderWriter(false);
+        toast("성격을 적어서 소설 쓰기가 등장인물 목록을 쓰게 켰어. 아이디어 칸엔 줄거리만 적으면 돼.");
+      }
       if (field === "name" || field === "kind") renderActors();
       changed();
     });
@@ -2003,6 +2130,65 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       renderActors();
       changed();
     });
+    // A character's reference sheet: kept in this project on this device, sent only to NovelAI with that character's panels.
+    let sheetFor = 0;
+    $("cast-list").addEventListener("click", (e) => {
+      const up = e.target.closest("[data-cast-sheet-upload]"),
+        off = e.target.closest("[data-cast-sheet-remove]"),
+        c = (up || off) && castOf(e.target);
+      if (!c || busy) return;
+      if (up) {
+        sheetFor = c.id;
+        $("cast-sheet-file").click();
+        return;
+      }
+      remember();
+      delete c.reference;
+      renderCast();
+      changed();
+      toast(`‘${c.name}’의 레퍼런스 시트를 뺐어.`);
+    });
+    $("cast-sheet-file").onchange = async (e) => {
+      const file = e.target.files?.[0],
+        c = state.globals.cast.find((m) => m.id === sheetFor);
+      try {
+        if (!file || !c) return;
+        if (file.size > 30_000_000 || !["image/png", "image/jpeg", "image/webp"].includes(file.type))
+          return toast("30MB 이하 PNG·JPEG·WebP를 골라 줘.", true);
+        const source = await new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(r.result);
+          r.onerror = () => reject(Error("파일 읽기에 실패했어."));
+          r.readAsDataURL(file);
+        });
+        // Up to 1,536 px, on white (a transparent sheet would turn black), as JPEG to keep the project light.
+        const im = await bitmap(source),
+          k = Math.min(1, 1536 / Math.max(im.width, im.height)),
+          canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(im.width * k));
+        canvas.height = Math.max(1, Math.round(im.height * k));
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(im, 0, 0, canvas.width, canvas.height);
+        const clean = safeImage({ image: canvas.toDataURL("image/jpeg", 0.92), width: canvas.width, height: canvas.height });
+        remember();
+        c.reference = { image: clean.image, width: clean.width, height: clean.height };
+        renderCast();
+        changed();
+        const fits = B.MODELS[state.globals.model]?.referenceFit;
+        toast(
+          `‘${c.name}’의 레퍼런스 시트를 넣었어. 이 기기의 프로젝트에만 저장되고, ‘${c.name}’이(가) 나오는 컷을 그릴 때 NovelAI로만 보내.${
+            fits ? "" : " 지금 모델은 레퍼런스를 못 써서, 지원하는 모델로 바꿔야 효과가 있어."
+          }`,
+        );
+      } catch (err) {
+        toast(err.message || "그림을 읽지 못했어.", true);
+      } finally {
+        e.target.value = "";
+        sheetFor = 0;
+      }
+    };
     $("cast-add").onclick = () => {
       const cast = state.globals.cast;
       if (busy || cast.length >= B.MAX_CAST) return;
@@ -2319,6 +2505,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       // Typing and sliders fire many events: keep one undo step per item being edited.
       if (session && editSession !== selectedText) (remember(), (editSession = selectedText));
       apply(found.item, found);
+      delete found.item.ai; // edited by hand: the user's now, so the picture pass leaves it alone
       changed();
       if (rerenderBar) renderTextBar();
     };
@@ -2414,6 +2601,8 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       toast("규칙대로 다시 놓았어. 그림에 맞추려면 ‘그림 보고 자리 잡기’를 눌러 줘.");
     };
     $("smart-texts").onclick = () => smartPlace([selected[0]]);
+    $("effects-page").onclick = () => addEffects([selected[0]]);
+    $("effects-all").onclick = () => addEffects(state.pages.map((_, pi) => pi));
     $("smart-texts-all").onclick = () => smartPlace(state.pages.map((_, pi) => pi));
     $("free-layout").onclick = () => {
       if (layout().mode === "free") return;
@@ -2922,7 +3111,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     $("preview-json").onclick = async () => {
       try {
         const body = generationBody();
-        body.reference = await referencePayload();
+        body.reference = await referencePayload(body.panel);
         const payload = B.buildNovelAIPayload(body),
           images = payload.parameters.director_reference_images;
         if (images) payload.parameters.director_reference_images = images.map((v) => `(레퍼런스 그림 base64 ${v.length}자 생략)`);
@@ -3160,7 +3349,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
         const draft = B.composePrompt(body);
         if (!draft.scene.trim() && !draft.characters.length)
           g.base = "ocean, blue sky, landscape";
-        body.reference = await referencePayload();
+        body.reference = await referencePayload(null);
         const result = await B.generateImage(body);
         $("test-image-result").src = result.image;
         $("test-image-result").hidden = false;
@@ -3221,7 +3410,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
         const clean = safeImage({ image: canvas.toDataURL("image/png"), width: canvas.width, height: canvas.height });
         remember();
         Object.assign(state.reference, { image: clean.image, width: clean.width, height: clean.height, enabled: true });
-        referenceCache = null;
+        referenceCache.clear();
         renderReference();
         persist();
         toast("레퍼런스 그림을 넣었어. 이 기기의 프로젝트에만 저장돼.");
@@ -3235,7 +3424,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       if (!state.reference.image) return;
       remember();
       Object.assign(state.reference, { image: null, width: 0, height: 0 });
-      referenceCache = null;
+      referenceCache.clear();
       renderReference();
       persist();
     };

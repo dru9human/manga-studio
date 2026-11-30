@@ -307,6 +307,29 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   e = await B.placeTexts({ panels: [{ panel: 1, jpeg: "QUJD", items: [{ item: 1, kind: "speech", text: "x", speaker: 1 }] }] }).catch((x) => x);
   ok(/컷 그림 내용 때문에/.test(e.message), "a refused picture says it was the picture");
 
+  // ---- V6.9: sound effects and effect marks chosen by looking at the finished pictures
+  calls.length = 0;
+  script = [answer({ panels: [
+    { panel: 2, sfx: [{ text: "쾅", x: 0.7, y: 1.4, size: "L", rotation: -40, vertical: false, background: "dark" }, { text: "이건 문장이야", x: 0.5, y: 0.5, size: "M", rotation: 0, vertical: false, background: "light" },
+      { text: "안녕", x: 0.3, y: 0.3, size: "S", rotation: 0, vertical: false, background: "light" }, { text: "두근 두근", x: 0.2, y: 0.8, size: "X", rotation: 5, vertical: true, background: "light" }, { text: "!!!", x: 0.4, y: 0.4, size: "M", rotation: 0, vertical: false, background: "light" }, { text: "휙", x: null, y: 0.2 }],
+      marks: [{ mark: "shake", x: 0.2, y: 0.4, size: "M", rotation: 50, background: "light" }, { mark: "dance", x: 0.5, y: 0.5, size: "M", rotation: 0, background: "light" }, { mark: "anger", x: 0.8, y: 0.1, size: "S", rotation: 0, background: "dark" }] },
+    { panel: 2, sfx: [{ text: "또", x: 0.5, y: 0.5 }], marks: [] }, { panel: 9, sfx: [{ text: "유령", x: 0.5, y: 0.5 }], marks: [] }] })];
+  const fx = await B.effectsWithAI({ sfxLang: "ko", panels: [
+    { panel: 2, jpeg: "QUJD", summary: "피즈가 문을 걷어찬다", lines: ["안녕"], planned: ["쾅쾅"], keep: [{ kind: "speech", text: "안녕", x: 0.8, y: 0.2, w: 0.3, h: 0.2 }] },
+    { panel: 3, jpeg: null, summary: "그림 없음", lines: [], planned: [], keep: [] }] });
+  eq(fx.panels, [{ panel: 2,
+    sfx: [{ text: "쾅", x: 0.7, y: 0.96, size: "L", rotation: -25, vertical: false, background: "dark" }, { text: "두근두근", x: 0.2, y: 0.8, size: "M", rotation: 5, vertical: true, background: "light" }],
+    marks: [{ mark: "shake", x: 0.2, y: 0.4, size: "M", rotation: 30, background: "light" }, { mark: "anger", x: 0.8, y: 0.1, size: "S", rotation: 0, background: "dark" }] }],
+    "words are short sounds (no phrases, no dialogue, no lone punctuation), marks are known kinds; positions and tilts are clamped; repeated and unknown panels are dropped");
+  const fxParts = JSON.parse(calls[0].options.body).contents[0].parts;
+  ok(fxParts.length === 3 && fxParts[2].inline_data.data === "QUJD" && fxParts[0].text.includes("general-audience manga") && fxParts[0].text.includes("Korean hangul")
+    && fxParts[0].text.includes('Panel 2: what happens: 피즈가 문을 걷어찬다; dialogue: ["안녕"]; planned: ["쾅쾅"]; already there: [{"kind":"speech","text":"안녕","x":0.8,"y":0.2,"w":0.3,"h":0.2}]') && !fxParts[0].text.includes("Panel 3"),
+    "the request: one picture per drawn panel, what happens, the dialogue to keep clear of, the planner's words as suggestions, what is already there");
+  ok(JSON.parse(calls[0].options.body).generationConfig.responseSchema.properties.panels.items.properties.marks.items.properties.mark.enum.length === 10, "the answer's marks are limited to the ten kinds the editor draws");
+  eq(await B.effectsWithAI({ panels: [{ panel: 1, jpeg: null }] }), { panels: [] }, "no pictures, no request");
+  ok(B.storyboardPrompt("s", 1, 4, 6, "rtl", {}, { sfxLang: "ko" }).includes("Never verbs, nouns or words from the dialogue") && !/삽입|벌려|푸욱/.test(B.storyboardPrompt("s", 1, 4, 6, "rtl", {}, { sfxLang: "ko" })),
+    "the planner's sound-effect rule asks for real sounds, with general-audience examples");
+
   // ---- Grok (xAI): same three jobs, chosen in API 연결
   const grokAnswer = (obj, extra = {}) => response(200, { choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "```json\n" + JSON.stringify(obj) + "\n```", refusal: null, ...extra } }] });
   const grokList = (models) => response(200, { models });
@@ -437,6 +460,15 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   script = [grokAnswer({ panels: [] })];
   await B.placeTexts({ direction: "rtl", globals: {}, panels: [{ panel: 1, jpeg: "QUJD", items: [{ item: 1, kind: "speech", text: "x", speaker: 1 }] }] });
   ok(calls.length === 1 && JSON.parse(calls[0].options.body).model === "grok-4.3-latest", "the model that could see is reused without listing again");
+  // the picture pass for sound effects goes to the same model that can see, with a strict answer shape
+  calls.length = 0;
+  script = [grokAnswer({ panels: [{ panel: 1, sfx: [{ text: "철썩", x: 0.3, y: 0.7, size: "M", rotation: 8, vertical: false, background: "light" }], marks: [{ mark: "sparkle", x: 0.7, y: 0.2, size: "S", rotation: 0, background: "light" }] }] })];
+  const grokFx = await B.effectsWithAI({ sfxLang: "ja", panels: [{ panel: 1, jpeg: "QUJD", summary: "파도", lines: [], planned: [], keep: [] }] });
+  const fxBody = JSON.parse(calls[0].options.body), fxShape = fxBody.response_format.json_schema.schema.properties.panels.items.properties;
+  ok(grokFx.panels[0].sfx[0].text === "철썩" && grokFx.panels[0].marks[0].mark === "sparkle" && fxBody.model === "grok-4.3-latest" && fxBody.messages[0].content[2].type === "image_url",
+    "Grok letters sound effects from the pictures the same way");
+  ok(fxBody.response_format.type === "json_schema" && fxShape.sfx.items.properties.vertical.type === "boolean" && fxShape.marks.items.properties.mark.enum.includes("anger") && fxShape.sfx.items.additionalProperties === false && fxBody.messages[0].content[0].text.includes("Japanese kana as in untranslated manga"),
+    "with a strict answer shape and the sound-effect language");
   B.configure({ reset: true });
   B.keys.set({ grok: "xai-secret-789", planner: "grok", grokModel: "grok-420-reasoning" });
   script = [grokList([xaiModels[1]])];
@@ -469,7 +501,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   ok(calls[0].url === "https://text.novelai.net/oa/v1/chat/completions" && calls[0].options.headers.Authorization === "Bearer pst-writer-777" && !calls[0].url.includes("pst-writer"), "NovelAI's chat endpoint with the token in a header, never in the URL");
   ok(plotCall.model === "glm-4-6" && plotCall.max_tokens === 2048 && plotCall.enable_thinking === false && plotCall.messages.length === 2 && plotCall.messages[0].role === "system", "an instruction-following model, the longest answer NovelAI allows, no thinking to eat it, rules as the system message");
   ok(/일반 독자용 만화의 원작/.test(plotCall.messages[0].content) && /옷차림, 눈에 보이는 행동, 짧은 대사/.test(plotCall.messages[0].content), "the writer rules: general audience, written so it can be drawn");
-  ok(plotCall.messages[1].content.includes("이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서):\n- 꼬마: boy\n- 낚싯대 (소품): rod\n") && plotCall.messages[1].content.includes("1. 장면 제목 — 장소, 시간"), "asked to, the request carries the cast: names and looks, and the plot format");
+  ok(plotCall.messages[1].content.includes("이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서, 성격과 말투는 그대로 살려서):\n- 꼬마: boy\n- 낚싯대 (소품): rod\n") && plotCall.messages[1].content.includes("1. 장면 제목 — 장소, 시간"), "asked to, the request carries the cast: names and looks, and the plot format");
   ok(plotCall.messages[1].content.endsWith("아이디어:\n바닷가 꼬마가 거대한 문어를 낚다가 친구가 되는 이야기\n/nothink") && plotCall.messages[1].content.includes("아이디어에 나온 인물(이름, 성격, 말투, 관계), 장소, 시대, 사건은 바꾸지 말고 그대로 살려."),
     "the idea comes last, with the rule that its people, places and events are kept");
   // without the cast list (the writer's default), the idea alone decides who is in the story
@@ -504,7 +536,23 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   calls.length = 0;
   script = [chat("장면")];
   await B.writeScene({ idea: "i", plot: plotText, scene: "1. 출항", index: 0, total: 3, cast: [{ id: 1, name: "피즈", look: "blue yordle", outfit: "raincoat" }] });
-  ok(JSON.parse(calls[0].options.body).messages[1].content.includes("이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서):\n- 피즈: blue yordle, raincoat\n\n전체 플롯:"), "asked to, a scene gets the cast's looks so the novel matches the pictures");
+  ok(JSON.parse(calls[0].options.body).messages[1].content.includes("이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서, 성격과 말투는 그대로 살려서):\n- 피즈: blue yordle, raincoat\n\n전체 플롯:"), "asked to, a scene gets the cast's looks so the novel matches the pictures");
+  // V6.9: a character's personality from the cast list goes to the writer with the name and look
+  calls.length = 0;
+  script = [chat(plotText)];
+  await B.writePlot({ idea: "피즈가 등대 유령을 골탕 먹인다", cast: [{ id: 1, name: "피즈", look: "blue yordle", personality: "장난꾸러기,\n반말에 바다 말장난" }, { id: 2, name: "등대", kind: "prop", look: "old lighthouse", personality: "x" }] });
+  const withNature = JSON.parse(calls[0].options.body).messages[1].content;
+  ok(withNature.includes("- 피즈: blue yordle\n  성격·말투: 장난꾸러기, 반말에 바다 말장난\n- 등대 (소품): old lighthouse\n") && withNature.endsWith("아이디어:\n피즈가 등대 유령을 골탕 먹인다\n/nothink"),
+    "each character's personality goes with its name and look (props have none); the idea stays last and alone");
+  const sheet = "data:image/png;base64," + "iVBORw0KGgo".repeat(10);
+  eq(B.normalizeCast([{ id: 1, name: "피즈", personality: "  장난꾸러기 ", reference: { image: sheet, width: 512, height: 768 } }, { id: 2, name: "등대", kind: "prop", personality: "x", reference: { image: sheet } }, { id: 3, name: "가짜", reference: { image: "javascript:alert(1)" } }, { id: 4, name: "빈칸", personality: "", reference: null }]),
+    [{ id: 1, name: "피즈", kind: "character", look: "", outfit: "", personality: "장난꾸러기", reference: { image: sheet, width: 512, height: 768 } }, { id: 2, name: "등대", kind: "prop", look: "", outfit: "" }, { id: 3, name: "가짜", kind: "character", look: "", outfit: "" }, { id: 4, name: "빈칸", kind: "character", look: "", outfit: "" }],
+    "characters keep a personality and a picture sheet; props have neither; anything that is not a picture is dropped");
+  ok(!JSON.stringify(B.castPrompt("피즈", { cast: [{ id: 1, name: "피즈", personality: "장난꾸러기", reference: { image: sheet } }] })).includes("iVBOR") && !B.castPrompt("피즈", { cast: [{ id: 1, name: "피즈", personality: "장난꾸러기", reference: { image: sheet } }] }).includes("장난꾸러기"),
+    "the sheet and the personality never go to Gemini or Grok with the cast");
+  const kept = B.reconcileCast([{ id: 1, name: "피즈", look: "blue", personality: "장난꾸러기", reference: { image: sheet } }], [{ id: 1, name: "피즈", look: "blue" }, { id: 2, name: "문어", look: "red", personality: "evil", reference: { image: sheet } }]);
+  ok(kept.cast[0].personality === "장난꾸러기" && kept.cast[0].reference?.image === sheet && !("personality" in kept.cast[1]) && !("reference" in kept.cast[1]),
+    "cast found in the story keeps the user's personality and sheet; a newcomer from the AI brings neither");
   calls.length = 0;
   script = [chat("통째로 쓴 소설")];
   await B.writeScene({ idea: "i", plot: "자유 줄거리", scene: "자유 줄거리", index: 0, total: 1 });

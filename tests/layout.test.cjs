@@ -137,4 +137,8 @@ assert.deepEqual(written.writer,{idea:'문어 이야기',plots:[{text:'1. 출항
 check(!JSON.stringify(written).includes('NOT_A_REAL')&&P.normalizeProject(clone(written)).writer.plots.length===2,'empty or broken plot versions are dropped, the index stays on a real version, nothing else rides along');
 const many=P.normalizeProject({pages:[[{summary:'a'}]],writer:{plots:Array.from({length:25},(_,i)=>({text:'v'+i})),plotIndex:'abc',novel:'가'.repeat(70000),idea:5}});
 check(many.writer.plots.length===20&&many.writer.plots[0].text==='v5'&&many.writer.plotIndex===0&&many.writer.novel.length===60000&&many.writer.idea==='','the newest 20 versions are kept and every field has a size limit');
-console.log(`PASS: ${checks} layout/project assertions including V5.1 slants, snapping, breakout, migration and the story writer.`);
+// Pages and cuts for a novel from the writer (V6.9): a page a scene at least, ~800 characters a page, ≤ 48 panels.
+assert.deepEqual([P.planFit(3,3000),P.planFit(5,5000),P.planFit(6,7200),P.planFit(0,300),P.planFit(1,60000),P.planFit(3,160),P.planFit(2,4400)],
+  [{pages:4,min:4,max:6},{pages:6,min:4,max:6},{pages:9,min:4,max:5},{pages:1,min:3,max:5},{pages:12,min:4,max:4},{pages:3,min:3,max:5},{pages:6,min:4,max:6}]);checks++;
+for(let s=0;s<=10;s++)for(const c of[0,500,2000,9000,30000,60000]){const f=P.planFit(s,c);check(f.pages>=1&&f.pages<=20&&f.min>=1&&f.max<=8&&f.min<=f.max&&f.pages*f.max<=48,`planFit(${s},${c}) stays inside the planner's limits`);}
+console.log(`PASS: ${checks} layout/project assertions including V5.1 slants, snapping, breakout, migration, the story writer and its page fit.`);

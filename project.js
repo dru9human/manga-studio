@@ -292,7 +292,24 @@
       h: height,
     };
   }
+  /* Pages and cuts for a novel handed over from the story writer: at least one page a scene, about 800
+     characters of prose a page, more cuts on dense pages and fewer on light ones. One planning run makes
+     at most 48 panels, so pages × most cuts stays within it. */
+  function planFit(scenes, chars) {
+    const n = Math.max(0, Math.round(Number(scenes) || 0)),
+      len = Math.max(0, Number(chars) || 0);
+    let pages = L.clamp(Math.max(n, Math.round(len / 800)), 1, 12);
+    const perPage = len / pages;
+    let min = perPage > 1000 ? 5 : perPage < 400 ? 3 : 4,
+      max = min + 2;
+    while (pages * max > 48 && max > 4) max--;
+    min = Math.min(min, max);
+    while (pages * max > 48) pages--;
+    return { pages, min, max };
+  }
+
   return {
+    planFit,
     textFields,
     globalDefaults,
     referenceDefaults,
