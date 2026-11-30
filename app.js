@@ -3141,7 +3141,50 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
 
 at the story.
     setPane(restored ? "page" : "story");
-    window.addEventListener("resize", () => !drag && renderCanvas());
+    window.addEventListener("resize", () => 
+  // ---- Story writer (NovelAI text) ----
+  document.getElementById("gen-plot")?.addEventListener("click", async () => {
+    const idea = document.getElementById("story-idea")?.value.trim();
+    if (!idea) return toast("아이디어를 먼저 적어 줘.");
+    const btn = document.getElementById("gen-plot");
+    btn.disabled = true;
+    try {
+      const prompt = `만화 플롯을 한국어로 작성해 줘. 아이디어: ${idea}\n장면 3~5개로 나누고, 각 장면마다 짧은 설명과 등장인물을 적어 줘.`;
+      const text = await B.generateStoryText(prompt);
+      document.getElementById("story-output").value = text;
+      toast("플롯을 만들었어.");
+    } catch (e) {
+      toast(e.message || "플롯 생성 실패");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  document.getElementById("gen-novel")?.addEventListener("click", async () => {
+    const base = document.getElementById("story-output")?.value.trim() || document.getElementById("story-idea")?.value.trim();
+    if (!base) return toast("플롯이나 아이디어를 먼저 적어 줘.");
+    const btn = document.getElementById("gen-novel");
+    btn.disabled = true;
+    try {
+      const prompt = `다음 내용을 바탕으로 짧은 만화용 소설을 한국어로 써 줘. 장면의 흐름과 감정을 살려서 3~6문단 정도로.\n\n${base}`;
+      const text = await B.generateStoryText(prompt);
+      document.getElementById("story-output").value = text;
+      toast("소설을 썼어.");
+    } catch (e) {
+      toast(e.message || "소설 생성 실패");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  document.getElementById("use-story")?.addEventListener("click", () => {
+    const text = document.getElementById("story-output")?.value.trim();
+    if (!text) return toast("소설이 없어.");
+    const story = document.getElementById("story");
+    story.value = text;
+    story.dispatchEvent(new Event("input"));
+    toast("스토리 칸에 넣었어.");
+  });
+
+!drag && renderCanvas());
   }
   init().catch((e) => toast("편집기 초기화 오류: " + e.message, true));
 })();
