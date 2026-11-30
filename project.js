@@ -249,6 +249,7 @@
       notes: text(w.notes, 2000),
       novel: text(w.novel, 60000),
       model: text(w.model, 80),
+      useCast: w.useCast === true, // write with the project's cast list (off: the idea decides who is in it)
     };
     return {
       schemaVersion: 5,

@@ -732,6 +732,7 @@ ${story}`;
   function renderCast() {
     const cast = state.globals.cast;
     $("cast-count").textContent = `${cast.length}/${B.MAX_CAST}`;
+    if (state.writer) renderWriter(false);
     $("cast-add").disabled = busy || cast.length >= B.MAX_CAST;
     $("cast-list").innerHTML = cast.length
       ? cast
@@ -1276,6 +1277,10 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       (w.novel ? `소설 ${w.novel.length.toLocaleString()}자${w.model ? ` · ${w.model}` : ""}` : w.model ? `쓰는 모델: ${w.model}` : "") +
         (writerFrom ? ` · 글을 읽은 곳: ${writerFrom}` : "");
     $("writer-status").classList.toggle("warn", !!writerNote);
+    const names = state.globals.cast.filter((c) => c.name).map((c) => c.name);
+    $("writer-use-cast").checked = w.useCast;
+    $("writer-use-cast").disabled = !names.length && !w.useCast;
+    $("writer-cast-names").textContent = names.length ? `(${names.join(", ")})` : "(목록이 비어 있어)";
   }
   function confirmReplace(message) {
     return confirm(message + "\n현재 작업은 실행 취소로 되돌릴 수 있어.");
@@ -1782,6 +1787,13 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
         renderWriter();
       }
     };
+    // The project's cast goes to the writer only when asked; otherwise the idea decides who is in the story.
+    const writerCast = (w) => (w.useCast ? state.globals.cast : []);
+    $("writer-use-cast").onchange = (e) => {
+      writer().useCast = e.target.checked;
+      persist();
+      renderWriter(false);
+    };
     const addPlot = (w, r, notes) => {
       writerFrom = /^(content|token_ids)$/.test(r.from || "content") ? "" : r.from;
       w.plots.push({ text: r.text.slice(0, 20000), notes });
@@ -1797,7 +1809,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
         if (!w.idea.trim()) throw Error("아이디어를 먼저 적어 줘.");
         if (w.plots.length && !confirm("새 플롯을 만들까? 지금 플롯은 이전 버전으로 남아.")) return;
         const before = historyEntry(),
-          r = await B.writePlot({ idea: w.idea, cast: state.globals.cast });
+          r = await B.writePlot({ idea: w.idea, cast: writerCast(w) });
         remember(before);
         addPlot(w, r, "");
         toast(`플롯을 만들었어 (${w.model}).${r.cut ? " 길이 제한에 걸려 끝이 잘렸을 수 있어." : ""} 고칠 게 있으면 수정사항에 적고 ‘플롯 고치기’를 눌러 줘.`);
@@ -1809,7 +1821,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
         if (!w.plots.length) throw Error("고칠 플롯이 없어. 먼저 ‘플롯 만들기’를 눌러 줘.");
         if (!notes) throw Error("수정사항을 적어 줘.");
         const before = historyEntry(),
-          r = await B.revisePlot({ idea: w.idea, plot: w.plots[w.plotIndex].text, notes, cast: state.globals.cast });
+          r = await B.revisePlot({ idea: w.idea, plot: w.plots[w.plotIndex].text, notes, cast: writerCast(w) });
         remember(before);
         addPlot(w, r, notes);
         w.notes = "";
@@ -1832,7 +1844,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
           for (const [i, scene] of scenes.entries()) {
             if (batch.stop) break;
             $("busy-label").textContent = `NovelAI가 소설을 쓰는 중 ${i + 1}/${scenes.length}`;
-            const r = await B.writeScene({ idea: w.idea, plot, scene, index: i, total: scenes.length, before: novel });
+            const r = await B.writeScene({ idea: w.idea, plot, scene, index: i, total: scenes.length, before: novel, cast: writerCast(w) });
             if (!written) remember(before); // one undo step for the whole novel, taken when it starts to change
             novel = (novel ? novel + "\n\n" : "") + r.text;
             written++;
@@ -1865,7 +1877,11 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       persist();
       $("story").scrollIntoView({ behavior: "smooth", block: "center" });
       const scenes = B.plotScenes(writer().plots[writer().plotIndex]?.text || "").length;
-      toast(`스토리 칸에 넣었어.${scenes > 1 ? ` 장면이 ${scenes}개라 ${Math.max(1, Math.ceil(scenes / 2))}~${scenes}페이지쯤이 알맞아.` : ""} 페이지 수를 정하고 ‘뚝딱 만들기’나 ‘컷만 나누기’를 눌러 줘.`);
+      toast(
+        `스토리 칸에 넣었어.${scenes > 1 ? ` 장면이 ${scenes}개라 ${Math.max(1, Math.ceil(scenes / 2))}~${scenes}페이지쯤이 알맞아.` : ""}${
+          writer().useCast ? "" : " 인물이 새로 나오는 이야기면 등장인물의 ‘✦ 소설에서 뽑기’로 목록부터 새로 만들어."
+        } 페이지 수를 정하고 ‘뚝딱 만들기’나 ‘컷만 나누기’를 눌러 줘.`,
+      );
     };
     $("story").oninput = () => {
       if ($("story").value.length > 60000) $("story").value = $("story").value.slice(0, 60000); // same limit as saving

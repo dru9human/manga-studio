@@ -469,7 +469,15 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   ok(calls[0].url === "https://text.novelai.net/oa/v1/chat/completions" && calls[0].options.headers.Authorization === "Bearer pst-writer-777" && !calls[0].url.includes("pst-writer"), "NovelAI's chat endpoint with the token in a header, never in the URL");
   ok(plotCall.model === "glm-4-6" && plotCall.max_tokens === 2048 && plotCall.enable_thinking === false && plotCall.messages.length === 2 && plotCall.messages[0].role === "system", "an instruction-following model, the longest answer NovelAI allows, no thinking to eat it, rules as the system message");
   ok(/일반 독자용 만화의 원작/.test(plotCall.messages[0].content) && /옷차림, 눈에 보이는 행동, 짧은 대사/.test(plotCall.messages[0].content), "the writer rules: general audience, written so it can be drawn");
-  ok(plotCall.messages[1].content.includes("바닷가 꼬마가 거대한 문어") && plotCall.messages[1].content.includes("이미 정한 등장인물 (이 이름을 그대로 써): 꼬마, 낚싯대(소품)") && plotCall.messages[1].content.includes("1. 장면 제목 — 장소, 시간"), "the request carries the idea, the cast names and the plot format");
+  ok(plotCall.messages[1].content.includes("이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서):\n- 꼬마: boy\n- 낚싯대 (소품): rod\n") && plotCall.messages[1].content.includes("1. 장면 제목 — 장소, 시간"), "asked to, the request carries the cast: names and looks, and the plot format");
+  ok(plotCall.messages[1].content.endsWith("아이디어:\n바닷가 꼬마가 거대한 문어를 낚다가 친구가 되는 이야기\n/nothink") && plotCall.messages[1].content.includes("아이디어에 나온 인물(이름, 성격, 말투, 관계), 장소, 시대, 사건은 바꾸지 말고 그대로 살려."),
+    "the idea comes last, with the rule that its people, places and events are kept");
+  // without the cast list (the writer's default), the idea alone decides who is in the story
+  calls.length = 0;
+  script = [chat(plotText)];
+  await B.writePlot({ idea: "지수는 겁 많은 고양이 수인 사진가. 교회 종탑에서 유령을 찍는다.", cast: [] });
+  const ideaOnly = JSON.parse(calls[0].options.body).messages[1].content;
+  ok(!ideaOnly.includes("이 등장인물로 써") && !ideaOnly.includes("꼬마") && ideaOnly.endsWith("아이디어:\n지수는 겁 많은 고양이 수인 사진가. 교회 종탑에서 유령을 찍는다.\n/nothink"), "without the cast list, no names are pushed into the idea");
   eq(B.plotScenes(plotText).map((t) => t.split("\n")[0]), ["1. 출항 — 부두, 아침", "2. 입질 — 바다 위, 낮", "3. 친구 — 해변, 저녁"], "a plot splits into its scenes");
   eq([B.plotScenes("자유롭게 쓴 줄거리 한 덩어리").length, B.plotScenes("").length, B.plotScenes("1) 하나\n2) 둘").length], [1, 0, 2], "a plot in another shape is one block; numbering with ) works too");
   eq(B.plotScenes("제목: 문어 친구\n\n**1. 출항 — 부두**\n내용: 배에 오른다.\n12:30 출발\n\n### 2. 입질\n내용: 3.5배 큰 문어\n\n장면 3: 친구\n내용: 웃는다."),
@@ -482,7 +490,8 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   await assert.rejects(B.revisePlot({ idea: "x", plot: "", notes: "바꿔 줘" }), /고칠 플롯이 없어/); checks++;
   r = await B.revisePlot({ idea: "바닷가 꼬마 이야기", plot: plotText, notes: "2번에서 문어가 먼저 장난치게" });
   const reviseCall = JSON.parse(calls[0].options.body).messages[1].content;
-  ok(r.text.includes("문어가 먼저 미끼로 장난친다.") && reviseCall.includes("지금 플롯:\n1. 출항") && reviseCall.includes("수정사항:\n2번에서 문어가 먼저 장난치게") && reviseCall.includes("상관없는 장면은 글자 그대로"), "a revision sends the plot on screen and the notes, and asks to keep the rest as it is");
+  ok(r.text.includes("문어가 먼저 미끼로 장난친다.") && reviseCall.includes("지금 플롯:\n1. 출항") && reviseCall.endsWith("수정사항:\n2번에서 문어가 먼저 장난치게\n/nothink") && reviseCall.includes("상관없는 장면은 글자 그대로") && reviseCall.includes("아이디어에 나온 인물(이름, 성격"),
+    "a revision sends the plot on screen and, last, the notes; it keeps the rest and the idea's people as they are");
   // the novel, one scene at a time, each knowing the end of the one before
   calls.length = 0;
   script = [chat("부두의 아침. 꼬마가 말했다. \"오늘은 큰 거 잡는다!\""), chat("바다 위.", { finish_reason: "length" })];
@@ -491,6 +500,11 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   const sceneCalls = calls.map((c) => JSON.parse(c.options.body).messages[1].content);
   ok(sceneCalls[0].includes("이번에 쓸 부분 (1/3):\n1. 출항") && !sceneCalls[0].includes("바로 앞에 쓴 글") && sceneCalls[1].includes("바로 앞에 쓴 글의 끝부분:\n부두의 아침.") && sceneCalls[1].includes("이 장면만 소설 문장으로") && sceneCalls[1].includes("전체 플롯:\n1. 출항"), "each scene is written with the whole plot and the end of the previous scene");
   ok(s2.cut === true && s1.cut === false, "an answer cut at the length limit is reported");
+  ok(sceneCalls.every((c) => c.includes("아이디어에 나온 인물의 성격과 말투를 지켜.") && !c.includes("이 등장인물로 써")), "each scene keeps the idea's characters; no cast list unless asked");
+  calls.length = 0;
+  script = [chat("장면")];
+  await B.writeScene({ idea: "i", plot: plotText, scene: "1. 출항", index: 0, total: 3, cast: [{ id: 1, name: "피즈", look: "blue yordle", outfit: "raincoat" }] });
+  ok(JSON.parse(calls[0].options.body).messages[1].content.includes("이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서):\n- 피즈: blue yordle, raincoat\n\n전체 플롯:"), "asked to, a scene gets the cast's looks so the novel matches the pictures");
   calls.length = 0;
   script = [chat("통째로 쓴 소설")];
   await B.writeScene({ idea: "i", plot: "자유 줄거리", scene: "자유 줄거리", index: 0, total: 1 });

@@ -1952,9 +1952,19 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
 대사: 이 장면의 중요한 대사 한두 마디
 
 장면 사이에는 빈 줄을 넣어.`;
+  /* The idea leads. Its people, their nature and ties, its places and events are kept; only gaps are filled. */
+  const IDEA_RULES = `아이디어에 나온 인물(이름, 성격, 말투, 관계), 장소, 시대, 사건은 바꾸지 말고 그대로 살려.
+아이디어에 없는 인물, 장소, 물건은 이야기에 꼭 필요할 때만 새로 넣어.`;
+  /* The project's cast, only when the writer is asked to use it: names to keep, and how each looks (the same
+     tags the pictures use), so the novel describes them the way they will be drawn. */
   function castLine(cast) {
     const list = normalizeCast(cast).filter((c) => c.name);
-    return list.length ? `이미 정한 등장인물 (이 이름을 그대로 써): ${list.map((c) => `${c.name}${c.kind === "prop" ? "(소품)" : ""}`).join(", ")}\n` : "";
+    if (!list.length) return "";
+    const one = (c) => {
+      const look = [c.look, c.outfit].map((t) => String(t || "").trim()).filter(Boolean).join(", ");
+      return `- ${c.name}${c.kind === "prop" ? " (소품)" : ""}${look ? `: ${look}` : ""}`;
+    };
+    return `이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서):\n${list.map(one).join("\n")}\n`;
   }
   /* One block per scene of a plot written in PLOT_FORMAT; a plot in another shape is one block.
      Scene heads may come with markdown (**1. …**, ### 1. …) or as "장면 1:"; a time like 12:30 is not a head. */
@@ -1975,7 +1985,8 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     return novelaiChat(
       [
         { role: "system", content: WRITER_RULES },
-        { role: "user", content: `아이디어:\n${text}\n\n${castLine(cast)}이 아이디어로 만화 플롯을 장면 ${scenes}개로 짜 줘.\n${PLOT_FORMAT}` },
+        // The idea comes last, right before the answer, so it is what the model has most in mind.
+        { role: "user", content: `아래 아이디어로 만화 플롯을 장면 ${scenes}개로 짜 줘.\n${IDEA_RULES}\n${castLine(cast)}\n${PLOT_FORMAT}\n\n아이디어:\n${text}` },
       ],
       { maxTokens: 2048, temperature: 0.8 },
     );
@@ -1990,23 +2001,23 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
         { role: "system", content: WRITER_RULES },
         {
           role: "user",
-          content: `아이디어:\n${cleanText(idea, 5000)}\n\n${castLine(cast)}지금 플롯:\n${current}\n\n수정사항:\n${wish}\n\n수정사항을 반영해서 플롯 전체를 다시 써 줘. 수정사항과 상관없는 장면은 글자 그대로 둬.\n${PLOT_FORMAT}`,
+          content: `수정사항을 반영해서 플롯 전체를 다시 써 줘. 수정사항과 상관없는 장면은 글자 그대로 둬.\n${IDEA_RULES}\n${castLine(cast)}\n${PLOT_FORMAT}\n\n아이디어:\n${cleanText(idea, 5000)}\n\n지금 플롯:\n${current}\n\n수정사항:\n${wish}`,
         },
       ],
       { maxTokens: 2048, temperature: 0.6 },
     );
   }
   /* One scene of the novel. `before` is the end of what is already written, so the scenes join up. */
-  async function writeScene({ idea, plot, scene, index, total, before = "" }) {
+  async function writeScene({ idea, plot, scene, index, total, before = "", cast }) {
     const tail = String(before ?? "").slice(-1500);
     return novelaiChat(
       [
         { role: "system", content: WRITER_RULES },
         {
           role: "user",
-          content: `아이디어:\n${cleanText(idea, 5000)}\n\n전체 플롯:\n${cleanText(plot, 20000)}\n\n${tail ? `바로 앞에 쓴 글의 끝부분:\n${tail}\n\n` : ""}이번에 쓸 부분 (${index + 1}/${total}):\n${cleanText(scene, 4000)}\n\n${
+          content: `아이디어:\n${cleanText(idea, 5000)}\n\n${castLine(cast)}${cast?.length ? "\n" : ""}전체 플롯:\n${cleanText(plot, 20000)}\n\n${tail ? `바로 앞에 쓴 글의 끝부분:\n${tail}\n\n` : ""}이번에 쓸 부분 (${index + 1}/${total}):\n${cleanText(scene, 4000)}\n\n${
             total > 1 ? "이 장면만" : "이 플롯 전체를"
-          } 소설 문장으로 써 줘. ${total > 1 ? "700~1200자" : "1500~2000자"}. 장면 첫머리에 장소와 시간을 밝히고, 인물이 처음 나올 때 생김새와 옷차림을 짧게 묘사해. 대사는 큰따옴표로 써.`,
+          } 소설 문장으로 써 줘. ${total > 1 ? "700~1200자" : "1500~2000자"}. 장면 첫머리에 장소와 시간을 밝히고, 인물이 처음 나올 때 생김새와 옷차림을 짧게 묘사해. 아이디어에 나온 인물의 성격과 말투를 지켜. 대사는 큰따옴표로 써.`,
         },
       ],
       { maxTokens: 2048, temperature: 0.85 },

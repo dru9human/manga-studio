@@ -131,9 +131,9 @@ assert.deepEqual(P.normalizeProject(clone(withBreakout)),withBreakout);checks++;
 const b=P.breakoutRect({width:100,height:200},{x:100,y:100,w:200,h:400},{breakoutScale:1,breakoutX:0,breakoutY:0});
 near(b.x,100);near(b.y,100);near(b.w,200);near(b.h,400);
 // The story writer's work travels with the project (V6.8); older projects open with an empty writer.
-assert.deepEqual(migrated.writer,{idea:'',plots:[],plotIndex:0,notes:'',novel:'',model:''});checks++;
-const written=P.normalizeProject({...legacy,writer:{idea:'문어 이야기',plots:[{text:'1. 출항',notes:''},{text:'  ',notes:'x'},'bad',{text:'1. 출항\n2. 입질',notes:'2번 추가'}],plotIndex:7,notes:'다음 수정',novel:'소설 본문',model:'glm-4-6',token:'NOT_A_REAL_TOKEN'}});
-assert.deepEqual(written.writer,{idea:'문어 이야기',plots:[{text:'1. 출항',notes:''},{text:'1. 출항\n2. 입질',notes:'2번 추가'}],plotIndex:1,notes:'다음 수정',novel:'소설 본문',model:'glm-4-6'});checks++;
+assert.deepEqual(migrated.writer,{idea:'',plots:[],plotIndex:0,notes:'',novel:'',model:'',useCast:false});checks++;
+const written=P.normalizeProject({...legacy,writer:{idea:'문어 이야기',plots:[{text:'1. 출항',notes:''},{text:'  ',notes:'x'},'bad',{text:'1. 출항\n2. 입질',notes:'2번 추가'}],plotIndex:7,notes:'다음 수정',novel:'소설 본문',model:'glm-4-6',useCast:true,token:'NOT_A_REAL_TOKEN'}});
+assert.deepEqual(written.writer,{idea:'문어 이야기',plots:[{text:'1. 출항',notes:''},{text:'1. 출항\n2. 입질',notes:'2번 추가'}],plotIndex:1,notes:'다음 수정',novel:'소설 본문',model:'glm-4-6',useCast:true});checks++;
 check(!JSON.stringify(written).includes('NOT_A_REAL')&&P.normalizeProject(clone(written)).writer.plots.length===2,'empty or broken plot versions are dropped, the index stays on a real version, nothing else rides along');
 const many=P.normalizeProject({pages:[[{summary:'a'}]],writer:{plots:Array.from({length:25},(_,i)=>({text:'v'+i})),plotIndex:'abc',novel:'가'.repeat(70000),idea:5}});
 check(many.writer.plots.length===20&&many.writer.plots[0].text==='v5'&&many.writer.plotIndex===0&&many.writer.novel.length===60000&&many.writer.idea==='','the newest 20 versions are kept and every field has a size limit');

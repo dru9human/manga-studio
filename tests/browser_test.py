@@ -1055,14 +1055,18 @@ def run_desktop(browser, url, mocks):
     ok(req["url"] == "https://text.novelai.net/oa/v1/chat/completions" and req["auth"] == "Bearer " + NOVELAI_TOKEN and NOVELAI_TOKEN not in req["url"], "the plot is asked of NovelAI's text API, the token in the header only")
     ok(req["body"]["model"] == "glm-4-6" and req["body"]["enable_thinking"] is False and req["body"]["stream"] is False and req["body"]["max_tokens"] == 2048
        and req["body"]["messages"][-1]["content"].endswith("\n/nothink"), "GLM-4.6 without thinking (flag and /nothink), not streamed, with the longest answer NovelAI allows")
-    ok("일반 독자용" in req["body"]["messages"][0]["content"] and "피즈가 거대한 문어" in req["body"]["messages"][1]["content"] and "이름을 그대로 써): 피즈, 문어" in req["body"]["messages"][1]["content"], "general-audience rules, the idea and the project's cast go out")
+    ok("일반 독자용" in req["body"]["messages"][0]["content"] and req["body"]["messages"][1]["content"].endswith("아이디어:\n피즈가 거대한 문어를 낚다가 친구가 되는 이야기. 코믹하게.\n/nothink")
+       and "이 등장인물로 써" not in req["body"]["messages"][1]["content"], "general-audience rules; the idea goes last, and the project's cast list is not pushed in")
+    ok(not page.is_checked("#writer-use-cast") and page.inner_text("#writer-cast-names") == "(피즈, 문어)", "using the cast list is off at first; its names are shown next to the switch")
     ok(page.inner_text("#plot-version") == "1/1번째 버전" and page.inner_text("#writer-status") == "쓰는 모델: glm-4-6", f"version 1 of the plot: {page.inner_text('#plot-version')} / {page.inner_text('#writer-status')}")
+    page.check("#writer-use-cast")
     page.fill("#plot-notes", "2번에서 문어가 먼저 장난치게")
     page.click("#revise-plot")
     page.wait_for_function("document.querySelector('#story-plot').value.includes('먼저 미끼로 장난친다')", timeout=20000)
     page.wait_for_selector("#busy-status", state="hidden")
     asked = mocks.writer[-1]["body"]["messages"][1]["content"]
-    ok("지금 플롯:\n1. 출항" in asked and "문어가 미끼를 문다." in asked and "수정사항:\n2번에서 문어가 먼저 장난치게" in asked, "a revision sends the plot on screen with the notes")
+    ok("지금 플롯:\n1. 출항" in asked and "문어가 미끼를 문다." in asked and asked.endswith("수정사항:\n2번에서 문어가 먼저 장난치게\n/nothink"), "a revision sends the plot on screen, the notes last")
+    ok("이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서):\n- 피즈: blue yordle\n- 문어: red octopus" in asked and state_now(page)["writer"]["useCast"] is True, "switched on, the cast list goes with the request: names and looks")
     ok(page.inner_text("#plot-version").startswith("2/2번째 버전 · 고친 내용: 2번에서 문어가") and page.input_value("#plot-notes") == "", "it becomes version 2, labelled with its notes; the notes box empties")
     page.click("#plot-prev")
     ok("문어가 미끼를 문다." in page.input_value("#story-plot") and page.inner_text("#plot-version") == "1/2번째 버전" and page.is_disabled("#plot-prev"), "◀ shows the first version again")
@@ -1090,6 +1094,7 @@ def run_desktop(browser, url, mocks):
     ok(any("지금 소설을 새로 쓴 소설로 바꿀까" in d for d in dialogs), "writing again asks before replacing the novel")
     scenes = [r["body"]["messages"][1]["content"] for r in mocks.writer[start:]]
     ok(len(scenes) == 3 and all("이 장면만 소설 문장으로" in t for t in scenes) and [t.count("이번에 쓸 부분 (") for t in scenes] == [1, 1, 1], "the novel is written one scene at a time")
+    ok(all("- 피즈: blue yordle" in t and "성격과 말투를 지켜" in t for t in scenes), "with the cast list on, each scene knows how the characters look")
     ok("바로 앞에 쓴 글의 끝부분:\n장면 1 본문." in scenes[1] and "바로 앞에 쓴 글" not in scenes[0] and "내일 또 놀자!" in scenes[0], "each scene sees the end of the one before, and the plot as edited by hand")
     novel = page.input_value("#story-output")
     ok([novel.count(f"장면 {i} 본문.") for i in (1, 2, 3)] == [1, 1, 1] and novel.count("\n\n") == 2, "the three scenes are joined in order")
@@ -1139,7 +1144,7 @@ def run_desktop(browser, url, mocks):
     page.wait_for_selector("#page-svg polygon.panel-frame")
     page.click("#writer summary")
     ok(page.input_value("#story-idea").startswith("피즈가 거대한 문어") and "내일 또 놀자!" in page.input_value("#story-plot") and page.inner_text("#plot-version").startswith("2/2번째 버전")
-       and page.input_value("#story-output") == novel and page.input_value("#story") == novel, "idea, plot versions, novel and story come back after a reload")
+       and page.input_value("#story-output") == novel and page.input_value("#story") == novel and page.is_checked("#writer-use-cast"), "idea, plot versions, novel, story and the cast switch come back after a reload")
     with page.expect_download() as info:
         page.click("#export-btn")
     saved_text = pathlib.Path(info.value.path()).read_text(encoding="utf-8")
