@@ -65,7 +65,13 @@
   }
   /* ---- lettering helpers ---- */
   const fontLinks = new Set();
-  const fontChoice = (project = state) => ({ dialogue: project.settings.fontDialogue, sfx: project.settings.fontSfx });
+  /* Everything the lettering engine needs to know about the project's look: fonts, balloon style, line colour. */
+  const fontChoice = (project = state) => ({
+    dialogue: project.settings.fontDialogue,
+    sfx: project.settings.fontSfx,
+    style: project.settings.balloonStyle,
+    ink: project.settings.balloonInk,
+  });
   function measure(text, font) {
     measureCtx ||= document.createElement("canvas").getContext("2d");
     if (!measureCtx) return T.roughWidth(text, font);
@@ -363,6 +369,13 @@
     $("smart-auto").checked = state.settings.smartPlace;
     $("font-dialogue").value = state.settings.fontDialogue;
     $("font-sfx").value = state.settings.fontSfx;
+    $("balloon-style").value = state.settings.balloonStyle;
+    const inkName = Object.keys(T.INK_PRESETS).find((k) => T.INK_PRESETS[k] === state.settings.balloonInk) || "custom";
+    $("balloon-ink").value = inkName;
+    $("balloon-ink-custom").hidden = inkName !== "custom";
+    $("balloon-ink-custom").value = state.settings.balloonInk;
+    $("thought-kind").value = state.settings.thoughtKind;
+    $("narration-kind").value = state.settings.narrationKind;
     $("doujin-slant").value = String(state.settings.doujinSlant);
     $("doujin-bleed").checked = state.settings.doujinBleed;
     renderReference();
@@ -939,7 +952,8 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     $("text-editor").hidden = !item;
     document.body.classList.toggle("text-editing", !!item && editMode === "text");
     if (!item) return;
-    $("text-editor-title").textContent = item.kind === "symbol" ? `기호 · ${T.SYMBOLS[item.symbol]}` : item.kind === "sfx" ? "효과음 · 손글씨" : "말풍선";
+    $("text-editor-title").textContent =
+      item.kind === "symbol" ? `기호 · ${T.SYMBOLS[item.symbol]}` : item.kind === "sfx" ? "효과음 · 손글씨" : item.kind === "caption" ? "풍선 없는 글자" : item.kind === "inner" ? "검은 풍선" : "말풍선";
     const balloon = T.isBalloon(item),
       symbol = item.kind === "symbol";
     $("text-content").hidden = symbol;
@@ -951,15 +965,17 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     $("text-rot-wrap").hidden = balloon;
     $("text-rot").value = item.rot;
     $("text-rot-value").textContent = `${Math.round(item.rot)}°`;
-    $("text-tone-wrap").hidden = balloon;
+    $("text-tone-wrap").hidden = balloon || item.kind === "caption";
     $("text-tone").value = item.tone;
-    $("text-tail-wrap").hidden = !["speech", "shout", "thought"].includes(item.kind);
+    $("text-color-wrap").hidden = item.kind !== "caption";
+    if (item.kind === "caption") $("text-color").value = item.color || T.INK;
+    $("text-tail-wrap").hidden = !T.TAILED.includes(item.kind);
     $("text-tail").checked = item.tail;
     $("text-link-wrap").hidden = !balloon || found.index === 0;
     $("text-link").checked = item.link;
     $("text-vertical-wrap").hidden = item.kind !== "sfx";
     $("text-vertical").checked = item.vertical;
-    $("text-rewrap").hidden = !balloon;
+    $("text-rewrap").hidden = !balloon && item.kind !== "caption";
   }
   /* If the floating editor covers the selected item, scroll the page so it shows above it. */
   function revealSelectedText() {
@@ -1046,7 +1062,8 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
               const g = T.layout(t, boxes[ci], measure, fonts);
               return {
                 item: i + 1,
-                kind: t.kind,
+                // The placement prompt knows the four classic kinds: the two newer ones behave like these.
+                kind: t.kind === "inner" ? "thought" : t.kind === "caption" ? "narration" : t.kind,
                 text: t.text.replace(/\n/g, " "),
                 speaker: t.speaker,
                 w: Math.round(((g.hw * 2) / boxes[ci].w) * 100) / 100,
@@ -1074,8 +1091,9 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
             const g = T.settle(t, box, measure, fonts);
             if (t.tail && !t.link && (pos.tailX !== pos.x || pos.tailY !== pos.y)) {
               T.aimTail(t, g, box.x + pos.tailX * box.w, box.y + pos.tailY * box.h);
-              // Point at the speaker without stabbing them: a short tail part of the way there.
-              t.tailLen = L.clamp(t.tailLen * 0.5, t.size * 0.6, t.size * 2.2);
+              // Point at the speaker without stabbing them: a short tail part of the way there
+              // (shorter still in the thin-line styles, where a long tail looks like a wire).
+              t.tailLen = fonts.style === "classic" ? L.clamp(t.tailLen * 0.5, t.size * 0.6, t.size * 2.2) : L.clamp(t.tailLen * 0.4, t.size * 0.55, t.size * 1.5);
             }
           }
         }
@@ -2056,6 +2074,54 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
         changed();
       };
     }
+    // ---- balloon style, line colour, and what the planner's thoughts and narration become ----
+    for (const [key, style] of Object.entries(T.STYLES)) {
+      const option = document.createElement("option");
+      option.value = key;
+      option.textContent = style.label;
+      $("balloon-style").append(option);
+    }
+    $("balloon-style").onchange = () => {
+      remember();
+      state.settings.balloonStyle = $("balloon-style").value;
+      changed();
+    };
+    $("balloon-ink").onchange = () => {
+      const name = $("balloon-ink").value;
+      $("balloon-ink-custom").hidden = name !== "custom";
+      // "Pick my own" starts from the colour in use: nothing changes until a colour is picked.
+      if (name === "custom") return void ($("balloon-ink-custom").value = state.settings.balloonInk);
+      remember();
+      state.settings.balloonInk = T.INK_PRESETS[name];
+      changed();
+    };
+    // The colour picker fires while the user drags inside it: one undo step for the whole pick.
+    let pickingInk = false;
+    $("balloon-ink-custom").oninput = () => {
+      if (!pickingInk) (remember(), (pickingInk = true));
+      state.settings.balloonInk = $("balloon-ink-custom").value;
+      changed();
+    };
+    $("balloon-ink-custom").onchange = () => (pickingInk = false);
+    for (const [id, key, from, to, words] of [
+      ["thought-kind", "thoughtKind", "thought", "inner", ["생각 풍선", "검은 풍선"]],
+      ["narration-kind", "narrationKind", "narration", "caption", ["나레이션 상자", "풍선 없는 글자"]],
+    ])
+      $(id).onchange = () => {
+        const want = $(id).value,
+          old = want === to ? from : to,
+          items = state.pages.flat().flatMap((p) => p.texts.filter((t) => t.kind === old));
+        remember();
+        state.settings[key] = want;
+        // The choice is for the next time the story is split; lettering that is already there changes only if asked.
+        if (items.length && confirm(`이미 있는 ${words[want === to ? 0 : 1]} ${items.length}개도 ${words[want === to ? 1 : 0]}(으)로 바꿀까?\n‘취소’를 누르면 다음에 컷을 나눌 때부터 적용돼.`))
+          for (const item of items) {
+            Object.assign(item, T.normalizeItem({ ...item, kind: want, size: T.DEFAULT_SIZE[want], rot: 0, tail: T.TAILED.includes(want) && !item.link }));
+            if (want !== "caption") delete item.color;
+          }
+        changed();
+        renderTextBar();
+      };
     $("smart-auto").onchange = () => {
       state.settings.smartPlace = $("smart-auto").checked;
       persist();
@@ -2113,15 +2179,18 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
           T.normalizeItem({
             ...item,
             kind,
-            size: T.isBalloon({ kind }) === wasBalloon ? item.size : T.DEFAULT_SIZE[kind],
-            rot: kind === "sfx" ? item.rot : 0,
-            tail: ["speech", "shout", "thought"].includes(kind) && !item.link,
+            size: T.isBalloon({ kind }) === wasBalloon && kind !== "caption" && item.kind !== "caption" ? item.size : T.DEFAULT_SIZE[kind],
+            rot: kind === "sfx" || (kind === "caption" && !wasBalloon) ? item.rot : 0,
+            tail: T.TAILED.includes(kind) && !item.link,
             text: kind === "sfx" ? item.text.replace(/\n/g, "") : item.text,
           }),
         );
+        if (kind !== "caption") delete item.color; // only lettering without a balloon has a colour of its own
       }, true);
     };
     $("text-tone").onchange = () => (remember(), editText((item) => (item.tone = $("text-tone").value)));
+    $("text-color").oninput = () => editText((item) => (item.color = $("text-color").value), false, true);
+    $("text-color-reset").onclick = () => (remember(), editText((item) => (item.color = ""), true));
     $("text-tail").onchange = () =>
       (remember(),
       editText((item) => {

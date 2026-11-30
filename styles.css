@@ -1596,3 +1596,21 @@ body.text-editing .toast {
     font-size: 16px;
   }
 }
+
+/* A select or a button sharing a row with a colour swatch (balloon line colour, caption colour). */
+.color-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 7px;
+}
+.color-row > select,
+.color-row > .btn {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.color-row > input[type="color"] {
+  flex: 0 0 52px;
+  width: 52px;
+  height: 38px;
+}

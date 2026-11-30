@@ -50,6 +50,12 @@
     // Lettering: font presets from bubbles.js, and the language the planner writes sound effects in.
     fontDialogue: "jua",
     fontSfx: "hand",
+    // How balloons are drawn (bubbles.js STYLES), their line colour, and which kind the planner's
+    // thoughts and narration become.
+    balloonStyle: "manga",
+    balloonInk: T.INK,
+    thoughtKind: "thought",
+    narrationKind: "narration",
     sfxLang: "mix",
     smartPlace: true,
     // Consistency between panels: one seed per scene for the first drawing, and fixed sides
@@ -123,6 +129,7 @@
         ])
       : B.normalizeCast(obj.globals.cast);
     const scenes = B.normalizeScenes(obj.scenes).map((s) => ({ ...s, seed: s.seed ?? randomSeed() }));
+    const letteringKinds = { thought: obj.settings?.thoughtKind, narration: obj.settings?.narrationKind };
     const pages = obj.pages.map((source, pi) => {
       const panels = Array.isArray(source) ? source : source?.panels;
       if (!Array.isArray(panels) || !panels.length || panels.length > 8)
@@ -157,7 +164,7 @@
         // Balloons and SFX. Planner output (lines/sfx) and the older single "dialogue" memo are
         // converted once; they start unplaced and get positions when the page geometry is known.
         if (Array.isArray(p.texts)) v.texts = T.normalizeItems(p.texts);
-        else if (Array.isArray(p.lines) || Array.isArray(p.sfx)) v.texts = T.fromPlan(p.lines, p.sfx);
+        else if (Array.isArray(p.lines) || Array.isArray(p.sfx)) v.texts = T.fromPlan(p.lines, p.sfx, letteringKinds);
         else {
           const memo = typeof p.dialogue === "string" ? p.dialogue.trim().slice(0, 300) : "";
           v.texts = memo ? T.fromPlan([{ speaker: 1, text: memo, tone: "speech" }], []) : [];
@@ -204,6 +211,11 @@
     settings.doujinBleed = obj.settings?.doujinBleed !== false;
     settings.fontDialogue = T.DIALOGUE_FONTS[obj.settings?.fontDialogue] ? obj.settings.fontDialogue : "jua";
     settings.fontSfx = T.SFX_FONTS[obj.settings?.fontSfx] ? obj.settings.fontSfx : "hand";
+    // Projects from before V6.7 have no style: they get the new default look (the old one is "classic").
+    settings.balloonStyle = T.STYLES[obj.settings?.balloonStyle] ? obj.settings.balloonStyle : "manga";
+    settings.balloonInk = /^#[0-9a-f]{6}$/i.test(obj.settings?.balloonInk) ? obj.settings.balloonInk.toLowerCase() : T.INK;
+    settings.thoughtKind = obj.settings?.thoughtKind === "inner" ? "inner" : "thought";
+    settings.narrationKind = obj.settings?.narrationKind === "caption" ? "caption" : "narration";
     settings.sfxLang = ["ko", "ja", "mix"].includes(obj.settings?.sfxLang) ? obj.settings.sfxLang : "mix";
     settings.smartPlace = obj.settings?.smartPlace !== false;
     settings.sceneSeed = obj.settings?.sceneSeed !== false;

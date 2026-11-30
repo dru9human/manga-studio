@@ -7,17 +7,17 @@
 <meta name="robots" content="noindex">
 <title>Manga Tag Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23bba4ff%22/%3E%3Cpath d=%22M8 7h7v18H8zM17 7h7v8h-7zM17 17h7v8h-7z%22 fill=%22%2322202b%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=6.6">
-<script defer src="vendor/fflate.js?v=6.6"></script>
-<script defer src="layout.js?v=6.6"></script>
-<script defer src="bubbles.js?v=6.6"></script>
-<script defer src="backend.js?v=6.6"></script>
-<script defer src="project.js?v=6.6"></script>
-<script defer src="app.js?v=6.6"></script>
+<link rel="stylesheet" href="styles.css?v=6.7">
+<script defer src="vendor/fflate.js?v=6.7"></script>
+<script defer src="layout.js?v=6.7"></script>
+<script defer src="bubbles.js?v=6.7"></script>
+<script defer src="backend.js?v=6.7"></script>
+<script defer src="project.js?v=6.7"></script>
+<script defer src="app.js?v=6.7"></script>
 </head>
 <body data-pane="story">
 <header class="topbar">
-  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.6</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
+  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.7</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
   <div class="top-actions"><span id="save-state" class="save-state" role="status">준비 중</span><button id="undo" class="icon-btn" title="실행 취소 · Ctrl+Z" aria-label="실행 취소">↶</button><button id="redo" class="icon-btn" title="다시 실행 · Ctrl+Shift+Z" aria-label="다시 실행">↷</button><span class="divider"></span><button id="import-btn" class="btn subtle"><span class="wide-only">프로젝트 </span>열기</button><button id="export-btn" class="btn"><span class="wide-only">프로젝트 </span>저장</button><button id="api-settings" class="btn purple">⚙<span class="wide-only"> API 연결</span></button></div>
 </header>
 <div class="workspace">
@@ -92,13 +92,16 @@
     <div id="text-editor" class="text-editor" role="group" aria-label="선택한 글자 편집" hidden>
       <div class="text-editor-head"><strong id="text-editor-title">선택한 글자</strong><button id="text-done" class="btn small subtle" type="button">닫기</button></div>
       <textarea id="text-content" class="field" aria-label="글자 내용" placeholder="대사나 효과음. 줄을 바꾸면 그대로 반영돼."></textarea>
-      <div class="grid2"><label id="text-kind-wrap">종류<select id="text-kind"><option value="speech">말풍선</option><option value="shout">외침</option><option value="thought">생각</option><option value="narration">나레이션 상자</option><option value="sfx">효과음 · 손글씨</option></select></label><label>크기 · <output id="text-size-value"></output><input id="text-size" type="range" min="10" max="140" step="1"></label><label id="text-rot-wrap">기울기 · <output id="text-rot-value"></output><input id="text-rot" type="range" min="-45" max="45" step="1"></label><label id="text-tone-wrap">글자 색<select id="text-tone"><option value="dark">검은 글자 + 흰 테두리</option><option value="light">흰 글자 + 검은 테두리</option></select></label></div>
+      <div class="grid2"><label id="text-kind-wrap">종류<select id="text-kind"><option value="speech">말풍선</option><option value="shout">외침</option><option value="thought">생각</option><option value="narration">나레이션 상자</option><option value="inner">검은 풍선 · 속마음</option><option value="caption">풍선 없는 글자</option><option value="sfx">효과음 · 손글씨</option></select></label><label>크기 · <output id="text-size-value"></output><input id="text-size" type="range" min="10" max="140" step="1"></label><label id="text-rot-wrap">기울기 · <output id="text-rot-value"></output><input id="text-rot" type="range" min="-45" max="45" step="1"></label><label id="text-tone-wrap">글자 색<select id="text-tone"><option value="dark">검은 글자 + 흰 테두리</option><option value="light">흰 글자 + 검은 테두리</option></select></label><label id="text-color-wrap">글자 색 <span class="muted">테두리는 자동</span><span class="color-row"><input id="text-color" type="color" value="#151518" aria-label="글자 색 고르기"><button id="text-color-reset" class="btn small subtle" type="button">검정으로</button></span></label></div>
       <div class="row wrap"><label class="check" id="text-tail-wrap"><input type="checkbox" id="text-tail"> 꼬리</label><label class="check" id="text-link-wrap"><input type="checkbox" id="text-link"> 앞 말풍선과 이어 붙이기</label><label class="check" id="text-vertical-wrap"><input type="checkbox" id="text-vertical"> 세로로 쌓기</label><button id="text-rewrap" class="btn small subtle" type="button">줄 다시 나누기</button><button id="text-delete" class="btn small subtle" type="button">삭제</button></div>
     </div>
     <div class="row wrap"><button id="auto-texts" class="btn small subtle" type="button">이 페이지 자동 배치</button><button id="smart-texts" class="btn small purple" type="button">✦ 그림 보고 자리 잡기</button><button id="smart-texts-all" class="btn small subtle" type="button">모든 페이지</button></div>
     <details class="compact-detail" id="text-more"><summary>쓰는 법 · 설정 · 글꼴</summary>
       <p id="text-hint" class="hint">컷을 누르면 그 컷에 새 글자를 넣을 수 있어. 글자는 눌러서 고르고 끌어서 옮겨. 고르면 아래에 편집 창이 떠. 보라색 네모는 크기, 청록색 동그라미는 꼬리 방향이야. 자동 배치는 규칙대로 놓고, ‘그림 보고 자리 잡기’는 <span data-ai="i">Gemini가</span> 컷 그림을 보고 얼굴을 피해서 놓아. 직접 옮긴 글자는 자동으로 다시 옮기지 않아.</p>
       <label class="check space-top"><input type="checkbox" id="smart-auto"> <span>뚝딱 만들 때 그림 보고 자리 잡기까지 하기 <span class="muted">(줄인 컷 그림을 <span data-ai="ro">Gemini로</span> 보내)</span></span></label>
+      <div class="grid2 space-top"><label>말풍선 스타일<select id="balloon-style"></select></label><label>말풍선 선 색<span class="color-row"><select id="balloon-ink"><option value="black">검정</option><option value="grey">진회색</option><option value="custom">직접</option></select><input id="balloon-ink-custom" type="color" value="#151518" aria-label="말풍선 선 색 고르기" hidden></span></label></div>
+      <div class="grid2"><label>생각 대사는<select id="thought-kind"><option value="thought">구름 풍선</option><option value="inner">검은 풍선</option></select></label><label>나레이션은<select id="narration-kind"><option value="narration">상자</option><option value="caption">풍선 없는 글자</option></select></label></div>
+      <p class="hint">스타일은 일본 만화(가는 선) · 손그림 펜(살짝 삐뚤게) · 선 없는 흰 풍선 · 예전 모양(굵은 선) 네 가지야. 스타일과 선 색은 이 프로젝트의 모든 말풍선에 바로 적용돼. 선 색을 ‘직접’으로 두고 그림의 선 색에 맞추면 더 잘 어울려. 생각·나레이션 모양은 컷을 나눌 때 쓰고, 하나씩은 글자를 골라 ‘종류’에서 바꿔.</p>
       <div class="grid2 space-top"><label>대사 글꼴<select id="font-dialogue"></select></label><label>효과음 글꼴<select id="font-sfx"></select></label></div><p class="hint">글꼴은 Google Fonts에서 불러와.</p>
     </details>
   </div>

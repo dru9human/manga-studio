@@ -12,12 +12,36 @@
   "use strict";
   const W = 1000,
     H = 1400;
-  const BALLOONS = ["speech", "shout", "thought", "narration"];
-  const KINDS = [...BALLOONS, "sfx", "symbol"];
+  /* inner: a black balloon with white words (a voice in the head). caption: words with a halo laid
+     straight on the picture, no balloon at all. */
+  const BALLOONS = ["speech", "shout", "thought", "narration", "inner"];
+  const KINDS = [...BALLOONS, "caption", "sfx", "symbol"];
+  const TAILED = ["speech", "shout", "thought", "inner"];
   const SYMBOLS = { shake: "떨림", sweat: "땀", surprise: "놀람", note: "음표" };
-  const DEFAULT_SIZE = { speech: 24, shout: 28, thought: 23, narration: 21, sfx: 36, symbol: 64 };
+  const DEFAULT_SIZE = { speech: 24, shout: 28, thought: 23, narration: 21, inner: 22, caption: 25, sfx: 36, symbol: 64 };
   const INK = "#151518",
     PAPER = "#ffffff";
+  /* How balloons are drawn. sw: visible line width on the 1000-wide page (the panel border is 4).
+     power: 2 is an oval, more makes it boxier and roomier for the same text. wobble: hand-drawn
+     unevenness. base, bend, tail: half-width of the tail where it leaves the balloon, how much it
+     curves, and its usual length, all in units of the lettering size.
+     "classic" is the look of V6.1–V6.6 and is what the library uses when no style is given. */
+  const STYLES = {
+    manga: { label: "일본 만화", sw: 1.8, power: 2.35, wobble: 0, base: 0.2, bend: 0.2, tail: 0.75 },
+    pen: { label: "손그림 펜", sw: 2.2, power: 2.1, wobble: 1, base: 0.2, bend: 0.2, tail: 0.75 },
+    plain: { label: "선 없는 풍선", sw: 0, power: 2.2, wobble: 0.4, base: 0.1, bend: 0.3, tail: 0.85 },
+    classic: { label: "예전 모양", sw: 3, tail: 0.95 },
+  };
+  const INK_PRESETS = { black: INK, grey: "#56565e" };
+  const DARK = "#17171d";
+  const isHex = (v) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
+  const styleOf = (look) => (STYLES[look?.style] ? look.style : "classic");
+  const inkOf = (look) => (isHex(look?.ink) ? look.ink : INK);
+  /* 0 = black, 1 = white: decides whether a halo should be light or dark. */
+  function luminance(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  }
   /* Google Fonts families; the second family covers Japanese kana for untranslated-style SFX. */
   const DIALOGUE_FONTS = {
     jua: { label: "둥근 만화체 (Jua)", families: ["Jua", "Yusei Magic"], weight: 400 },
@@ -78,13 +102,13 @@
     return normalizeItem({
       id: uid(),
       kind: k,
-      text: isBalloon({ kind: k }) ? wrapText(text) : String(text),
+      text: isBalloon({ kind: k }) || k === "caption" ? wrapText(text) : String(text),
       size: DEFAULT_SIZE[k],
       x: 0.5,
       y: 0.5,
       rot: 0,
       tone: "dark",
-      tail: k === "speech" || k === "shout" || k === "thought",
+      tail: TAILED.includes(k),
       tailAngle: Math.PI / 2,
       tailLen: DEFAULT_SIZE[k],
       placed: false,
@@ -103,7 +127,7 @@
       size: clamp(raw?.size ?? DEFAULT_SIZE[kind], 8, 320),
       rot: clamp(raw?.rot ?? 0, -180, 180),
       tone: raw?.tone === "light" ? "light" : "dark",
-      tail: raw?.tail !== false && (kind === "speech" || kind === "shout" || kind === "thought"),
+      tail: raw?.tail !== false && TAILED.includes(kind),
       tailAngle: Number.isFinite(Number(raw?.tailAngle)) ? Number(raw.tailAngle) : Math.PI / 2,
       tailLen: clamp(raw?.tailLen ?? DEFAULT_SIZE[kind], 0, 320),
       link: raw?.link === true && BALLOONS.includes(kind),
@@ -113,6 +137,8 @@
       manual: raw?.manual === true,
     };
     if (kind === "symbol") item.symbol = SYMBOLS[raw?.symbol] ? raw.symbol : "shake";
+    // Lettering without a balloon may have a colour of its own (red words with a white edge, say).
+    if (kind === "caption") item.color = isHex(raw?.color) ? raw.color.toLowerCase() : "";
     return item;
   }
   function normalizeItems(list) {
@@ -126,14 +152,16 @@
     });
   }
   /* Planner output → items. Positions are filled in later by autoPlace (they start "unplaced"). */
-  function fromPlan(lines, sfx) {
-    const items = [];
+  function fromPlan(lines, sfx, kinds = null) {
+    const items = [],
+      // The project may draw thoughts as black balloons and narration as lettering without a box.
+      as = { thought: kinds?.thought === "inner" ? "inner" : "thought", narration: kinds?.narration === "caption" ? "caption" : "narration" };
     for (const line of Array.isArray(lines) ? lines.slice(0, 4) : []) {
       const text = String(line?.text ?? "").trim();
       if (!text) continue;
       const speaker = Number.isInteger(Number(line.speaker)) && Number(line.speaker) > 0 ? Number(line.speaker) : 0,
         tone = ["shout", "thought", "narration"].includes(line.tone) ? line.tone : speaker === 0 && line.tone !== "speech" ? "narration" : "speech";
-      items.push(newItem(tone, text, { speaker }));
+      items.push(newItem(as[tone] || tone, text, { speaker }));
     }
     for (const word of Array.isArray(sfx) ? sfx.slice(0, 3) : []) {
       const text = String(word ?? "").trim();
@@ -225,6 +253,118 @@
     }
     return out;
   }
+  /* ---- the newer styles: a rounded body sampled as points, so it can be boxier than an oval and a
+     little uneven, with a short curved tail that grows out of it ---- */
+  function wobbleOf(id, strength) {
+    if (!strength) return [];
+    const h = hash(id + "~");
+    return [[2, 0.022], [3, 0.016], [5, 0.009]].map(([k, a], i) => [k, a * strength, (((h >>> (i * 8)) & 255) / 255) * Math.PI * 2]);
+  }
+  /* The point of the body's edge at angle t. shape = { rx, ry, n, wob }. */
+  function rim(shape, t) {
+    const c = Math.cos(t),
+      s = Math.sin(t),
+      e = 2 / shape.n;
+    let m = 1;
+    for (const [k, a, p] of shape.wob) m += a * Math.sin(k * t + p);
+    return [shape.rx * m * Math.sign(c) * Math.abs(c) ** e, shape.ry * m * Math.sign(s) * Math.abs(s) ** e];
+  }
+  /* Grow the body until the block of text (half-width hw, half-height hh) sits inside it. */
+  function fitShape(shape, hw, hh, room = 0.86) {
+    const f = (hw / shape.rx) ** shape.n + (hh / shape.ry) ** shape.n;
+    if (f > room) {
+      const k = (f / room) ** (1 / shape.n);
+      shape.rx *= k;
+      shape.ry *= k;
+    }
+    return shape;
+  }
+  function tipOf(shape, angle, length) {
+    const [ex, ey] = rim(shape, angle),
+      n = Math.hypot(ex, ey) || 1;
+    return [ex + (ex / n) * length, ey + (ey / n) * length];
+  }
+  /* A smooth curve through points (Catmull-Rom written as cubic Béziers), continuing from the current
+     point, which must be points[0]. before/after are the neighbours beyond the two ends. */
+  function through(points, before, after) {
+    const p = [before, ...points, after];
+    let d = "";
+    for (let i = 1; i < p.length - 2; i++) {
+      const [a, b, c, e] = [p[i - 1], p[i], p[i + 1], p[i + 2]];
+      d += `C${round(b[0] + (c[0] - a[0]) / 6)} ${round(b[1] + (c[1] - a[1]) / 6)} ${round(c[0] - (e[0] - b[0]) / 6)} ${round(c[1] - (e[1] - b[1]) / 6)} ${round(c[0])} ${round(c[1])}`;
+    }
+    return d;
+  }
+  /* The body with its tail as one closed path. inset(t) pulls the edge inwards by that many units:
+     the white inside of a pen-style balloon is drawn with it, which makes the line swell and thin. */
+  function blobPath(shape, item, size, st, inset = null) {
+    const at = inset
+      ? (t) => {
+          const [x, y] = rim(shape, t),
+            k = 1 - inset(t) / (Math.hypot(x, y) || 1);
+          return [x * k, y * k];
+        }
+      : (t) => rim(shape, t);
+    const N = 44,
+      start = (q) => `M${round(q[0])} ${round(q[1])}`;
+    if (!item.tail || item.tailLen < 2) {
+      const step = (Math.PI * 2) / N,
+        pts = Array.from({ length: N + 1 }, (_, i) => at(i * step));
+      return `${start(pts[0])}${through(pts, at(-step), at(step))}Z`;
+    }
+    const t0 = item.tailAngle,
+      e = 0.02,
+      [x1, y1] = rim(shape, t0 - e),
+      [x2, y2] = rim(shape, t0 + e),
+      speed = Math.hypot(x2 - x1, y2 - y1) / (2 * e) || 1,
+      halfBase = size * st.base,
+      half = clamp(halfBase / speed, 0.03, 0.5),
+      step = (Math.PI * 2 - half * 2) / N,
+      // Round the body the long way, from one side of the tail to the other.
+      pts = Array.from({ length: N + 1 }, (_, i) => at(t0 + half + i * step)),
+      from = pts[0],
+      to = pts[N],
+      [ex, ey] = rim(shape, t0),
+      n = Math.hypot(ex, ey) || 1,
+      tip = [ex + (ex / n) * item.tailLen, ey + (ey / n) * item.tailLen],
+      // Both edges lean the same way, one more than the other: a tail like a comma. The lean is
+      // limited so that the two edges never cross on a long tail.
+      lean = Math.min(item.tailLen * st.bend, halfBase * 1.7) * (hash(item.id) & 1 ? 1 : -1),
+      px = (-ey / n) * lean,
+      py = (ex / n) * lean,
+      c1 = [(to[0] + tip[0]) / 2 + px, (to[1] + tip[1]) / 2 + py],
+      c2 = [(from[0] + tip[0]) / 2 + px * 0.45, (from[1] + tip[1]) / 2 + py * 0.45];
+    return `${start(from)}${through(pts, at(t0 + half - step), at(t0 - half + step))}Q${round(c1[0])} ${round(c1[1])} ${round(tip[0])} ${round(tip[1])}Q${round(c2[0])} ${round(c2[1])} ${round(from[0])} ${round(from[1])}Z`;
+  }
+  /* A shout: sharp points joined by shallow inward curves, like a burst cut out of paper.
+     The points stand the same height all round (not further out on the long sides). */
+  function burstPath(shape, item, size) {
+    const perimeter = Math.PI * (3 * (shape.rx + shape.ry) - Math.sqrt((3 * shape.rx + shape.ry) * (shape.rx + 3 * shape.ry))),
+      spikes = Math.max(9, Math.round(perimeter / (size * 1.45))),
+      seed = hash(item.id),
+      step = (Math.PI * 2) / spikes,
+      // Start so that one point looks straight along the tail.
+      first = item.tail ? item.tailAngle : -Math.PI / 2,
+      out = (q, h) => {
+        const r = Math.hypot(q[0], q[1]) || 1;
+        return [q[0] * (1 + h / r), q[1] * (1 + h / r)];
+      },
+      peaks = [],
+      dips = [];
+    for (let i = 0; i < spikes; i++) {
+      const j1 = ((seed >>> (i % 16)) & 7) / 7,
+        j2 = ((seed >>> ((i + 5) % 16)) & 7) / 7,
+        t = first + (i + (i ? (j1 - 0.5) * 0.34 : 0)) * step;
+      peaks.push(i === 0 && item.tail && item.tailLen >= 2 ? tipOf(shape, item.tailAngle, Math.max(item.tailLen, size * 0.6)) : out(rim(shape, t), size * (0.34 + j2 * 0.3)));
+      dips.push(out(rim(shape, first + (i + 0.5) * step), -size * 0.06));
+    }
+    let d = `M${round(peaks[0][0])} ${round(peaks[0][1])}`;
+    for (let i = 0; i < spikes; i++) {
+      const next = peaks[(i + 1) % spikes];
+      d += `Q${round(dips[i][0])} ${round(dips[i][1])} ${round(next[0])} ${round(next[1])}`;
+    }
+    return d + "Z";
+  }
   function symbolShapes(item) {
     const s = item.size,
       r = (v) => round(v * s),
@@ -264,13 +404,17 @@
   }
 
   /* ---------------- layout of one item ---------------- */
+  /* `fonts` is the project's lettering choice: { dialogue, sfx } font presets, and optionally
+     { style, ink } for the balloon style and line colour. */
   function layout(item, box, measure = roughWidth, fonts = null) {
     const preset = presets(fonts)[item.kind === "sfx" ? "sfx" : "dialogue"],
       size = item.size,
       font = cssFont(preset, size),
       cx = box.x + item.x * box.w,
       cy = box.y + item.y * box.h,
-      out = { id: item.id, kind: item.kind, cx, cy, rot: 0, size, font, family: familyCss(preset), weight: preset.weight, lines: [], outline: [], shapes: [], tail: null, sw: 3 };
+      style = styleOf(fonts),
+      st = STYLES[style],
+      out = { id: item.id, kind: item.kind, cx, cy, rot: 0, size, font, family: familyCss(preset), weight: preset.weight, lines: [], outline: [], shapes: [], tail: null, sw: st.sw, ink: inkOf(fonts), paper: PAPER };
     if (item.kind === "symbol") {
       out.rot = item.rot;
       out.shapes = symbolShapes(item);
@@ -293,14 +437,81 @@
       out.hh = halfH + size * 0.1;
       return out;
     }
+    if (item.kind === "caption") {
+      // Words on the picture itself: their own colour, edged with whichever of white and black shows it best.
+      const fill = item.color || INK,
+        light = luminance(fill) > 0.62;
+      out.rot = item.rot;
+      out.sw = 0;
+      out.text = { fill, halo: light ? INK : PAPER, haloW: round(Math.max(5, size * 0.24)), inner: 0 };
+      out.hw = halfW + size * 0.2;
+      out.hh = halfH + size * 0.12;
+      return out;
+    }
     out.text = { fill: INK, halo: null, haloW: 0, inner: 0 };
     const short = [...texts.join("")].length <= 2; // "?" or "!!" balloons are small and round
+    // The text block as the body has to hold it: line height is taller than the letters themselves.
+    const inkH = Math.max(size * 0.5, halfH - (lineHeight - size) * 0.5);
+    if (item.kind === "inner") {
+      // A dark, slightly uneven blob in every style; small dots lead to the one who thinks it.
+      let rx = halfW * 1.14 + size * 0.6,
+        ry = halfH * 1.16 + size * 0.58;
+      const mean = (rx + ry) / 2;
+      rx += (mean - rx) * 0.35;
+      ry += (mean - ry) * 0.35;
+      const shape = fitShape({ rx, ry, n: 2.15, wob: wobbleOf(item.id, 0.8) }, halfW, inkH);
+      out.outline = [blobPath(shape, { ...item, tail: false }, size, STYLES.pen)];
+      out.ink = out.paper = DARK;
+      out.sw = 1;
+      out.text.fill = PAPER;
+      out.rx = out.hw = shape.rx;
+      out.ry = out.hh = shape.ry;
+      out.rimAt = (t) => rim(shape, t);
+      if (item.tail && item.tailLen >= 2) {
+        for (const [k, r] of [[0.4, 0.17], [0.92, 0.1]]) out.outline.push(circle(...tipOf(shape, item.tailAngle, item.tailLen * k), size * r));
+        out.tail = tipOf(shape, item.tailAngle, item.tailLen).map(round);
+      }
+      return out;
+    }
     if (item.kind === "narration") {
-      const w = halfW + size * 0.7,
-        h = halfH + size * 0.5;
+      const w = halfW + size * (style === "classic" ? 0.7 : 0.58),
+        h = halfH + size * (style === "classic" ? 0.5 : 0.4);
       out.outline = [`M${round(-w)} ${round(-h)}H${round(w)}V${round(h)}H${round(-w)}Z`];
       out.hw = w;
       out.hh = h;
+      return out;
+    }
+    if (style !== "classic") {
+      // Snug around the text instead of a forced tall oval; a lone "?" stays roundish.
+      let rx = halfW * 1.12 + size * (short ? 0.62 : 0.5),
+        ry = halfH * 1.12 + size * (short ? 0.5 : 0.46);
+      if (short) rx = Math.max(rx, ry * 0.92);
+      const shape = fitShape({ rx, ry, n: st.power, wob: wobbleOf(item.id, st.wobble) }, halfW, inkH);
+      if (item.kind === "shout") {
+        shape.n = Math.max(shape.n, 2.5);
+        shape.wob = [];
+        out.outline = [burstPath(shape, item, size)];
+      } else if (item.kind === "thought") {
+        out.outline = thoughtPaths(shape.rx * 1.03, shape.ry * 1.05, item, size);
+        shape.rx *= 1.03;
+        shape.ry *= 1.05;
+        shape.n = 2;
+        shape.wob = [];
+      } else {
+        out.outline = [blobPath(shape, item, size, st)];
+        if (st.wobble >= 1 && st.sw) {
+          // Hand-drawn line: the white inside is a slightly different shape, so the line swells and thins.
+          const phase = ((hash(item.id + "i") & 255) / 255) * Math.PI * 2;
+          out.inside = [blobPath(shape, item, size, st, (t) => st.sw * (0.12 + 0.42 * Math.sin(3 * t + phase)))];
+        }
+      }
+      out.rx = out.hw = shape.rx;
+      out.ry = out.hh = shape.ry;
+      out.rimAt = (t) => rim(shape, t);
+      if (item.tail && item.tailLen >= 2) {
+        const reach = item.kind === "thought" ? item.tailLen * 1.08 : item.kind === "shout" ? Math.max(item.tailLen, size * 0.5) : item.tailLen;
+        out.tail = tipOf(shape, item.tailAngle, reach).map(round);
+      }
       return out;
     }
     let rx = halfW * 1.3 + size * (short ? 0.75 : 0.62),
@@ -339,6 +550,27 @@
       rx = geometry.rx || geometry.hw,
       ry = geometry.ry || geometry.hh;
     if (Math.hypot(dx, dy) < 1) return;
+    if (geometry.rimAt) {
+      // The tail leaves the body along the line from its centre: find the edge point that lies in the
+      // direction of the target (start from the oval's answer, then correct for the real outline).
+      const want = Math.atan2(dy, dx),
+        off = (t) => {
+          const [x, y] = geometry.rimAt(t),
+            d = want - Math.atan2(y, x);
+          return Math.atan2(Math.sin(d), Math.cos(d));
+        };
+      let t = Math.atan2(dy / ry, dx / rx);
+      for (let i = 0; i < 6; i++) {
+        const miss = off(t),
+          slope = (off(t - 0.01) - off(t + 0.01)) / 0.02; // how fast the edge direction turns with t
+        if (Math.abs(miss) < 1e-4 || !(slope > 0.05)) break;
+        t += clamp(miss / slope, -0.5, 0.5);
+      }
+      item.tailAngle = t;
+      const [ex, ey] = geometry.rimAt(t);
+      item.tailLen = clamp(Math.hypot(dx, dy) - Math.hypot(ex, ey), item.size * 0.35, 260);
+      return;
+    }
     item.tailAngle = Math.atan2(dy / ry, dx / rx);
     const [ex, ey] = edge(rx, ry, item.tailAngle);
     item.tailLen = clamp(Math.hypot(dx, dy) - Math.hypot(ex, ey), item.size * 0.35, 260);
@@ -376,9 +608,11 @@
     let b = 0,
       s = 0,
       previous = null;
+    const tailLength = STYLES[styleOf(fonts)].tail;
     for (const item of items) {
       if (item.kind === "symbol") continue;
-      const balloon = isBalloon(item);
+      // Lettering without a balloon is still a line of the script: it takes a place like narration does.
+      const balloon = isBalloon(item) || item.kind === "caption";
       if (!only(item)) {
         if (balloon) (b++, (previous = item));
         else s++;
@@ -395,7 +629,8 @@
         }
         let [x, y] = balloonSlots[b % balloonSlots.length];
         x = flip(x);
-        if (item.kind === "narration") [x, y] = [flip(b % 2 ? 0.22 : 0.78), b < 2 ? 0.1 : 0.9];
+        if (item.kind === "narration" || item.kind === "caption") [x, y] = [flip(b % 2 ? 0.22 : 0.78), b < 2 ? 0.1 : 0.9];
+        if (item.kind === "caption") item.rot = 0;
         if (item.link && previous) {
           // Hang the second lobe below and towards the next reading position.
           const pg = layout(previous, box, measure, fonts);
@@ -408,9 +643,9 @@
         settle(item, box, measure, fonts);
         if (item.tail) {
           // Without seeing the picture, the best guess for the speaker is the middle of the panel.
-          item.tailLen = item.size * 0.95;
+          item.tailLen = item.size * tailLength;
           aimTail(item, layout(item, box, measure, fonts), box.x + box.w * 0.5, box.y + box.h * 0.56);
-          item.tailLen = item.size * 0.95;
+          item.tailLen = item.size * tailLength;
         }
         b++;
         previous = item;
@@ -436,11 +671,12 @@
     // Pass 1: every outline of the group, twice as thick as wanted. Pass 2 paints the white insides
     // over the inner half, so overlapping balloons fuse into one shape.
     for (const g of geos)
-      for (const d of g.outline)
-        out += `<path transform="${transformOf(g)}" d="${d}" fill="none" stroke="${INK}" stroke-width="${g.sw * 2}" stroke-linejoin="round" pointer-events="none"/>`;
+      if (g.sw)
+        for (const d of g.outline)
+          out += `<path transform="${transformOf(g)}" d="${d}" fill="none" stroke="${g.ink}" stroke-width="${round(g.sw * 2)}" stroke-linejoin="round" pointer-events="none"/>`;
     for (const g of geos) {
       out += `<g class="text-item" data-text="${esc(g.id)}" data-cut="${cut}" transform="${transformOf(g)}">`;
-      for (const d of g.outline) out += `<path d="${d}" fill="${PAPER}"/>`;
+      for (const d of g.inside || g.outline) out += `<path d="${d}" fill="${g.paper}"/>`;
       if (!g.outline.length)
         out += `<rect x="${round(-g.hw)}" y="${round(-g.hh)}" width="${round(g.hw * 2)}" height="${round(g.hh * 2)}" fill="transparent"/>`;
       for (const shape of g.shapes) {
@@ -468,16 +704,17 @@
       ctx.lineCap = "round";
     };
     for (const g of geos) {
+      if (!g.sw) continue;
       enter(g);
-      ctx.strokeStyle = INK;
+      ctx.strokeStyle = g.ink;
       ctx.lineWidth = g.sw * 2;
       for (const d of g.outline) ctx.stroke(new Path2DImpl(d));
       ctx.restore();
     }
     for (const g of geos) {
       enter(g);
-      ctx.fillStyle = PAPER;
-      for (const d of g.outline) ctx.fill(new Path2DImpl(d));
+      ctx.fillStyle = g.paper;
+      for (const d of g.inside || g.outline) ctx.fill(new Path2DImpl(d));
       for (const shape of g.shapes) {
         const path = new Path2DImpl(shape.d);
         if (shape.halo) {
@@ -524,6 +761,10 @@
     H,
     KINDS,
     BALLOONS,
+    TAILED,
+    STYLES,
+    INK_PRESETS,
+    styleOf,
     SYMBOLS,
     DEFAULT_SIZE,
     DIALOGUE_FONTS,

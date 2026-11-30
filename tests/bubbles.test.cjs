@@ -133,4 +133,105 @@ const lay1 = L.doujin(page, {}, { seed: 1 }), lay2 = L.doujin(page, {}, { seed: 
 T.autoPlace(page[0].texts, L.geometry(lay1, {}).boxes[0], {});
 const g1 = T.layout(page[0].texts[0], L.geometry(lay1, {}).boxes[0]), g2 = T.layout(page[0].texts[0], L.geometry(lay2, {}).boxes[0]), b2 = L.geometry(lay2, {}).boxes[0];
 ok((g1.cx !== g2.cx || g1.cy !== g2.cy) && g2.cx > b2.x && g2.cx < b2.x + b2.w && g2.cy > b2.y && g2.cy < b2.y + b2.h, "lettering follows its panel when the page is laid out again");
-console.log(`PASS: ${checks} lettering assertions (wrapping, shapes, placement, drawing, project model).`);
+
+// ---- V6.7: balloon styles, line colour, black balloons, lettering without a balloon
+eq(Object.keys(T.STYLES), ["manga", "pen", "plain", "classic"], "four styles; the old look stays available");
+eq([T.styleOf(null), T.styleOf({ style: "nope" }), T.styleOf({ style: "pen" })], ["classic", "classic", "pen"], "without a style the library draws the old look (older callers see no change)");
+const talk = T.newItem("speech", "저기, 이제 돌아가자~", { id: "talk", x: 0.5, y: 0.5, tailAngle: 1.9, placed: true });
+const oldGeo = T.layout(talk, box), mangaGeo = T.layout(talk, box, undefined, { style: "manga" }), penGeo = T.layout(talk, box, undefined, { style: "pen" }), plainGeo = T.layout(talk, box, undefined, { style: "plain" });
+eq(JSON.stringify(T.layout(talk, box, undefined, { style: "classic" })), JSON.stringify(oldGeo), "classic style is exactly the old drawing");
+ok(mangaGeo.hw * mangaGeo.hh < oldGeo.hw * oldGeo.hh * 0.62 && mangaGeo.hh < mangaGeo.hw, `new styles hug the text instead of forcing a tall oval (${Math.round(oldGeo.hw)}×${Math.round(oldGeo.hh)} → ${Math.round(mangaGeo.hw)}×${Math.round(mangaGeo.hh)})`);
+ok(mangaGeo.sw < oldGeo.sw * 0.7 && penGeo.sw < oldGeo.sw && plainGeo.sw === 0, "thinner lines; none at all in the plain style");
+// every corner of the text block stays inside the body, for short and long text, in every new style
+const numbers = (d) => d.match(/-?\d+(\.\d+)?/g).map(Number);
+const pointsOf = (d) => { const n = numbers(d.split("Q")[0]), out = [[n[0], n[1]]]; for (let i = 2; i + 5 < n.length; i += 6) out.push([n[i + 4], n[i + 5]]); return out; };
+const inside = (pts, x, y) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) if (pts[i][1] > y !== pts[j][1] > y && x < ((pts[j][0] - pts[i][0]) * (y - pts[i][1])) / (pts[j][1] - pts[i][1]) + pts[i][0]) c = !c; return c; };
+for (const style of ["manga", "pen", "plain"])
+  for (const text of ["어?", "저기, 이제 돌아가자~", "무, 물론이지 하지만 노크하고 나면 상대방 대답을 듣고 열어 줄래?", "한 줄로 길게 쓴 대사입니다"]) {
+    const it = T.newItem("speech", text, { id: "fit" + style + text.length, tailAngle: 2.2, placed: true });
+    if (text.startsWith("한 줄")) it.text = text; // one long line: the wide case
+    const g = T.layout(it, box, undefined, { style }), pts = pointsOf(g.outline[0]), font = T.cssFont(T.presets().dialogue, it.size);
+    const halfW = Math.max(...it.text.split("\n").map((l) => T.roughWidth(l, font))) / 2, top = Math.min(...g.lines.map((l) => l.y)) - it.size * 0.8, bottom = Math.max(...g.lines.map((l) => l.y)) + it.size * 0.12;
+    ok([[-halfW, top], [halfW, top], [-halfW, bottom], [halfW, bottom]].every(([x, y]) => inside(pts, x, y)), `${style}: "${text.slice(0, 8)}…" fits inside its balloon`);
+    ok(/Q[^Q]+Q[^Q]+Z$/.test(g.outline[0]) && g.tail && Math.hypot(...g.tail) > Math.hypot(...g.rimAt(it.tailAngle)), `${style}: the tail is two curves meeting at a tip outside the body`);
+  }
+// the tail: narrow where it leaves the body, and its edges never cross however long it gets
+for (const style of ["manga", "pen", "plain"])
+  for (const k of [0.5, 1, 2.5, 6]) {
+    const it = T.newItem("speech", "저기, 이제 돌아가자~", { id: "tail" + style, tailAngle: 0.9, placed: true });
+    it.tailLen = it.size * k;
+    const g = T.layout(it, box, undefined, { style }), n = numbers(g.outline[0].split("Q").slice(1).join(" ")), pts = pointsOf(g.outline[0]);
+    const to = pts.at(-1), from = pts[0], tip = [n[2], n[3]], c1 = [n[0], n[1]], c2 = [n[4], n[5]];
+    const baseWidth = Math.hypot(to[0] - from[0], to[1] - from[1]), q = (a, c, b, t) => [(1 - t) ** 2 * a[0] + 2 * t * (1 - t) * c[0] + t * t * b[0], (1 - t) ** 2 * a[1] + 2 * t * (1 - t) * c[1] + t * t * b[1]];
+    ok(baseWidth < it.size * 0.62 && baseWidth > 2, `${style} ×${k}: tail base is ${baseWidth.toFixed(1)} wide (the old wedge was ${(it.size * 0.84).toFixed(0)})`);
+    // side of each edge relative to the tail's centre line stays the same from base to tip
+    const axis = [tip[0] - (to[0] + from[0]) / 2, tip[1] - (to[1] + from[1]) / 2], side = (pt) => Math.sign(axis[0] * (pt[1] - tip[1]) - axis[1] * (pt[0] - tip[0]));
+    const gaps = [0.2, 0.4, 0.6, 0.8].map((t) => { const a = q(to, c1, tip, t), b = q(tip, c2, from, 1 - t); return (a[0] - b[0]) * -axis[1] + (a[1] - b[1]) * axis[0]; });
+    ok(gaps.every((v) => Math.sign(v) === Math.sign(gaps[0]) && Math.abs(v) > 0.01), `${style} ×${k}: the two edges of the tail do not cross`);
+  }
+ok(penGeo.inside && penGeo.inside[0] !== penGeo.outline[0] && !mangaGeo.inside, "pen style paints a slightly different inside, so the line swells and thins");
+eq(JSON.stringify(T.layout(talk, box, undefined, { style: "pen" })), JSON.stringify(penGeo), "the unevenness is the same every time a balloon is drawn (it follows the item, not chance)");
+ok(T.layout({ ...talk, id: "other" }, box, undefined, { style: "pen" }).outline[0] !== penGeo.outline[0], "and differs from balloon to balloon");
+// line colour
+eq([mangaGeo.ink, T.layout(talk, box, undefined, { style: "manga", ink: "#1a2b6c" }).ink, T.layout(talk, box, undefined, { style: "manga", ink: "red;" }).ink, T.INK_PRESETS.black, T.INK_PRESETS.grey], [T.INK, "#1a2b6c", T.INK, T.INK, "#56565e"], "line colour: black by default, any six-digit colour, nothing else");
+const navy = T.svgGroup([T.layout(talk, box, undefined, { style: "manga", ink: "#1a2b6c" })], 0);
+ok(navy.includes('stroke="#1a2b6c" stroke-width="3.6"') && navy.includes(`fill="${T.PAPER}"`) && navy.includes(`fill="${T.INK}"`), "the colour goes to the outline; the words stay black on white");
+ok(!T.svgGroup([plainGeo], 0).includes("stroke-width") && T.svgGroup([plainGeo], 0).includes(`<path d="${plainGeo.outline[0]}" fill="${T.PAPER}"/>`), "plain style: a white shape and no line");
+// shout and thought in the new styles
+const yell = T.newItem("shout", "아프잖아!!", { id: "yell", tailAngle: 2.6, placed: true });
+const yellGeo = T.layout(yell, box, undefined, { style: "manga" }), spikes = (yellGeo.outline[0].match(/Q/g) || []).length;
+ok(spikes >= 9 && spikes < (T.layout(yell, box).outline[0].match(/L/g) || []).length / 2 && yellGeo.tail, `shout: ${spikes} points joined by curves, fewer and calmer than the old zigzag`);
+const cloud = T.layout(T.newItem("thought", "뭔가 이상한 기분...", { id: "cloud", placed: true }), box, undefined, { style: "manga" });
+ok(cloud.outline.length === 4 && cloud.hw < T.layout(T.newItem("thought", "뭔가 이상한 기분...", { id: "cloud", placed: true }), box).hw, "thought: still a cloud with its trail of circles, only smaller");
+// the black balloon
+const mind = T.newItem("inner", "잘못하면 앞으로 쓰러지겠어", { id: "mind", speaker: 2 });
+ok(T.isBalloon(mind) && mind.tail && mind.text.includes("\n") && mind.size === T.DEFAULT_SIZE.inner && T.TAILED.includes("inner"), "black balloon: a balloon with wrapped text and a tail");
+for (const look of [null, { style: "manga" }, { style: "plain", ink: "#1a2b6c" }]) {
+  const g = T.layout({ ...mind, placed: true }, box, undefined, look), svg = T.svgGroup([g], 0);
+  ok(g.paper === g.ink && g.paper !== T.PAPER && g.text.fill === T.PAPER && g.outline.length === 3 && svg.includes(`fill="${g.paper}"`) && svg.includes(`fill="${T.PAPER}"`), `black balloon in ${look?.style || "the old"} style: dark shape, white words, two dots for a tail`);
+}
+ok(T.layout({ ...mind, tail: false, placed: true }, box, undefined, { style: "manga" }).outline.length === 1, "without a tail the dots are gone");
+// lettering without a balloon
+const cap = T.newItem("caption", "어제 이상한 기분이 들었는데...", { id: "cap", color: "#C81E1E" });
+ok(!T.isBalloon(cap) && !cap.tail && cap.text.includes("\n") && cap.color === "#c81e1e" && T.KINDS.includes("caption"), "caption: wrapped like dialogue, no balloon, no tail, its own colour");
+const capGeo = T.layout({ ...cap, placed: true }, box, undefined, { style: "manga" }), capSvg = T.svgGroup([capGeo], 0);
+eq([capGeo.outline.length, capGeo.text.fill, capGeo.text.halo, capGeo.sw], [0, "#c81e1e", T.PAPER, 0], "caption: coloured words with a white edge and no shape");
+ok(capSvg.includes('fill="transparent"') && capSvg.includes(`stroke="${T.PAPER}"`) && capSvg.includes('fill="#c81e1e"'), "caption markup: a hit area, the halo, then the words");
+eq([T.layout({ ...cap, color: "#ffe680", placed: true }, box).text.halo, T.layout(T.normalizeItem({ ...cap, color: "" }), box).text.fill, T.normalizeItem({ ...cap, color: "javascript:1" }).color, "color" in T.normalizeItem({ kind: "speech", color: "#ff0000" })], [T.INK, T.INK, "", false], "light words get a dark edge; no colour means black; bad colours are dropped; balloons have no colour");
+// placement by rule
+const script = [T.newItem("speech", "이거, 받아."), T.newItem("caption", "그날 저녁이었다."), T.newItem("inner", "왜 지금 주는 거지?"), T.newItem("sfx", "쾅")];
+T.autoPlace(script, box, { fonts: { style: "manga" } });
+ok(script.every((i) => i.placed) && script[1].y < 0.2 && script[1].rot === 0 && script[1].size === T.DEFAULT_SIZE.caption && script[3].rot !== 0, "rule placement: a caption sits where narration sits and is not treated as a sound effect");
+eq([script[0].tailLen, script[2].tailLen], [script[0].size * 0.75, script[2].size * 0.75], "new styles start with a shorter tail");
+const oldScript = [T.newItem("speech", "이거, 받아.")];
+T.autoPlace(oldScript, box, {});
+eq(oldScript[0].tailLen, oldScript[0].size * 0.95, "the old style keeps its tail length");
+// aiming the tail at a point
+for (const style of ["classic", "manga", "pen"]) {
+  const it = T.newItem("speech", "저기, 이제 돌아가자~", { id: "aim" + style, placed: true });
+  for (const [tx, ty] of [[470, 650], [200, 430], [350, 720], [500, 380]]) {
+    const before = T.layout(it, box, undefined, { style });
+    T.aimTail(it, before, tx, ty);
+    const g = T.layout(it, box, undefined, { style }), miss = Math.hypot(g.cx + g.tail[0] - tx, g.cy + g.tail[1] - ty);
+    ok(miss < 2.5, `${style}: an aimed tail ends on its target (${miss.toFixed(2)} off)`);
+  }
+}
+// planner lines → kinds, by the project's choice
+eq(T.fromPlan([{ speaker: 1, text: "음", tone: "thought" }, { speaker: 0, text: "다음 날", tone: "narration" }, { speaker: 1, text: "가자", tone: "speech" }], []).map((i) => i.kind), ["thought", "narration", "speech"], "planner lines keep their usual shapes by default");
+eq(T.fromPlan([{ speaker: 1, text: "음", tone: "thought" }, { speaker: 0, text: "다음 날", tone: "narration" }, { speaker: 1, text: "가자", tone: "shout" }], [], { thought: "inner", narration: "caption" }).map((i) => i.kind), ["inner", "caption", "shout"], "or become black balloons and captions when the project says so");
+// project model
+const styled = P.normalizeProject({ pages: [[{ summary: "a", lines: [{ speaker: 1, text: "흠", tone: "thought" }, { speaker: 0, text: "그날 밤", tone: "narration" }] }]], settings: { balloonStyle: "pen", balloonInk: "#1A2B6C", thoughtKind: "inner", narrationKind: "caption" } });
+eq([styled.settings.balloonStyle, styled.settings.balloonInk, styled.pages[0][0].texts.map((t) => t.kind)], ["pen", "#1a2b6c", ["inner", "caption"]], "the project keeps its style, colour and kinds, and uses them for a fresh plan");
+const before67 = P.normalizeProject({ pages: [[{ summary: "a", texts: [{ id: "keep1", kind: "speech", text: "그대로", x: 0.31, y: 0.42, size: 26, tailAngle: 2.2, tailLen: 40, manual: true }, { id: "keep2", kind: "sfx", text: "쾅", x: 0.6, y: 0.7, rot: 12 }] }]], settings: { balloonStyle: "bogus", balloonInk: "url(x)" } });
+eq([before67.settings.balloonStyle, before67.settings.balloonInk, before67.settings.thoughtKind, before67.settings.narrationKind], ["manga", T.INK, "thought", "narration"], "projects from before V6.7 open in the new default style with safe values");
+eq(before67.pages[0][0].texts.map((t) => [t.id, t.kind, t.text, t.x, t.y, t.size, t.tailAngle, t.tailLen, t.manual, "color" in t]), [["keep1", "speech", "그대로", 0.31, 0.42, 26, 2.2, 40, true, false], ["keep2", "sfx", "쾅", 0.6, 0.7, 36, Math.PI / 2, 36, false, false]], "and their lettering is untouched: same places, sizes and tails");
+const capProject = P.normalizeProject({ pages: [[{ summary: "a", texts: [{ kind: "caption", text: "빨간 글자", color: "#c81e1e", rot: -6 }, { kind: "inner", text: "속마음", tailLen: 30 }] }]] });
+eq(P.normalizeProject(JSON.parse(JSON.stringify(capProject))).pages[0][0].texts, capProject.pages[0][0].texts, "captions and black balloons survive saving and loading");
+// canvas drawing uses the same colours as the SVG
+const paint = [];
+const ctx2 = new Proxy({}, { get: (t, k) => (k in t ? t[k] : (...a) => paint.push([k, t.strokeStyle, t.fillStyle, t.lineWidth])), set: (t, k, v) => ((t[k] = v), true) });
+T.drawGroup(ctx2, [T.layout(talk, box, undefined, { style: "pen", ink: "#1a2b6c" }), T.layout({ ...mind, placed: true }, box, undefined, { style: "pen" }), plainGeo, capGeo], FakePath);
+const strokes = paint.filter((v) => v[0] === "stroke"), fills = paint.filter((v) => v[0] === "fill");
+ok(strokes.some((v) => v[1] === "#1a2b6c" && v[3] === 4.4) && strokes.length === 1 + 3 && fills.some((v) => v[2] === T.PAPER) && fills.filter((v) => v[2] !== T.PAPER).length === 3, "canvas: the same line colour and width, no line for the plain balloon, dark fill for the black one");
+ok(paint.filter((v) => v[0] === "strokeText").length === capGeo.lines.length && paint.some((v) => v[0] === "fillText" && v[2] === "#c81e1e") && paint.some((v) => v[0] === "fillText" && v[2] === T.PAPER), "canvas: caption halo and colour, white words in the black balloon");
+console.log(`PASS: ${checks} lettering assertions (wrapping, shapes, placement, drawing, project model, styles).`);
