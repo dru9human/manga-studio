@@ -310,7 +310,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   // ---- V6.9: sound effects and effect marks chosen by looking at the finished pictures
   calls.length = 0;
   script = [answer({ panels: [
-    { panel: 2, sfx: [{ text: "쾅", x: 0.7, y: 1.4, size: "L", rotation: -40, vertical: false, background: "dark" }, { text: "이건 문장이야", x: 0.5, y: 0.5, size: "M", rotation: 0, vertical: false, background: "light" },
+    { panel: 2, sfx: [{ text: "휘감", x: 0.5, y: 0.5, size: "M", rotation: 0, vertical: false, background: "light" }, { text: "쾅", x: 0.7, y: 1.4, size: "L", rotation: -40, vertical: false, background: "dark" }, { text: "이건 문장이야", x: 0.5, y: 0.5, size: "M", rotation: 0, vertical: false, background: "light" },
       { text: "안녕", x: 0.3, y: 0.3, size: "S", rotation: 0, vertical: false, background: "light" }, { text: "두근 두근", x: 0.2, y: 0.8, size: "X", rotation: 5, vertical: true, background: "light" }, { text: "!!!", x: 0.4, y: 0.4, size: "M", rotation: 0, vertical: false, background: "light" }, { text: "휙", x: null, y: 0.2 }],
       marks: [{ mark: "shake", x: 0.2, y: 0.4, size: "M", rotation: 50, background: "light" }, { mark: "dance", x: 0.5, y: 0.5, size: "M", rotation: 0, background: "light" }, { mark: "anger", x: 0.8, y: 0.1, size: "S", rotation: 0, background: "dark" }] },
     { panel: 2, sfx: [{ text: "또", x: 0.5, y: 0.5 }], marks: [] }, { panel: 9, sfx: [{ text: "유령", x: 0.5, y: 0.5 }], marks: [] }] })];
@@ -327,6 +327,15 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
     "the request: one picture per drawn panel, what happens, the dialogue to keep clear of, the planner's words as suggestions, what is already there");
   ok(JSON.parse(calls[0].options.body).generationConfig.responseSchema.properties.panels.items.properties.marks.items.properties.mark.enum.length === 10, "the answer's marks are limited to the ten kinds the editor draws");
   eq(await B.effectsWithAI({ panels: [{ panel: 1, jpeg: null }] }), { panels: [] }, "no pictures, no request");
+  // V6.9.1: Korean sound words come from a general-audience bank; pieces of verbs (휘감) are dropped
+  eq(["휘감", "두근두근", "스으윽", "쏴아아", "쾅!", "두근…", "쪽쪽쪽", "꽈악", "아이", "놀람", "", "ドキッ", "저벅저벅"].map(B.sfxKnown),
+    [false, true, true, true, true, true, true, true, false, false, false, true, true], "bank words, doubled, stretched or with a mark pass; made-up Korean words do not; other scripts are not judged");
+  ok(B.SFX_BANK.length === 13 && !B.SFX_BANK.some(([, words]) => words.some((w) => ["삽입", "빨짝", "츄릅", "핥짝", "응읏"].includes(w))), "the bank is for a general-audience manga");
+  const banked = B.validatePlan({ pages: [{ panels: [{ summary: "a", sfx: ["휘감", "쾅", "ざっ"] }] }] });
+  eq(banked.pages[0].panels[0].sfx, ["쾅", "ざっ"], "the planner's made-up Korean word is dropped, real ones stay");
+  ok(B.storyboardPrompt("s", 1, 4, 6, "rtl", {}, { sfxLang: "ko" }).includes("Korean sound words come ONLY from this list") && B.storyboardPrompt("s", 1, 4, 6, "rtl", {}, { sfxLang: "ko" }).includes("부딪힘: 쾅, 쿵") && !B.storyboardPrompt("s", 1, 4, 6, "rtl", {}, { sfxLang: "ja" }).includes("Korean sound words come ONLY"),
+    "the planner gets the bank for Korean sound words, not for Japanese ones");
+  ok(B.effectsPrompt([{ panel: 1, jpeg: "x" }], "mix").includes("Korean sound words come ONLY from this list"), "so does the picture pass");
   ok(B.storyboardPrompt("s", 1, 4, 6, "rtl", {}, { sfxLang: "ko" }).includes("Never verbs, nouns or words from the dialogue") && !/삽입|벌려|푸욱/.test(B.storyboardPrompt("s", 1, 4, 6, "rtl", {}, { sfxLang: "ko" })),
     "the planner's sound-effect rule asks for real sounds, with general-audience examples");
 

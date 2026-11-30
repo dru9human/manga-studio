@@ -1000,6 +1000,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     $("text-link-wrap").hidden = !balloon || found.index === 0;
     $("text-link").checked = item.link;
     $("text-vertical-wrap").hidden = item.kind !== "sfx";
+    $("sfx-pick-wrap").hidden = item.kind !== "sfx";
     $("text-vertical").checked = item.vertical;
     $("text-rewrap").hidden = !balloon && item.kind !== "caption";
   }
@@ -1379,7 +1380,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       if ($("story-output").value !== w.novel) $("story-output").value = w.novel;
     }
     const notes = n ? w.plots[w.plotIndex].notes : "";
-    $("plot-version").textContent = n ? `${w.plotIndex + 1}/${n}번째 버전${notes ? ` · 고친 내용: ${notes.slice(0, 60)}` : ""}` : "아직 없음";
+    $("plot-version").textContent = n ? `${w.plotIndex + 1}/${n}번째 버전${notes ? ` · 고친 내용: ${notes}` : ""}` : "아직 없음";
     $("plot-prev").disabled = busy || !n || w.plotIndex === 0;
     $("plot-next").disabled = busy || !n || w.plotIndex >= n - 1;
     $("writer-status").textContent =
@@ -2510,6 +2511,18 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       if (rerenderBar) renderTextBar();
     };
     $("text-content").oninput = () => editText((item) => (item.text = $("text-content").value.slice(0, 300)), false, true);
+    // A list of sound effects by what they are for; picking one replaces the selected effect's word.
+    $("sfx-pick").innerHTML =
+      `<option value="">목록에서 고르기…</option>` +
+      B.SFX_BANK.map(([group, words]) => `<optgroup label="${esc(group)}">${words.map((w) => `<option value="${esc(w)}">${esc(w)}</option>`).join("")}</optgroup>`).join("");
+    $("sfx-pick").onchange = () => {
+      const word = $("sfx-pick").value;
+      $("sfx-pick").value = "";
+      if (!word) return;
+      remember();
+      editText((item) => (item.text = word));
+      $("text-content").value = word;
+    };
     $("text-size").oninput = () =>
       editText((item) => {
         const next = L.clamp($("text-size").value, 10, 140);

@@ -1627,6 +1627,7 @@ body.text-editing .toast {
   font-size: 11px;
   line-height: 1.45;
   overflow-wrap: anywhere;
+  white-space: pre-wrap; /* the whole note, with its line breaks */
 }
 #writer-status.warn {
   color: var(--red);

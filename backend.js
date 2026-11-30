@@ -297,6 +297,47 @@
   };
   const cleanText = (value, max = 3000) => (typeof value === "string" ? value.trim().slice(0, max) : "");
   /* The cast as the planner sees it: ids, names, kinds and fixed looks. */
+  /* Korean sound effects and mimetic words for a general-audience manga, by what they are for. The planner
+     and the picture pass choose from it, and the editor offers it as a list. */
+  const SFX_BANK = [
+    ["숨·놀람", "헉 허억 헉헉 하아 후우 휴우 앗 아앗 엇 힉 히익 윽 큭 끄응 하암"],
+    ["울음·웃음", "흑 흐윽 훌쩍 엉엉 글썽 피식 킥킥 키득 낄낄 히힛 헤헷 방긋 씨익 히죽 배시시 헤실"],
+    ["심장·긴장", "두근 두근두근 쿵쿵 콩닥콩닥 철렁 덜컥 뜨끔 흠칫 아찔 울렁 꿀꺽"],
+    ["떨림·몸", "움찔 움찔움찔 부들부들 덜덜 벌벌 오들오들 바들바들 후들후들 파르르 부르르 꿈틀 찌릿 짜릿 욱신 지끈 화끈 후끈 울컥"],
+    ["표정·감정", "발그레 화악 멈칫 허둥지둥 어버버 뾰로통 흥 칫 번뜩 초롱초롱 빤히 흘깃 멍 헤롱헤롱 화들짝 깜짝 시무룩"],
+    ["물", "똑 똑똑 뚝뚝 주르륵 줄줄 졸졸 첨벙 풍덩 철벅 철썩 촤악 찰랑 보글보글 뽀글 퐁 꼬르륵 질척질척 흥건 쏴아"],
+    ["닿기·잡기", "톡 콕 툭 꾹 꾸욱 쓰담쓰담 부비부비 문질문질 덥석 와락 꽉 꽈악 꼬옥 쭉 홱 착 찰싹"],
+    ["부딪힘", "쾅 쿵 꽝 퍽 퍼억 탁 팍 짝 와장창 우당탕 쨍그랑 털썩"],
+    ["먹기·입", "쪽 쪼옥 냠냠 와구와구 우걱우걱 꼴깍 후루룩 홀짝 아작 앙 날름 쩝쩝"],
+    ["옷·천·가구", "사락 사르륵 바스락 부스럭 펄럭 찌익 딸깍 지익 삐걱 끼익 덜컹 폭신"],
+    ["움직임", "스윽 슥 휙 쌩 후다닥 총총 살금살금 성큼 사뿐 저벅 저벅저벅 뚜벅뚜벅 터벅터벅 휘청 비틀 흔들흔들 들썩 폴짝 펄쩍 벌떡 풀썩 버둥버둥 꼼지락"],
+    ["동물·퍼리", "살랑살랑 쫑긋 축 파닥파닥 킁킁 그르릉 고롱고롱 냐앙 먀아 낑낑 끼잉 크르릉 으르렁 복슬 보송"],
+    ["빛·소리·날씨", "반짝 반짝반짝 번쩍 고요 휘잉 우르르 째깍 띵동 따르릉"],
+  ].map(([group, words]) => [group, words.split(" ")]);
+  const SFX_WORDS = new Set(SFX_BANK.flatMap(([, words]) => words));
+  /* A Korean sound effect is kept when it is in the bank, also doubled or tripled (두근 → 두근두근), stretched
+     with a vowel (스윽 → 스으윽, 쏴아 → 쏴아아) or ending in a mark (쾅!, 두근…). A piece of a verb (휘감) is not.
+     Words in other scripts (ドキッ) are not judged here. */
+  function sfxKnown(word) {
+    const w = String(word ?? "")
+      .trim()
+      .replace(/[!?~…─—♡♥.\-]+$/u, "");
+    if (!w) return false;
+    if (!/[가-힣]/.test(w)) return true;
+    const forms = new Set([w]),
+      chars = [...w];
+    for (const n of [2, 3])
+      if (chars.length % n === 0) {
+        const part = chars.slice(0, chars.length / n).join("");
+        if (part.repeat(n) === w) forms.add(part);
+      }
+    for (const f of [...forms]) {
+      const c = [...f];
+      forms.add(c.filter((ch, i) => i === 0 || i === c.length - 1 || !"으아어오우이".includes(ch)).join(""));
+    }
+    return [...forms].some((f) => SFX_WORDS.has(f));
+  }
+  const sfxBankText = () => SFX_BANK.map(([group, words]) => `${group}: ${words.join(", ")}`).join("; ");
   function castForPrompt(globals) {
     return normalizeCast(globals?.cast).map((c) => ({ id: c.id, name: c.name, kind: c.kind, look: c.look, outfit: c.outfit }));
   }
@@ -336,7 +377,9 @@ Fields of each panel:
     Use [] when the actor has no continuing condition.
   - side: left | center | right | auto, where the actor stands in the picture. Within one scene keep each actor on the same side unless the story moves them (two people talking: one left, one right, every panel). Use auto for a lone actor or when it does not matter.
 - lines: what is said in this panel, in speaking order, at most 3. Each is {speaker, text, tone}. speaker: the cast id of who speaks, 0 for a caption with no speaker. text: natural spoken Korean, at most about 20 characters; split a longer speech into two lines with the same speaker. tone: speech | shout | thought | narration. Use [] when nobody speaks. Lines become speech balloons added by the editor; they are NOT drawn by the image model.
-- sfx: 0 to 2 hand-lettered sound effects or mimetic words for this panel, each 1-4 characters, written in ${sfxLanguage}. Only real onomatopoeia or mimetic words for what is heard or felt in this very panel: a hit or a fall, a quick movement, water, footsteps, a small click or rustle, a heartbeat, a shiver, a blush, shine, silence. Never verbs, nouns or words from the dialogue (not "놀람", "달린다", "문"). [] when the panel is quiet: better none than a weak one. Do not repeat the same word on every panel.
+- sfx: 0 to 2 hand-lettered sound effects or mimetic words for this panel, each 1-4 characters, written in ${sfxLanguage}. Only real onomatopoeia or mimetic words for what is heard or felt in this very panel: a hit or a fall, a quick movement, water, footsteps, a small click or rustle, a heartbeat, a shiver, a blush, shine, silence. Never verbs, nouns or words from the dialogue (not "놀람", "달린다", "문", "휘감"). [] when the panel is quiet: better none than a weak one. Do not repeat the same word on every panel.${
+      options.sfxLang === "ja" ? "" : `\n  Korean sound words come ONLY from this list (a word may be doubled, like 두근두근, or stretched, like 스으윽); any other Korean word is dropped: ${sfxBankText()}.`
+    }
 - camera: shot size and angle. Inside a scene change the shot size one step at a time (wide shot, medium shot, close-up) and keep looking from the same side; open a new scene with a wider shot.
 - setting: only what is special about this panel's spot inside the scene (e.g. "at the railing"). Do not repeat the scene tags. "" is fine.
 - interaction, composition, mood, common: compact English image tags. common is for anything not covered by the others.
@@ -758,7 +801,7 @@ ${story}
             .map((l) => ({ speaker: (cast ? cast.some((m) => m.id === toId(l.speaker)) : [1, 2].includes(Number(l.speaker))) ? toId(l.speaker) : 0, text: cleanText(l.text, 120), tone: LINE_TONES.includes(l.tone) ? l.tone : "speech" }));
           c.sfx = (Array.isArray(p.sfx) ? p.sfx : [])
             .map((v) => cleanText(v, 16))
-            .filter(Boolean)
+            .filter((v) => v && sfxKnown(v))
             .slice(0, 3);
           const importance = Math.round(Number(p.importance));
           c.importance = Number.isFinite(importance) ? Math.max(1, Math.min(5, importance)) : 2;
@@ -1190,7 +1233,9 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     const language = SFX_LANGUAGE[sfxLang] || SFX_LANGUAGE.mix;
     return `You are the sound-effect artist of a general-audience manga. For each panel picture below, add hand-lettered sound effects and small effect marks that fit what is DRAWN in that picture.
 Coordinates are fractions of that panel picture: x 0 = left edge, 1 = right edge; y 0 = top, 1 = bottom.
-Sound effects (sfx): onomatopoeia or mimetic words written in ${language}, 1 to 4 characters, for what is heard or felt in this very picture: a hit or a fall, a quick movement, water, footsteps, a small click or rustle, a heartbeat, a shiver, a blush, shine, silence. Never a verb, a noun or a word from the dialogue. 0 to 3 per panel: a quiet panel may have none, a loud or busy one more. Words the story planned for a panel ("planned") may be used when the picture fits them. Do not repeat the same word in every panel.
+Sound effects (sfx): onomatopoeia or mimetic words written in ${language}, 1 to 4 characters, for what is heard or felt in this very picture: a hit or a fall, a quick movement, water, footsteps, a small click or rustle, a heartbeat, a shiver, a blush, shine, silence. Never a verb, a noun or a word from the dialogue (not "휘감", "놀람").${
+      sfxLang === "ja" ? "" : ` Korean sound words come ONLY from this list (a word may be doubled, like 두근두근, or stretched, like 스으윽); any other Korean word is dropped: ${sfxBankText()}.`
+    } 0 to 3 per panel: a quiet panel may have none, a loud or busy one more. Words the story planned for a panel ("planned") may be used when the picture fits them. Do not repeat the same word in every panel.
 - size: "L" for hits, crashes and big movement, "M" for ordinary sounds, "S" for soft or background sounds.
 - x, y: the centre, right next to what makes the sound or the movement (the feet for steps, the door that slams, the body that shivers), on background. Never on a face, eyes, or the hands doing the action, and never on top of the items listed as already there (their centre x, y and their size w, h are given as fractions of the picture).
 - rotation: -25 to 25 degrees, following the motion. vertical: true only where a tall narrow space suits top-to-bottom lettering.
@@ -1229,7 +1274,7 @@ ${panels
           x = unit(raw?.x),
           y = unit(raw?.y);
         // A sound is a short word with letters in it; a phrase or a line of the dialogue is not.
-        if (!text || [...text].length > 5 || !/[\p{L}]/u.test(text) || dialogue.has(text) || x == null || y == null) continue;
+        if (!text || [...text].length > 5 || !/[\p{L}]/u.test(text) || dialogue.has(text) || !sfxKnown(text) || x == null || y == null) continue;
         sfx.push({ text, x, y, size: size(raw.size), rotation: Math.max(-25, Math.min(25, Number(raw.rotation) || 0)), vertical: raw.vertical === true, background: raw.background === "dark" ? "dark" : "light" });
         if (sfx.length >= 3) break;
       }
@@ -2169,6 +2214,8 @@ ${panels
     effectsWithAI,
     effectsPrompt,
     MARKS,
+    SFX_BANK,
+    sfxKnown,
     revisePlot,
     writeScene,
     plotScenes,

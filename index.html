@@ -7,17 +7,17 @@
 <meta name="robots" content="noindex">
 <title>Manga Tag Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23bba4ff%22/%3E%3Cpath d=%22M8 7h7v18H8zM17 7h7v8h-7zM17 17h7v8h-7z%22 fill=%22%2322202b%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=6.9">
-<script defer src="vendor/fflate.js?v=6.9"></script>
-<script defer src="layout.js?v=6.9"></script>
-<script defer src="bubbles.js?v=6.9"></script>
-<script defer src="backend.js?v=6.9"></script>
-<script defer src="project.js?v=6.9"></script>
-<script defer src="app.js?v=6.9"></script>
+<link rel="stylesheet" href="styles.css?v=6.9.1">
+<script defer src="vendor/fflate.js?v=6.9.1"></script>
+<script defer src="layout.js?v=6.9.1"></script>
+<script defer src="bubbles.js?v=6.9.1"></script>
+<script defer src="backend.js?v=6.9.1"></script>
+<script defer src="project.js?v=6.9.1"></script>
+<script defer src="app.js?v=6.9.1"></script>
 </head>
 <body data-pane="story">
 <header class="topbar">
-  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.9</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
+  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.9.1</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
   <div class="top-actions"><span id="save-state" class="save-state" role="status">준비 중</span><button id="undo" class="icon-btn" title="실행 취소 · Ctrl+Z" aria-label="실행 취소">↶</button><button id="redo" class="icon-btn" title="다시 실행 · Ctrl+Shift+Z" aria-label="다시 실행">↷</button><span class="divider"></span><button id="import-btn" class="btn subtle"><span class="wide-only">프로젝트 </span>열기</button><button id="export-btn" class="btn"><span class="wide-only">프로젝트 </span>저장</button><button id="api-settings" class="btn purple">⚙<span class="wide-only"> API 연결</span></button></div>
 </header>
 <div class="workspace">
@@ -113,7 +113,7 @@
     <div id="text-editor" class="text-editor" role="group" aria-label="선택한 글자 편집" hidden>
       <div class="text-editor-head"><strong id="text-editor-title">선택한 글자</strong><button id="text-done" class="btn small subtle" type="button">닫기</button></div>
       <textarea id="text-content" class="field" aria-label="글자 내용" placeholder="대사나 효과음. 줄을 바꾸면 그대로 반영돼."></textarea>
-      <div class="grid2"><label id="text-kind-wrap">종류<select id="text-kind"><option value="speech">말풍선</option><option value="shout">외침</option><option value="thought">생각</option><option value="narration">나레이션 상자</option><option value="inner">검은 풍선 · 속마음</option><option value="caption">풍선 없는 글자</option><option value="sfx">효과음 · 손글씨</option></select></label><label>크기 · <output id="text-size-value"></output><input id="text-size" type="range" min="10" max="140" step="1"></label><label id="text-rot-wrap">기울기 · <output id="text-rot-value"></output><input id="text-rot" type="range" min="-45" max="45" step="1"></label><label id="text-tone-wrap">글자 색<select id="text-tone"><option value="dark">검은 글자 + 흰 테두리</option><option value="light">흰 글자 + 검은 테두리</option></select></label><label id="text-color-wrap">글자 색 <span class="muted">테두리는 자동</span><span class="color-row"><input id="text-color" type="color" value="#151518" aria-label="글자 색 고르기"><button id="text-color-reset" class="btn small subtle" type="button">검정으로</button></span></label></div>
+      <div class="grid2"><label id="text-kind-wrap">종류<select id="text-kind"><option value="speech">말풍선</option><option value="shout">외침</option><option value="thought">생각</option><option value="narration">나레이션 상자</option><option value="inner">검은 풍선 · 속마음</option><option value="caption">풍선 없는 글자</option><option value="sfx">효과음 · 손글씨</option></select></label><label>크기 · <output id="text-size-value"></output><input id="text-size" type="range" min="10" max="140" step="1"></label><label id="text-rot-wrap">기울기 · <output id="text-rot-value"></output><input id="text-rot" type="range" min="-45" max="45" step="1"></label><label id="sfx-pick-wrap">효과음 고르기<select id="sfx-pick"></select></label><label id="text-tone-wrap">글자 색<select id="text-tone"><option value="dark">검은 글자 + 흰 테두리</option><option value="light">흰 글자 + 검은 테두리</option></select></label><label id="text-color-wrap">글자 색 <span class="muted">테두리는 자동</span><span class="color-row"><input id="text-color" type="color" value="#151518" aria-label="글자 색 고르기"><button id="text-color-reset" class="btn small subtle" type="button">검정으로</button></span></label></div>
       <div class="row wrap"><label class="check" id="text-tail-wrap"><input type="checkbox" id="text-tail"> 꼬리</label><label class="check" id="text-link-wrap"><input type="checkbox" id="text-link"> 앞 말풍선과 이어 붙이기</label><label class="check" id="text-vertical-wrap"><input type="checkbox" id="text-vertical"> 세로로 쌓기</label><button id="text-rewrap" class="btn small subtle" type="button">줄 다시 나누기</button><button id="text-delete" class="btn small subtle" type="button">삭제</button></div>
     </div>
     <div class="row wrap"><button id="auto-texts" class="btn small subtle" type="button">이 페이지 자동 배치</button><button id="smart-texts" class="btn small purple" type="button">✦ 그림 보고 자리 잡기</button><button id="smart-texts-all" class="btn small subtle" type="button">모든 페이지</button></div>

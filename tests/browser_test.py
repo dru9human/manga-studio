@@ -913,6 +913,14 @@ def run_desktop(browser, url, mocks):
         page.click("#text-done")  # the editor of an earlier selection would sit over the panel
     page.mouse.click(*centre_of(f"#page-svg [data-text='{mine['id']}'] tspan"))
     ok(page.inner_text("#text-editor-title") == "효과음 · 손글씨", "clicking an AI sound effect opens its editor")
+    ok(page.locator("#sfx-pick-wrap").is_visible() and page.locator("#sfx-pick optgroup").count() == 13 and page.locator("#sfx-pick option[value='두근두근']").count() == 1,
+       "a selected sound effect offers the list of sound words, by what they are for")
+    page.select_option("#sfx-pick", "두근두근")
+    picked = [t for p in state_now(page)["pages"][0] for t in p["texts"] if t["id"] == mine["id"]][0]
+    ok(picked["text"] == "두근두근" and "ai" not in picked and page.input_value("#text-content") == "두근두근" and page.input_value("#sfx-pick") == "", "picking a word puts it in, as a hand edit")
+    page.click("#undo")
+    ok([t for p in state_now(page)["pages"][0] for t in p["texts"] if t["id"] == mine["id"]][0]["text"] == "쾅", "and undo takes it back")
+    page.mouse.click(*centre_of(f"#page-svg [data-text='{mine['id']}'] tspan"))
     page.fill("#text-content", "쿵")
     page.click("#text-done")
     settle(page)
@@ -1128,14 +1136,16 @@ def run_desktop(browser, url, mocks):
     ok(not page.is_checked("#writer-use-cast") and page.inner_text("#writer-cast-names") == "(피즈, 문어)", "using the cast list is off at first; its names are shown next to the switch")
     ok(page.inner_text("#plot-version") == "1/1번째 버전" and page.inner_text("#writer-status") == "쓰는 모델: glm-4-6", f"version 1 of the plot: {page.inner_text('#plot-version')} / {page.inner_text('#writer-status')}")
     page.check("#writer-use-cast")
-    page.fill("#plot-notes", "2번에서 문어가 먼저 장난치게")
+    note = "2번에서 문어가 먼저 장난치게, 그리고 3번은 노을 지는 해변에서 둘이 나란히 앉아 웃으면서 내일 또 오자고 약속하게 해 줘"  # longer than one line: the version line must show all of it
+    page.fill("#plot-notes", note)
     page.click("#revise-plot")
     page.wait_for_function("document.querySelector('#story-plot').value.includes('먼저 미끼로 장난친다')", timeout=20000)
     page.wait_for_selector("#busy-status", state="hidden")
     asked = mocks.writer[-1]["body"]["messages"][1]["content"]
-    ok("지금 플롯:\n1. 출항" in asked and "문어가 미끼를 문다." in asked and asked.endswith("수정사항:\n2번에서 문어가 먼저 장난치게\n/nothink"), "a revision sends the plot on screen, the notes last")
+    ok("지금 플롯:\n1. 출항" in asked and "문어가 미끼를 문다." in asked and asked.endswith("수정사항:\n" + note + "\n/nothink"), "a revision sends the plot on screen, the notes last")
     ok("이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서, 성격과 말투는 그대로 살려서):\n- 피즈: blue yordle\n- 문어: red octopus" in asked and state_now(page)["writer"]["useCast"] is True, "switched on, the cast list goes with the request: names and looks")
-    ok(page.inner_text("#plot-version").startswith("2/2번째 버전 · 고친 내용: 2번에서 문어가") and page.input_value("#plot-notes") == "", "it becomes version 2, labelled with its notes; the notes box empties")
+    ok(page.inner_text("#plot-version") == "2/2번째 버전 · 고친 내용: " + note and page.input_value("#plot-notes") == "", "it becomes version 2, labelled with all of its notes; the notes box empties")
+    ok(page.evaluate("(() => { const e = document.querySelector('#plot-version'); return e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().height > 20; })()"), "a long note wraps onto more lines instead of being cut")
     page.click("#plot-prev")
     ok("문어가 미끼를 문다." in page.input_value("#story-plot") and page.inner_text("#plot-version") == "1/2번째 버전" and page.is_disabled("#plot-prev"), "◀ shows the first version again")
     page.click("#plot-next")
@@ -1219,7 +1229,7 @@ def run_desktop(browser, url, mocks):
         page.click("#export-btn")
     saved_text = pathlib.Path(info.value.path()).read_text(encoding="utf-8")
     saved = json.loads(saved_text)["writer"]
-    ok([v["notes"] for v in saved["plots"]] == ["", "2번에서 문어가 먼저 장난치게"] and saved["novel"] == novel and saved["model"] == "glm-4-6", "the project file keeps the writer's work")
+    ok([v["notes"] for v in saved["plots"]] == ["", note] and saved["novel"] == novel and saved["model"] == "glm-4-6", "the project file keeps the writer's work")
     ok(NOVELAI_TOKEN not in saved_text and GROK_KEY not in saved_text and GEMINI_KEY not in saved_text, "and holds no key")
     ok((len(mocks.gemini), len(mocks.grok), len(mocks.novelai)) == others, "the writer used only NovelAI's text API: nothing went to Gemini, Grok or the image API")
     page.screenshot(path=str(SHOTS / "desktop_writer.png"), full_page=False)
