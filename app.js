@@ -2,6 +2,7 @@
   "use strict";
   const L = window.MangaLayout,
     B = window.MangaBackend,
+    T = window.MangaBubbles,
     $ = (id) => document.getElementById(id);
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const esc = (s) =>
@@ -31,6 +32,10 @@
     drag = null,
     batch = null,
     referenceCache = null,
+    selectedText = null,
+    editSession = null,
+    measureCtx = null,
+    fontKey = "",
     // On touch screens start in "view" so swiping over the page scrolls instead of moving panels.
     editMode = window.matchMedia?.("(pointer: coarse)").matches ? "view" : "layout";
   let undoStack = [],
@@ -57,6 +62,92 @@
     project.pages.forEach((_, pi) => (project.layouts[pi] = doujinFor(pi, 0, project)));
     return project;
   }
+  /* ---- lettering helpers ---- */
+  const fontLinks = new Set();
+  const fontChoice = (project = state) => ({ dialogue: project.settings.fontDialogue, sfx: project.settings.fontSfx });
+  function measure(text, font) {
+    measureCtx ||= document.createElement("canvas").getContext("2d");
+    if (!measureCtx) return T.roughWidth(text, font);
+    measureCtx.font = font;
+    return measureCtx.measureText(text).width;
+  }
+  /* Web fonts are fetched only once lettering exists: one small stylesheet per family, and only the
+     character ranges the text actually uses. */
+  function ensureFonts() {
+    const text = state.pages
+      .flat()
+      .flatMap((p) => p.texts.map((t) => t.text))
+      .join("");
+    if (!text.trim() || !document.fonts) return Promise.resolve();
+    const sets = T.presets(fontChoice()),
+      pending = [];
+    for (const preset of [sets.dialogue, sets.sfx])
+      for (const family of preset.families) {
+        if (fontLinks.has(family)) continue;
+        fontLinks.add(family);
+        const link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = `https://fonts.googleapis.com/css2?family=${family.replace(/ /g, "+")}${preset.weight === 400 ? "" : `:wght@${preset.weight}`}&display=swap`;
+        pending.push(new Promise((resolve) => ((link.onload = resolve), (link.onerror = resolve))));
+        document.head.append(link);
+      }
+    return Promise.all(pending).then(() =>
+      Promise.all(
+        [sets.dialogue, sets.sfx].flatMap((preset) =>
+          preset.families.map((family) => document.fonts.load(`${preset.weight} 32px '${family}'`, text).catch(() => [])),
+        ),
+      ),
+    );
+  }
+  /* Redraw once the fonts for the current text have arrived, so balloons fit the real glyphs. */
+  function queueFonts() {
+    const key = `${state.settings.fontDialogue}|${state.settings.fontSfx}|${state.pages
+      .flat()
+      .flatMap((p) => p.texts.map((t) => t.text))
+      .join("")}`;
+    if (key === fontKey) return;
+    fontKey = key;
+    ensureFonts().then(() => {
+      if (fontKey === key && !drag) renderCanvas();
+    });
+  }
+  function textGeometry(pi = selected[0]) {
+    const boxes = L.geometry(state.layouts[pi], state.settings).boxes,
+      fonts = fontChoice();
+    return state.pages[pi].map((p, ci) =>
+      T.groups(p.texts).map((group) => group.map((item) => T.layout(item, boxes[ci], measure, fonts))),
+    );
+  }
+  function findText(id, pi = selected[0]) {
+    if (!id) return null;
+    for (let ci = 0; ci < state.pages[pi].length; ci++) {
+      const index = state.pages[pi][ci].texts.findIndex((t) => t.id === id);
+      if (index >= 0) return { item: state.pages[pi][ci].texts[index], ci, index };
+    }
+    return null;
+  }
+  /* Give positions to lettering that has none yet (fresh from the planner or an old project). */
+  function placePending(project = state) {
+    project.pages.forEach((panels, pi) => {
+      if (!panels.some((p) => p.texts.some((t) => !t.placed))) return;
+      const boxes = L.geometry(project.layouts[pi], project.settings).boxes;
+      panels.forEach((p, ci) =>
+        T.autoPlace(p.texts, boxes[ci], {
+          direction: project.settings.direction,
+          measure,
+          fonts: fontChoice(project),
+          only: (t) => !t.placed,
+        }),
+      );
+    });
+    return project;
+  }
+  const pagePoint = (e) => {
+    const rect = $("page-svg").getBoundingClientRect();
+    return { x: ((e.clientX - rect.left) * L.W) / rect.width, y: ((e.clientY - rect.top) * L.H) / rect.height };
+  };
+  /* Handles keep a finger-sized target no matter how small the page is drawn on screen. */
+  const handleSize = () => Math.max(18, Math.min(64, (22 * L.W) / ($("page-svg").getBoundingClientRect().width || 640)));
   function refreshAutoLayouts() {
     state.layouts.forEach((l, pi) => {
       if (isAutoLayout(l)) state.layouts[pi] = doujinFor(pi, l.variant || 0);
@@ -118,6 +209,17 @@
       blocking: "민우는 화면 왼쪽, 하람은 오른쪽. 대화 축을 유지한다.",
       reason:
         i === 5 ? "오래된 사진이 드러나는 순간을 넓은 마지막 컷으로 강조." : "발견까지 이어지는 감정의 호흡.",
+      texts: T.fromPlan(
+        [
+          [],
+          [{ speaker: 1, text: "이거, 받아.", tone: "speech" }],
+          [{ speaker: 2, text: "왜 지금 주는 거야?", tone: "speech" }],
+          [{ speaker: 1, text: "……", tone: "speech" }],
+          [{ speaker: 2, text: "어?", tone: "speech" }],
+          [],
+        ][i],
+        [["ざっ"], [], [], [], ["ドキ"], []][i],
+      ),
     }));
     const second = [
       {
@@ -156,12 +258,13 @@
       planMinCuts: 4,
       planMaxCuts: 6,
     });
-    return layoutAll(o);
+    return placePending(layoutAll(o));
   }
   function snapshot() {
     return clone(state);
   }
   function remember() {
+    editSession = null;
     undoStack.push({ state: snapshot(), selected: [...selected] });
     if (undoStack.length > 12) undoStack.shift();
     redoStack = [];
@@ -239,6 +342,10 @@
       if (el.type === "checkbox") el.checked = value === true;
       else el.value = value ?? "";
     });
+    $("sfx-lang").value = state.settings.sfxLang;
+    $("smart-auto").checked = state.settings.smartPlace;
+    $("font-dialogue").value = state.settings.fontDialogue;
+    $("font-sfx").value = state.settings.fontSfx;
     $("doujin-slant").value = String(state.settings.doujinSlant);
     $("doujin-bleed").checked = state.settings.doujinBleed;
     renderReference();
@@ -272,9 +379,11 @@
         (b) =>
           (b.onclick = () => {
             selected = [Number(b.dataset.page), 0];
+            selectedText = null;
             renderTabs();
             renderCanvas();
             renderEditor();
+            renderTextBar();
           }),
       );
     const cuts = state.pages.reduce((s, p) => s + p.length, 0),
@@ -329,6 +438,19 @@
       const ir = breakoutRect(p.breakoutImage, boxes[ci], p);
       markup += `<image class="breakout-overlay" href="${p.breakoutImage.image}" x="${ir.x}" y="${ir.y}" width="${ir.w}" height="${ir.h}" preserveAspectRatio="none" pointer-events="none"/>`;
     });
+    // Lettering sits above everything and is never clipped by its panel.
+    const lettering = textGeometry();
+    lettering.forEach((groupsOfPanel, ci) => {
+      for (const geos of groupsOfPanel) markup += T.svgGroup(geos, ci, editMode === "text");
+    });
+    if (editMode === "text" && selectedText) {
+      const g = lettering.flat(2).find((v) => v.id === selectedText);
+      if (g) {
+        const size = handleSize(),
+          pad = 7;
+        markup += `<g transform="translate(${g.cx} ${g.cy})${g.rot ? ` rotate(${g.rot})` : ""}"><rect class="text-select" x="${-g.hw - pad}" y="${-g.hh - pad}" width="${(g.hw + pad) * 2}" height="${(g.hh + pad) * 2}" rx="8"/><rect class="text-handle" data-text-handle="scale" x="${g.hw + pad - size / 2}" y="${g.hh + pad - size / 2}" width="${size}" height="${size}" rx="${size / 6}" aria-label="글자 크기 조절"/>${g.tail ? `<circle class="text-handle tail" data-text-handle="tail" cx="${g.tail[0]}" cy="${g.tail[1]}" r="${size / 2}" aria-label="꼬리 방향 조절"/>` : ""}</g>`;
+      }
+    }
     if (layout().mode === "free" && editMode === "layout") {
       const b = boxes[selected[1]];
       if (b) {
@@ -342,9 +464,7 @@
           ["sw", b.x, b.y + b.h],
           ["w", b.x, b.y + b.h / 2],
         ];
-        // Handles keep a finger-sized target no matter how small the page is drawn on screen.
-        const shown = $("page-svg").getBoundingClientRect().width || 640,
-          size = Math.max(18, Math.min(64, (22 * L.W) / shown)),
+        const size = handleSize(),
           inside = (v, max) => Math.max(size / 2, Math.min(max - size / 2, v));
         for (const [edge, x, y] of handles)
           markup += `<rect class="free-handle edge-${edge}" data-free-handle="${edge}" data-cut="${selected[1]}" x="${inside(x, L.W) - size / 2}" y="${inside(y, L.H) - size / 2}" width="${size}" height="${size}" rx="${size / 6}" aria-label="${edge} 모서리·변 크기 조절" tabindex="0"/>`;
@@ -381,6 +501,9 @@
     $("mode-view").classList.toggle("active", editMode === "view");
     $("mode-layout").classList.toggle("active", editMode === "layout");
     $("mode-image").classList.toggle("active", editMode === "image");
+    $("mode-text").classList.toggle("active", editMode === "text");
+    $("text-bar").hidden = editMode !== "text";
+    queueFonts();
     if (!drag) $("page-svg").style.touchAction = editMode === "view" ? "pan-y" : "none";
     $("pane-cut-label").textContent = `컷 ${label()}`;
     $("free-layout").textContent = layout().mode === "free" ? "✓ 자유 배치 사용 중" : "✥ 자유 배치로 전환";
@@ -388,7 +511,9 @@
     $("canvas-help").textContent =
       editMode === "view"
         ? "보기: 컷을 눌러 선택 · 화면을 밀어 스크롤"
-        : editMode === "image"
+        : editMode === "text"
+          ? "말풍선: 글자를 끌어 이동 · 보라색 네모로 크기 · 청록색 동그라미로 꼬리 방향"
+          : editMode === "image"
           ? "이미지 이동: 컷 안의 그림을 끌어 위치 조정 · 확대는 ‘크기·테두리’ 탭이나 마우스 휠"
           : layout().mode === "free"
             ? "컷 편집: 컷 안을 끌어 이동 · 보라색 손잡이로 크기 조절"
@@ -544,6 +669,166 @@ ${story}`;
     } else $("generated-image").removeAttribute("src");
     $("delete-panel").disabled = busy || (state.pages.length === 1 && page().length === 1);
   }
+  /* The editor strip for the selected balloon / sound effect / sticker. */
+  function renderTextBar() {
+    const found = findText(selectedText),
+      item = found?.item;
+    if (!item) selectedText = null;
+    $("text-editor").hidden = !item;
+    document.body.classList.toggle("text-editing", !!item && editMode === "text");
+    if (!item) return;
+    $("text-editor-title").textContent = item.kind === "symbol" ? `기호 · ${T.SYMBOLS[item.symbol]}` : item.kind === "sfx" ? "효과음 · 손글씨" : "말풍선";
+    const balloon = T.isBalloon(item),
+      symbol = item.kind === "symbol";
+    $("text-content").hidden = symbol;
+    if (!symbol && $("text-content").value !== item.text) $("text-content").value = item.text;
+    $("text-kind-wrap").hidden = symbol;
+    if (!symbol) $("text-kind").value = item.kind;
+    $("text-size").value = item.size;
+    $("text-size-value").textContent = Math.round(item.size);
+    $("text-rot-wrap").hidden = balloon;
+    $("text-rot").value = item.rot;
+    $("text-rot-value").textContent = `${Math.round(item.rot)}°`;
+    $("text-tone-wrap").hidden = balloon;
+    $("text-tone").value = item.tone;
+    $("text-tail-wrap").hidden = !["speech", "shout", "thought"].includes(item.kind);
+    $("text-tail").checked = item.tail;
+    $("text-link-wrap").hidden = !balloon || found.index === 0;
+    $("text-link").checked = item.link;
+    $("text-vertical-wrap").hidden = item.kind !== "sfx";
+    $("text-vertical").checked = item.vertical;
+    $("text-rewrap").hidden = !balloon;
+  }
+  /* If the floating editor covers the selected item, scroll the page so it shows above it. */
+  function revealSelectedText() {
+    const mark = $("page-svg").querySelector(".text-select");
+    if (!mark || $("text-editor").hidden) return;
+    const over = mark.getBoundingClientRect().bottom + 14 - $("text-editor").getBoundingClientRect().top,
+      stage = document.querySelector(".stage");
+    if (over > 0) (getComputedStyle(stage).overflowY === "visible" ? window : stage).scrollBy({ top: over, behavior: "smooth" });
+  }
+  function addText(kind, text, extra = {}) {
+    if (busy) return;
+    const target = panel();
+    if (target.texts.length >= 24) return toast("한 컷에는 글자를 24개까지 넣을 수 있어.", true);
+    remember();
+    const item = T.newItem(kind, text, extra);
+    target.texts.push(item);
+    if (!item.placed) {
+      const box = L.geometry(layout(), state.settings).boxes[selected[1]];
+      T.autoPlace(target.texts, box, {
+        direction: state.settings.direction,
+        measure,
+        fonts: fontChoice(),
+        only: (t) => t.id === item.id,
+      });
+    }
+    item.manual = true; // hand-added lettering stays where the user leaves it
+    selectedText = item.id;
+    changed();
+    renderTextBar();
+    revealSelectedText();
+    if (kind !== "symbol" && !window.matchMedia?.("(pointer: coarse)").matches) {
+      $("text-content").focus();
+      $("text-content").select();
+    }
+  }
+  /* A small JPEG of one panel exactly as it is cropped on the page, for the vision model. */
+  async function panelSnapshot(pi, ci, box) {
+    const p = state.pages[pi][ci],
+      k = Math.min(1, 512 / Math.max(box.w, box.h)),
+      canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(box.w * k));
+    canvas.height = Math.max(1, Math.round(box.h * k));
+    const ctx = canvas.getContext("2d"),
+      im = await bitmap(p.image.image),
+      ir = imageRect({ width: im.width, height: im.height }, box, p);
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(im, (ir.x - box.x) * k, (ir.y - box.y) * k, ir.w * k, ir.h * k);
+    return canvas.toDataURL("image/jpeg", 0.8).split(",")[1];
+  }
+  /* Gemini looks at the finished pictures and says where balloons and SFX should go. */
+  async function smartPlace(pageIndexes, options = {}) {
+    if (busy && !options.nested) return 0;
+    if (!B.keys.get("gemini")) {
+      if (!options.nested) openKeys("그림을 보고 자리를 잡으려면 Gemini 키가 필요해. 키가 없으면 ‘이 페이지 자동 배치’를 써 줘.");
+      return 0;
+    }
+    const wanted = (t) => !t.manual && t.kind !== "symbol";
+    const pages = pageIndexes.filter((pi) => state.pages[pi].some((p) => p.image && p.texts.some(wanted)));
+    if (!pages.length) {
+      if (!options.nested) toast("자리를 잡을 글자가 없어. 그림이 들어간 컷에 직접 옮기지 않은 말풍선이나 효과음이 있어야 해.");
+      return 0;
+    }
+    if (!options.nested) remember();
+    setBusy(true, "그림을 보고 말풍선 자리를 잡는 중…");
+    let moved = 0,
+      failure = null;
+    try {
+      for (const [n, pi] of pages.entries()) {
+        $("busy-label").textContent = `그림을 보고 말풍선 자리를 잡는 중 ${n + 1}/${pages.length}`;
+        const boxes = L.geometry(state.layouts[pi], state.settings).boxes,
+          fonts = fontChoice(),
+          request = [],
+          lookup = new Map();
+        for (const [ci, p] of state.pages[pi].entries()) {
+          const items = p.texts.filter(wanted);
+          if (!p.image || !items.length) continue;
+          lookup.set(ci + 1, items);
+          request.push({
+            panel: ci + 1,
+            jpeg: await panelSnapshot(pi, ci, boxes[ci]),
+            items: items.map((t, i) => {
+              const g = T.layout(t, boxes[ci], measure, fonts);
+              return {
+                item: i + 1,
+                kind: t.kind,
+                text: t.text.replace(/\n/g, " "),
+                speaker: t.speaker,
+                w: Math.round(((g.hw * 2) / boxes[ci].w) * 100) / 100,
+                h: Math.round(((g.hh * 2) / boxes[ci].h) * 100) / 100,
+              };
+            }),
+          });
+        }
+        const answer = await B.placeTexts({ panels: request, direction: state.settings.direction, globals: state.globals });
+        for (const entry of answer.panels) {
+          const items = lookup.get(entry.panel),
+            box = boxes[entry.panel - 1];
+          for (const pos of entry.items) {
+            const t = items?.[pos.item - 1];
+            if (!t) continue;
+            t.x = pos.x;
+            t.y = pos.y;
+            t.placed = true;
+            moved++;
+            if (t.kind === "sfx") {
+              t.rot = pos.rotation;
+              t.tone = pos.background === "dark" ? "light" : "dark"; // white lettering on dark art
+              continue;
+            }
+            const g = T.settle(t, box, measure, fonts);
+            if (t.tail && !t.link && (pos.tailX !== pos.x || pos.tailY !== pos.y)) {
+              T.aimTail(t, g, box.x + pos.tailX * box.w, box.y + pos.tailY * box.h);
+              // Point at the speaker without stabbing them: a short tail part of the way there.
+              t.tailLen = L.clamp(t.tailLen * 0.5, t.size * 0.6, t.size * 2.2);
+            }
+          }
+        }
+      }
+    } catch (e) {
+      failure = e;
+    } finally {
+      if (!moved && !options.nested) undoStack.pop();
+      setBusy(false);
+      changed();
+      renderTextBar();
+      if (failure) toast(`말풍선 자리 잡기를 멈췄어: ${failure.message}`, true);
+      else if (!options.nested) toast(`글자 ${moved}개의 자리를 그림에 맞춰 잡았어. 어색한 건 끌어서 옮겨 줘.`);
+    }
+    return moved;
+  }
   function refresh() {
     selected = [
       Math.min(selected[0], state.pages.length - 1),
@@ -553,6 +838,7 @@ ${story}`;
     renderTabs();
     renderCanvas();
     renderEditor();
+    renderTextBar();
     historyButtons();
   }
   function tab(which) {
@@ -585,6 +871,15 @@ ${story}`;
       "relayout-all",
       "generate-all",
       "mode-view",
+      "mode-text",
+      "add-speech",
+      "add-sfx",
+      "add-title",
+      "auto-texts",
+      "smart-texts",
+      "smart-texts-all",
+      "text-delete",
+      "text-rewrap",
       "ref-upload",
       "rule-layout",
       "grid-layout",
@@ -606,6 +901,8 @@ ${story}`;
       "reset-free-slants",
     ])
       $(id).disabled = value;
+    document.querySelectorAll("[data-sticker]").forEach((b) => (b.disabled = value));
+    $("text-editor").inert = value;
     historyButtons();
     if (!value) {
       renderEditor();
@@ -662,6 +959,7 @@ ${story}`;
   function applyPlan(result, doneMessage) {
     const next = normalizeProject({ ...state, pages: result.pages, layouts: [] });
     layoutAll(next);
+    placePending(next);
     remember();
     state = next;
     selected = [0, 0];
@@ -686,6 +984,7 @@ ${story}`;
         ...settings,
         direction: state.settings.direction,
         globals: state.globals,
+        sfxLang: state.settings.sfxLang,
       });
       applyPlan(r, `컷 나누기와 배치가 끝났어. 컷을 눌러 고칠 수 있어. (${r.model})`);
       status();
@@ -840,6 +1139,7 @@ ${story}`;
         }
       }
       // Transparent overlays are painted after ALL frames so they can cross gutters and frame borders.
+      await ensureFonts().catch(() => {});
       for (let i = 0; i < panels.length; i++)
         if (panels[i].breakoutImage) {
           const p = panels[i],
@@ -847,6 +1147,11 @@ ${story}`;
             ir = breakoutRect({ width: im.width, height: im.height }, geo.boxes[i], p);
           ctx.drawImage(im, ir.x, ir.y, ir.w, ir.h);
         }
+      // Balloons, sound effects and stickers: same geometry as on screen.
+      const fonts = fontChoice();
+      panels.forEach((p, i) => {
+        for (const group of T.groups(p.texts)) T.drawGroup(ctx, group.map((item) => T.layout(item, geo.boxes[i], measure, fonts)));
+      });
       const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
       if (!blob) throw Error("PNG 변환에 실패했어.");
       download(blob, `manga-page-${pageIndex + 1}.png`);
@@ -972,12 +1277,21 @@ ${story}`;
     const most = state.planPages * state.planMaxCuts;
     if (
       !confirm(
-        `스토리를 컷으로 나누고 배치한 다음, ${s.novelai ? `그림을 최대 ${most}장 그릴게.` : "거기서 멈출게. (NovelAI 토큰이 없어서 그림은 건너뛰어)"}\n현재 컷과 이미지는 새 구성으로 교체돼. 실행 취소로 되돌릴 수 있어.${s.novelai ? "\n그림은 설정에 따라 Anlas가 들 수 있어." : ""}`,
+        `스토리를 컷으로 나누고 배치한 다음, ${s.novelai ? `그림을 최대 ${most}장 그릴게.` : "거기서 멈출게. (NovelAI 토큰이 없어서 그림은 건너뛰어)"}\n현재 컷과 이미지는 새 구성으로 교체돼. 실행 취소로 되돌릴 수 있어.${s.novelai ? "\n그림은 설정에 따라 Anlas가 들 수 있어." : ""}${s.novelai && state.settings.smartPlace ? "\n다 그리면 말풍선 자리를 잡으려고 줄인 컷 그림을 Gemini로 보내. (말풍선 모드의 ‘쓰는 법 · 설정’에서 끌 수 있어)" : ""}`,
       )
     )
       return;
-    if ((await aiPlan({ confirmed: true })) && s.novelai) await generateAll({ confirmed: true });
-    else setPane("page");
+    if ((await aiPlan({ confirmed: true })) && s.novelai) {
+      await generateAll({ confirmed: true });
+      // With the pictures in place, let Gemini move the balloons off the faces (unless switched off).
+      const moved = state.settings.smartPlace
+        ? await smartPlace(
+            state.pages.map((_, pi) => pi),
+            { nested: true },
+          )
+        : 0;
+      if (moved) $("batch-status").textContent += ` 말풍선과 효과음 ${moved}개는 그림을 보고 자리를 잡았어.`;
+    } else setPane("page");
   }
   function setPane(name) {
     document.body.dataset.pane = name;
@@ -1034,7 +1348,7 @@ ${story}`;
     // One undo snapshot per field focus, not per keystroke.
     document
       .querySelectorAll(
-        "[data-panel],[data-global],[data-setting],#story,#direction,#panel-width,#panel-height,#row-slant,#panel-border,#auto-ratio,#image-zoom,#free-x,#free-y,#free-w,#free-h,#slant-top,#slant-bottom,#slant-left,#slant-right,#borderless,#free-snap,#snap-distance,#breakout-scale,#breakout-x,#breakout-y",
+        "[data-panel],[data-global],[data-setting],#story,#direction,#panel-width,#panel-height,#row-slant,#panel-border,#auto-ratio,#image-zoom,#free-x,#free-y,#free-w,#free-h,#slant-top,#slant-bottom,#slant-left,#slant-right,#borderless,#free-snap,#snap-distance,#breakout-scale,#breakout-x,#breakout-y,#text-content,#text-size,#text-rot",
       )
       .forEach((el) =>
         el.addEventListener("focus", () => {
@@ -1134,15 +1448,163 @@ ${story}`;
     $("mode-view").onclick = () => {
       editMode = "view";
       renderCanvas();
+      renderTextBar();
     };
     $("mode-layout").onclick = () => {
       editMode = "layout";
       renderCanvas();
+      renderTextBar();
     };
     $("mode-image").onclick = () => {
       editMode = "image";
       renderCanvas();
+      renderTextBar();
     };
+    $("mode-text").onclick = () => {
+      editMode = "text";
+      renderCanvas();
+      renderTextBar();
+    };
+    // ---- lettering: balloons, sound effects, stickers ----
+    for (const [id, presets] of [
+      ["font-dialogue", T.DIALOGUE_FONTS],
+      ["font-sfx", T.SFX_FONTS],
+    ]) {
+      for (const [key, preset] of Object.entries(presets)) {
+        const option = document.createElement("option");
+        option.value = key;
+        option.textContent = preset.label;
+        $(id).append(option);
+      }
+      $(id).onchange = () => {
+        remember();
+        state.settings[id === "font-dialogue" ? "fontDialogue" : "fontSfx"] = $(id).value;
+        changed();
+      };
+    }
+    $("smart-auto").onchange = () => {
+      state.settings.smartPlace = $("smart-auto").checked;
+      persist();
+    };
+    $("sfx-lang").onchange = () => {
+      state.settings.sfxLang = $("sfx-lang").value;
+      persist();
+    };
+    $("add-speech").onclick = () => addText("speech", "대사", { placed: false });
+    $("add-sfx").onclick = () => addText("sfx", state.settings.sfxLang === "ko" ? "저벅" : "ざっ", { placed: false });
+    $("add-title").onclick = () => addText("sfx", "제목", { tone: "light", size: 72, x: 0.5, y: 0.3, rot: -3, placed: true });
+    document.querySelectorAll("[data-sticker]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          // Fan new stickers out so they never land exactly on top of each other.
+          const n = panel().texts.filter((t) => t.kind === "symbol").length;
+          addText("symbol", "", { symbol: b.dataset.sticker, x: 0.3 + (n % 3) * 0.2, y: 0.35 + (Math.floor(n / 3) % 3) * 0.2, placed: true });
+        }),
+    );
+    $("text-done").onclick = () => {
+      selectedText = null;
+      renderCanvas();
+      renderTextBar();
+    };
+    const editText = (apply, rerenderBar = false, session = false) => {
+      const found = findText(selectedText);
+      if (!found || busy) return;
+      // Typing and sliders fire many events: keep one undo step per item being edited.
+      if (session && editSession !== selectedText) (remember(), (editSession = selectedText));
+      apply(found.item, found);
+      changed();
+      if (rerenderBar) renderTextBar();
+    };
+    $("text-content").oninput = () => editText((item) => (item.text = $("text-content").value.slice(0, 300)), false, true);
+    $("text-size").oninput = () =>
+      editText((item) => {
+        const next = L.clamp($("text-size").value, 10, 140);
+        if (item.tail) item.tailLen = (item.tailLen * next) / item.size;
+        item.size = next;
+        $("text-size-value").textContent = Math.round(next);
+      }, false, true);
+    $("text-rot").oninput = () =>
+      editText((item) => {
+        item.rot = L.clamp($("text-rot").value, -45, 45);
+        $("text-rot-value").textContent = `${Math.round(item.rot)}°`;
+      }, false, true);
+    $("text-kind").onchange = () => {
+      remember();
+      editText((item) => {
+        const kind = $("text-kind").value,
+          wasBalloon = T.isBalloon(item);
+        // Switching between a balloon and free lettering resets what no longer applies.
+        Object.assign(
+          item,
+          T.normalizeItem({
+            ...item,
+            kind,
+            size: T.isBalloon({ kind }) === wasBalloon ? item.size : T.DEFAULT_SIZE[kind],
+            rot: kind === "sfx" ? item.rot : 0,
+            tail: ["speech", "shout", "thought"].includes(kind) && !item.link,
+            text: kind === "sfx" ? item.text.replace(/\n/g, "") : item.text,
+          }),
+        );
+      }, true);
+    };
+    $("text-tone").onchange = () => (remember(), editText((item) => (item.tone = $("text-tone").value)));
+    $("text-tail").onchange = () =>
+      (remember(),
+      editText((item) => {
+        item.tail = $("text-tail").checked;
+        if (item.tail && item.tailLen < item.size * 0.4) item.tailLen = item.size;
+      }));
+    $("text-link").onchange = () =>
+      (remember(),
+      editText((item) => {
+        item.link = $("text-link").checked;
+        if (item.link) item.tail = false;
+      }, true));
+    $("text-vertical").onchange = () => (remember(), editText((item) => (item.vertical = $("text-vertical").checked)));
+    $("text-rewrap").onclick = () =>
+      (remember(),
+      editText((item) => {
+        item.text = T.wrapText(item.text.replace(/\n/g, " "));
+        $("text-content").value = item.text;
+      }));
+    const deleteText = () => {
+      const found = findText(selectedText);
+      if (!found || busy) return;
+      remember();
+      page()[found.ci].texts.splice(found.index, 1);
+      selectedText = null;
+      changed();
+      renderTextBar();
+    };
+    $("text-delete").onclick = deleteText;
+    document.addEventListener("keydown", (e) => {
+      if (editMode !== "text" || !selectedText || !["Delete", "Backspace"].includes(e.key)) return;
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
+      e.preventDefault();
+      deleteText();
+    });
+    $("auto-texts").onclick = () => {
+      if (busy) return;
+      const movable = page().reduce((n, p) => n + p.texts.filter((t) => !t.manual && t.kind !== "symbol").length, 0),
+        fixed = page().reduce((n, p) => n + p.texts.filter((t) => t.manual && t.kind !== "symbol").length, 0);
+      if (!movable && !fixed) return toast("이 페이지에는 아직 글자가 없어. ‘＋ 말풍선’이나 ‘＋ 효과음’으로 넣어 줘.");
+      const all = !movable || (fixed > 0 && confirm(`직접 옮긴 글자 ${fixed}개도 규칙대로 다시 놓을까?\n‘취소’를 누르면 나머지만 놓아.`));
+      remember();
+      const boxes = L.geometry(layout(), state.settings).boxes;
+      page().forEach((p, ci) =>
+        T.autoPlace(p.texts, boxes[ci], {
+          direction: state.settings.direction,
+          measure,
+          fonts: fontChoice(),
+          only: (t) => all || !t.manual,
+        }),
+      );
+      changed();
+      renderTextBar();
+      toast("규칙대로 다시 놓았어. 그림에 맞추려면 ‘그림 보고 자리 잡기’를 눌러 줘.");
+    };
+    $("smart-texts").onclick = () => smartPlace([selected[0]]);
+    $("smart-texts-all").onclick = () => smartPlace(state.pages.map((_, pi) => pi));
     $("free-layout").onclick = () => {
       if (layout().mode === "free") return;
       remember();
@@ -1267,6 +1729,7 @@ ${story}`;
     $("delete-panel").onclick = () => {
       if (busy || !confirm(`${label()} 컷과 그 이미지를 삭제할까?`)) return;
       remember();
+      selectedText = null;
       const pi = selected[0];
       page().splice(selected[1], 1);
       if (!page().length) {
@@ -1428,6 +1891,45 @@ ${story}`;
     });
     $("page-svg").addEventListener("pointerdown", (e) => {
       if (busy || editMode === "view") return;
+      if (editMode === "text") {
+        const handleEl = e.target.closest?.("[data-text-handle]"),
+          textEl = e.target.closest?.("[data-text]"),
+          cutEl = e.target.closest?.("[data-cut]");
+        if (handleEl || textEl) {
+          e.preventDefault();
+          const id = handleEl ? selectedText : textEl.dataset.text,
+            found = findText(id);
+          if (!found) return;
+          selectedText = id;
+          selected[1] = found.ci;
+          drag = {
+            type: "text",
+            action: handleEl?.dataset.textHandle || "move",
+            id,
+            ci: found.ci,
+            pi: selected[0],
+            base: clone(found.item),
+            geo: textGeometry()
+              .flat(2)
+              .find((g) => g.id === id),
+            start: pagePoint(e),
+            startX: e.clientX,
+            startY: e.clientY,
+            pointerId: e.pointerId,
+            remembered: false,
+          };
+          renderCanvas();
+          renderEditor();
+          renderTextBar();
+        } else if (cutEl) {
+          selected[1] = Number(cutEl.dataset.cut);
+          selectedText = null;
+          renderCanvas();
+          renderEditor();
+          renderTextBar();
+        }
+        return;
+      }
       const fh = e.target.closest?.("[data-free-handle]"),
         cut = e.target.closest?.("[data-cut]");
       if (layout().mode === "free" && editMode === "layout" && (fh || cut)) {
@@ -1499,6 +2001,27 @@ ${story}`;
           if (drag.type) remember();
           drag.remembered = true;
         }
+        if (drag.type === "text") {
+          const found = findText(drag.id, drag.pi);
+          if (!found) return;
+          const item = found.item,
+            box = L.geometry(state.layouts[drag.pi], state.settings).boxes[drag.ci],
+            p = pagePoint(e);
+          if (drag.action === "move") {
+            // The centre may leave its panel (balloons straddle borders) but not the paper.
+            item.x = (L.clamp(box.x + drag.base.x * box.w + (p.x - drag.start.x), 0, L.W) - box.x) / box.w;
+            item.y = (L.clamp(box.y + drag.base.y * box.h + (p.y - drag.start.y), 0, L.H) - box.y) / box.h;
+          } else if (drag.action === "scale") {
+            const from = Math.hypot(drag.start.x - drag.geo.cx, drag.start.y - drag.geo.cy) || 1,
+              to = Math.hypot(p.x - drag.geo.cx, p.y - drag.geo.cy);
+            item.size = L.clamp((drag.base.size * to) / from, 10, 300);
+            item.tailLen = (drag.base.tailLen * item.size) / drag.base.size;
+          } else T.aimTail(item, drag.geo, p.x, p.y);
+          item.manual = true;
+          item.placed = true;
+          renderCanvas();
+          return;
+        }
         if (drag.type === "free") {
           const lay = clone(drag.base);
           if (drag.edge) L.resizeFree(lay, drag.ci, drag.edge, dx, dy);
@@ -1563,10 +2086,12 @@ ${story}`;
     );
     const endDrag = () => {
       if (drag) {
-        const modified = drag.remembered || !drag.type;
+        const modified = drag.remembered || !drag.type,
+          lettering = drag.type === "text";
         drag = null;
         snapGuides = [];
         renderCanvas();
+        if (lettering) (renderTextBar(), revealSelectedText());
         if (modified) persist();
       }
     };
@@ -1670,7 +2195,7 @@ ${story}`;
       try {
         if (file.size > 300_000_000) throw Error("프로젝트 파일이 너무 커. 300MB 이하를 사용해 줘.");
         const obj = JSON.parse(await file.text()),
-          next = await hydrateImages(normalizeProject(obj));
+          next = placePending(await hydrateImages(normalizeProject(obj)));
         if (!confirmReplace("선택한 프로젝트로 교체할까?")) return;
         remember();
         state = next;
@@ -1802,7 +2327,9 @@ ${story}`;
       try {
         if (!state.story.trim()) throw Error("먼저 스토리 칸에 이야기를 넣어 줘.");
         const { pages, minCuts, maxCuts } = readPlanSettings();
-        const text = B.chatPlanPrompt(state.story, pages, minCuts, maxCuts, state.settings.direction, state.globals);
+        const text = B.chatPlanPrompt(state.story, pages, minCuts, maxCuts, state.settings.direction, state.globals, {
+          sfxLang: state.settings.sfxLang,
+        });
         $("chat-prompt-text").value = text;
         try {
           await navigator.clipboard.writeText(text);
@@ -1891,7 +2418,7 @@ ${story}`;
         }
       }
       if (saved) {
-        state = normalizeProject(saved);
+        state = placePending(normalizeProject(saved));
         restored = true;
       } else {
         const old = localStorage.getItem("manga-tag-studio-v1");

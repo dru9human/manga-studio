@@ -7,16 +7,17 @@
 <meta name="robots" content="noindex">
 <title>Manga Tag Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23bba4ff%22/%3E%3Cpath d=%22M8 7h7v18H8zM17 7h7v8h-7zM17 17h7v8h-7z%22 fill=%22%2322202b%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css">
-<script defer src="vendor/fflate.js"></script>
-<script defer src="layout.js"></script>
-<script defer src="project.js"></script>
-<script defer src="backend.js"></script>
-<script defer src="app.js"></script>
+<link rel="stylesheet" href="styles.css?v=6.1">
+<script defer src="vendor/fflate.js?v=6.1"></script>
+<script defer src="layout.js?v=6.1"></script>
+<script defer src="bubbles.js?v=6.1"></script>
+<script defer src="project.js?v=6.1"></script>
+<script defer src="backend.js?v=6.1"></script>
+<script defer src="app.js?v=6.1"></script>
 </head>
 <body data-pane="story">
 <header class="topbar">
-  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
+  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.1</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
   <div class="top-actions"><span id="save-state" class="save-state" role="status">준비 중</span><button id="undo" class="icon-btn" title="실행 취소 · Ctrl+Z" aria-label="실행 취소">↶</button><button id="redo" class="icon-btn" title="다시 실행 · Ctrl+Shift+Z" aria-label="다시 실행">↷</button><span class="divider"></span><button id="import-btn" class="btn subtle"><span class="wide-only">프로젝트 </span>열기</button><button id="export-btn" class="btn"><span class="wide-only">프로젝트 </span>저장</button><button id="api-settings" class="btn purple">⚙<span class="wide-only"> API 연결</span></button></div>
 </header>
 <div class="workspace">
@@ -25,9 +26,9 @@
   <h2>어떤 이야기를 그릴까?</h2>
   <textarea id="story" class="field story" aria-label="스토리 입력" placeholder="소설이나 줄거리를 붙여 넣어 줘.&#10;장면과 감정의 흐름을 읽고 페이지와 컷으로 나눌게."></textarea>
   <div class="grid3"><label>페이지 수<input id="page-count" type="number" min="1" max="20" value="2" inputmode="numeric"></label><label>최소 컷<input id="min-cut-count" type="number" min="1" max="8" value="4" inputmode="numeric"></label><label>최대 컷<input id="max-cut-count" type="number" min="1" max="8" value="6" inputmode="numeric"></label></div>
-  <label class="field-label">읽기 방향<select id="direction"><option value="rtl">← 우 → 좌 · 일본식</option><option value="ltr">→ 좌 → 우 · 한국식</option></select></label>
+  <div class="grid2"><label>읽기 방향<select id="direction"><option value="rtl">← 우 → 좌 · 일본식</option><option value="ltr">→ 좌 → 우 · 한국식</option></select></label><label>효과음 글자<select id="sfx-lang"><option value="mix">일본어 + 한국어 섞기</option><option value="ja">일본어 (ざっ · ビクッ)</option><option value="ko">한국어 (저벅 · 움찔)</option></select></label></div>
   <button id="quick-make" class="btn primary full big">✦ 뚝딱 만들기</button>
-  <p class="hint">스토리를 컷으로 나누고, 동인지식으로 배치하고, 컷마다 그림까지 한 번에 만들어. 컷 나누기는 Gemini 키, 그림은 NovelAI 토큰이 필요해. 키가 없는 단계는 건너뛰어.</p>
+  <p class="hint">스토리를 컷으로 나누고, 동인지식으로 배치하고, 컷마다 그림을 그리고, 말풍선과 효과음까지 한 번에 얹어. 컷 나누기는 Gemini 키, 그림은 NovelAI 토큰이 필요해. 키가 없는 단계는 건너뛰어.</p>
   <div class="row wrap"><button id="ai-plan" class="btn subtle grow">컷만 나누기 · Gemini</button><button id="paste-plan" class="btn subtle grow">채팅 AI로 컷 나누기</button></div>
   <div class="row wrap"><button id="manual-plan" class="btn subtle grow">문장으로 임시 분할</button><button id="demo-btn" class="btn subtle">예제 열기</button></div>
   <p class="hint">AI 컷 나누기는 한 번에 최대 48컷 · 직접 만드는 페이지는 최대 20장 · 채팅 AI 방식은 API 키 없이 Claude·ChatGPT 답변을 붙여넣어.</p>
@@ -42,7 +43,8 @@
     <label class="field-label">네거티브 프리셋<select data-global="ucPreset"><option value="heavy">기본 (Heavy)</option><option value="light">가볍게 (Light)</option><option value="furry">퍼리 (Furry Focus)</option><option value="none">없음</option></select></label>
     <label class="check space-top"><input type="checkbox" data-global="quality"> 품질 태그 자동 추가</label>
     <label class="check space-top"><input type="checkbox" data-global="furry"> 퍼리 모드 (fur dataset)</label>
-    <p class="hint">세 가지는 NovelAI 화면의 같은 이름 스위치와 똑같이 동작해. 앱에서 그릴 때만 적용되고, 복사용 프롬프트에는 안 들어가.</p>
+    <label class="check space-top"><input type="checkbox" data-global="mono"> 흑백 스크린톤 그림체</label>
+    <p class="hint">위 세 가지는 NovelAI 화면의 같은 이름 스위치와 똑같이 동작해. 흑백 스크린톤은 monochrome, greyscale, screentone 태그를 더하고, 네거티브 프리셋이 스크린톤을 막지 않게 해. 모두 앱에서 그릴 때만 적용되고, 복사용 프롬프트에는 안 들어가.</p>
   </details>
   <hr>
   <details><summary><span class="eyebrow">03 · GENERATION</span><b>이미지 생성 설정</b></summary>
@@ -73,7 +75,23 @@
     <button id="mode-view" class="btn mode-btn" type="button">☝ 보기·선택</button>
     <button id="mode-layout" class="btn mode-btn active" type="button">▧ 컷 편집</button>
     <button id="mode-image" class="btn mode-btn" type="button">⤢ 이미지 이동</button>
+    <button id="mode-text" class="btn mode-btn" type="button">💬 말풍선</button>
     <button id="free-layout" class="btn purple" type="button">✥ 자유 배치로 전환</button>
+  </div>
+  <div id="text-bar" class="text-bar" hidden>
+    <div class="row wrap"><button id="add-speech" class="btn small" type="button">＋ 말풍선</button><button id="add-sfx" class="btn small" type="button">＋ 효과음</button><button id="add-title" class="btn small" type="button">＋ 제목 글자</button><button data-sticker="shake" class="btn small subtle" type="button">〰 떨림</button><button data-sticker="sweat" class="btn small subtle" type="button">💧 땀</button><button data-sticker="surprise" class="btn small subtle" type="button">⚡ 놀람</button><button data-sticker="note" class="btn small subtle" type="button">♪ 음표</button></div>
+    <div id="text-editor" class="text-editor" role="group" aria-label="선택한 글자 편집" hidden>
+      <div class="text-editor-head"><strong id="text-editor-title">선택한 글자</strong><button id="text-done" class="btn small subtle" type="button">닫기</button></div>
+      <textarea id="text-content" class="field" aria-label="글자 내용" placeholder="대사나 효과음. 줄을 바꾸면 그대로 반영돼."></textarea>
+      <div class="grid2"><label id="text-kind-wrap">종류<select id="text-kind"><option value="speech">말풍선</option><option value="shout">외침</option><option value="thought">생각</option><option value="narration">나레이션 상자</option><option value="sfx">효과음 · 손글씨</option></select></label><label>크기 · <output id="text-size-value"></output><input id="text-size" type="range" min="10" max="140" step="1"></label><label id="text-rot-wrap">기울기 · <output id="text-rot-value"></output><input id="text-rot" type="range" min="-45" max="45" step="1"></label><label id="text-tone-wrap">글자 색<select id="text-tone"><option value="dark">검은 글자 + 흰 테두리</option><option value="light">흰 글자 + 검은 테두리</option></select></label></div>
+      <div class="row wrap"><label class="check" id="text-tail-wrap"><input type="checkbox" id="text-tail"> 꼬리</label><label class="check" id="text-link-wrap"><input type="checkbox" id="text-link"> 앞 말풍선과 이어 붙이기</label><label class="check" id="text-vertical-wrap"><input type="checkbox" id="text-vertical"> 세로로 쌓기</label><button id="text-rewrap" class="btn small subtle" type="button">줄 다시 나누기</button><button id="text-delete" class="btn small subtle" type="button">삭제</button></div>
+    </div>
+    <div class="row wrap"><button id="auto-texts" class="btn small subtle" type="button">이 페이지 자동 배치</button><button id="smart-texts" class="btn small purple" type="button">✦ 그림 보고 자리 잡기</button><button id="smart-texts-all" class="btn small subtle" type="button">모든 페이지</button></div>
+    <details class="compact-detail" id="text-more"><summary>쓰는 법 · 설정 · 글꼴</summary>
+      <p id="text-hint" class="hint">컷을 누르면 그 컷에 새 글자를 넣을 수 있어. 글자는 눌러서 고르고 끌어서 옮겨. 고르면 아래에 편집 창이 떠. 보라색 네모는 크기, 청록색 동그라미는 꼬리 방향이야. 자동 배치는 규칙대로 놓고, ‘그림 보고 자리 잡기’는 Gemini가 컷 그림을 보고 얼굴을 피해서 놓아. 직접 옮긴 글자는 자동으로 다시 옮기지 않아.</p>
+      <label class="check space-top"><input type="checkbox" id="smart-auto"> <span>뚝딱 만들 때 그림 보고 자리 잡기까지 하기 <span class="muted">(줄인 컷 그림을 Gemini로 보내)</span></span></label>
+      <div class="grid2 space-top"><label>대사 글꼴<select id="font-dialogue"></select></label><label>효과음 글꼴<select id="font-sfx"></select></label></div><p class="hint">글꼴은 Google Fonts에서 불러와.</p>
+    </details>
   </div>
   <div class="paper-well" id="paper-dropzone"><div class="paper" id="paper"><svg id="page-svg" viewBox="0 0 1000 1400" role="group" aria-label="편집 가능한 만화 페이지"></svg></div></div>
   <div class="canvas-caption"><span id="canvas-help"></span><span>1000 × 1400 px</span></div>
@@ -92,7 +110,6 @@
   <div class="editor-tabs" role="tablist"><button id="prompt-tab" role="tab" aria-selected="true" class="active">프롬프트</button><button id="layout-tab" role="tab" aria-selected="false">크기·테두리</button></div>
   <section id="prompt-editor" role="tabpanel" aria-labelledby="prompt-tab">
     <label class="field-label">이 컷의 이야기<textarea id="edit-summary" class="field" data-panel="summary" placeholder="장면을 한국어로 설명해 줘."></textarea></label>
-    <label class="field-label">대사 <span class="muted">메모 · 그림에는 안 들어가</span><input data-panel="dialogue" placeholder="이 컷에서 하는 말"></label>
     <div class="character-head"><label class="check"><input type="checkbox" data-panel="present1"><span class="char-dot one"></span> 캐릭터 1 등장</label></div>
     <textarea data-panel="character1" class="field" aria-label="캐릭터 1 동작" placeholder="자세·동작·표정 태그" spellcheck="false"></textarea>
     <div class="character-head"><label class="check"><input type="checkbox" data-panel="present2"><span class="char-dot two"></span> 캐릭터 2 등장</label></div>

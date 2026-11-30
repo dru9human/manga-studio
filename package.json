@@ -4,7 +4,7 @@
   "private": true,
   "description": "Story to manga pages in the browser: doujinshi-style layouts, Gemini planning, NovelAI images.",
   "scripts": {
-    "test": "node tests/layout.test.cjs && node tests/doujin.test.cjs && node tests/backend.test.cjs",
+    "test": "node tests/layout.test.cjs && node tests/doujin.test.cjs && node tests/bubbles.test.cjs && node tests/backend.test.cjs",
     "test:browser": "python3 tests/browser_test.py",
     "serve": "python3 -m http.server 8765"
   }

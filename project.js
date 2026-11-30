@@ -1,15 +1,14 @@
 /* Project migration and image fitting, shared with dependency-free regression tests. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports)
-    module.exports = factory(require("./layout.js"), require("node:crypto").webcrypto);
-  else root.MangaProject = factory(root.MangaLayout, root.crypto);
-})(typeof globalThis !== "undefined" ? globalThis : this, function (L, crypto) {
+    module.exports = factory(require("./layout.js"), require("node:crypto").webcrypto, require("./bubbles.js"));
+  else root.MangaProject = factory(root.MangaLayout, root.crypto, root.MangaBubbles);
+})(typeof globalThis !== "undefined" ? globalThis : this, function (L, crypto, T) {
   "use strict";
   const uid = () =>
     crypto.randomUUID ? crypto.randomUUID() : `p-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const textFields = [
     "summary",
-    "dialogue",
     "character1",
     "character2",
     "common",
@@ -36,6 +35,8 @@
     furry: false,
     quality: true,
     ucPreset: "heavy",
+    // Black-and-white manga look: adds monochrome/screentone tags and stops the preset from banning them.
+    mono: false,
   };
   const referenceDefaults = { image: null, type: "character", strength: 0.6, enabled: true };
   const settingDefaults = {
@@ -50,6 +51,11 @@
     // Doujinshi-style automatic layout: 0 = straight gutters, 1 = normal, 2 = strong slants.
     doujinSlant: 1,
     doujinBleed: true,
+    // Lettering: font presets from bubbles.js, and the language the planner writes sound effects in.
+    fontDialogue: "jua",
+    fontSfx: "hand",
+    sfxLang: "mix",
+    smartPlace: true,
   };
   const emptyPanel = () => ({
     uid: uid(),
@@ -68,6 +74,7 @@
     focusY: 50,
     border: null,
     image: null,
+    texts: [],
     breakoutImage: null,
     breakoutScale: 1,
     breakoutX: 0,
@@ -124,6 +131,14 @@
         v.focusY = L.clamp(p.focusY ?? 50, 0, 100);
         v.border = p.border == null || p.border === "" ? null : L.clamp(p.border, 0, 16);
         v.image = safeImage(p.image || obj.images?.[`${pi + 1}-${ci + 1}`]);
+        // Balloons and SFX. Planner output (lines/sfx) and the older single "dialogue" memo are
+        // converted once; they start unplaced and get positions when the page geometry is known.
+        if (Array.isArray(p.texts)) v.texts = T.normalizeItems(p.texts);
+        else if (Array.isArray(p.lines) || Array.isArray(p.sfx)) v.texts = T.fromPlan(p.lines, p.sfx);
+        else {
+          const memo = typeof p.dialogue === "string" ? p.dialogue.trim().slice(0, 300) : "";
+          v.texts = memo ? T.fromPlan([{ speaker: 1, text: memo, tone: "speech" }], []) : [];
+        }
         v.breakoutImage = safeImage(p.breakoutImage);
         v.breakoutScale = L.clamp(p.breakoutScale ?? 1, 0.2, 4);
         v.breakoutX = L.clamp(p.breakoutX ?? 0, -1000, 1000);
@@ -163,6 +178,10 @@
     settings.snapDistance = L.clamp(obj.settings?.snapDistance ?? 12, 2, 30);
     settings.doujinSlant = Math.round(L.clamp(obj.settings?.doujinSlant ?? 1, 0, 2));
     settings.doujinBleed = obj.settings?.doujinBleed !== false;
+    settings.fontDialogue = T.DIALOGUE_FONTS[obj.settings?.fontDialogue] ? obj.settings.fontDialogue : "jua";
+    settings.fontSfx = T.SFX_FONTS[obj.settings?.fontSfx] ? obj.settings.fontSfx : "hand";
+    settings.sfxLang = ["ko", "ja", "mix"].includes(obj.settings?.sfxLang) ? obj.settings.sfxLang : "mix";
+    settings.smartPlace = obj.settings?.smartPlace !== false;
     settings.borderColor = /^#[0-9a-f]{6}$/i.test(obj.settings?.borderColor)
       ? obj.settings.borderColor
       : settingDefaults.borderColor;

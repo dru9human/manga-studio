@@ -43,16 +43,22 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   ok(prompt.includes("exactly 3 page") && prompt.includes("4 to 6 panels") && prompt.includes("<story>\n이야기 본문\n</story>"), "story and counts are in the prompt");
   ok(prompt.includes("KEEP TAGS SHORT") && prompt.includes("at most ONE panel") && !/layout\.rows/.test(prompt), "short tags, one hero per page, no AI layout");
   ok(B.chatPlanPrompt("s", 1, 2, 3).includes('{"pages":[{"panels":[{"summary"'), "chat prompt shows the answer format");
-  ok(JSON.stringify(B.PLAN_SCHEMA).includes('"dialogue"') && !JSON.stringify(B.PLAN_SCHEMA).includes("layout"), "schema has dialogue, no layout");
+  ok(JSON.stringify(B.PLAN_SCHEMA).includes('"lines"') && JSON.stringify(B.PLAN_SCHEMA).includes('"sfx"') && !JSON.stringify(B.PLAN_SCHEMA).includes("layout"), "schema has lines and sfx, no layout");
+  ok(B.storyboardPrompt("s", 1, 2, 3, "rtl", {}, { sfxLang: "ko" }).includes("Korean hangul, e.g.") && B.storyboardPrompt("s", 1, 2, 3, "rtl", {}, { sfxLang: "ja" }).includes("Japanese kana as in untranslated manga"), "sound-effect language follows the setting");
+  ok(B.storyboardPrompt("s", 1, 2, 3).includes("Japanese kana for physical sounds"), "mixed sound effects by default");
 
   // ---- pasted answers
-  const good = { pages: [{ panels: [{ summary: "첫 컷", importance: 9, beat: "weird", aspect: "tall", present2: false, character1: " run " }] }] };
+  const good = { pages: [{ panels: [{ summary: "첫 컷", importance: 9, beat: "weird", aspect: "tall", present2: false, character1: " run ",
+    lines: [{ speaker: 2, text: " 안녕 ", tone: "shout" }, { speaker: 7, text: "그날 밤", tone: "odd" }, { text: "" }, "junk"], sfx: [" ざっ ", "", 5, "a".repeat(40)] }] }] };
   eq(B.parsePlanText("설명입니다\n```json\n" + JSON.stringify(good) + "\n```\n끝"), good, "code fence is unwrapped");
   eq(B.parsePlanText("앞말 " + JSON.stringify(good) + " 뒷말"), good, "bare JSON inside text is found");
   assert.throws(() => B.parsePlanText(""), /비어/); assert.throws(() => B.parsePlanText("no json here"), /JSON/); assert.throws(() => B.parsePlanText('{"pages": [ {'), /JSON/); checks += 3;
   const v = B.validatePlan(good, { pages: 2 });
-  eq([v.pages[0].panels[0].importance, v.pages[0].panels[0].beat, v.pages[0].panels[0].aspect, v.pages[0].panels[0].present1, v.pages[0].panels[0].present2, v.pages[0].panels[0].character1, v.pages[0].panels[0].dialogue],
-     [5, "dialogue", "tall", true, false, "run", ""], "values are clamped and cleaned");
+  eq([v.pages[0].panels[0].importance, v.pages[0].panels[0].beat, v.pages[0].panels[0].aspect, v.pages[0].panels[0].present1, v.pages[0].panels[0].present2, v.pages[0].panels[0].character1],
+     [5, "dialogue", "tall", true, false, "run"], "values are clamped and cleaned");
+  eq(v.pages[0].panels[0].lines, [{ speaker: 2, text: "안녕", tone: "shout" }, { speaker: 0, text: "그날 밤", tone: "speech" }], "spoken lines are cleaned");
+  eq(v.pages[0].panels[0].sfx, ["ざっ", "a".repeat(16)], "sound effects are cleaned and capped");
+  eq(B.validatePlan({ pages: [{ panels: [{ summary: "x", dialogue: "옛 형식" }] }] }).pages[0].panels[0].lines, [{ speaker: 1, text: "옛 형식", tone: "speech" }], "old single-dialogue answers still work");
   ok(v.warnings.length === 1, "page-count mismatch is a warning, not a failure");
   ok(B.validatePlan({ pages: [{ panels: Array.from({ length: 11 }, () => ({ summary: "x" })) }] }).pages[0].panels.length === 8, "pages are capped at 8 panels");
   for (const bad of [{}, { pages: [] }, { pages: [{ panels: [] }] }, { pages: [{ panels: [{ nope: 1 }] }] }, { pages: Array.from({ length: 21 }, () => ({ panels: [{ summary: "x" }] })) }])
@@ -79,6 +85,8 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   eq([p.parameters.director_reference_images, p.parameters.director_reference_descriptions[0].caption.base_caption, p.parameters.director_reference_strength_values, p.parameters.director_reference_secondary_strength_values], [["QUJD"], "character&style", [5], [0]], "Precise Reference parameters, strength capped");
   ok(!("director_reference_images" in B.buildNovelAIPayload({ globals: { ...globals, model: "nai-diffusion-4-full" }, panel, reference: { base64: "QUJD" } }).parameters), "V4 Full has no Precise Reference");
   eq(B.buildNovelAIPayload({ globals: { ...globals, model: "who-knows" }, panel }).model, "nai-diffusion-5-full", "unknown model falls back to the default");
+  p = B.buildNovelAIPayload({ globals: { ...globals, mono: true }, panel });
+  ok(p.input.includes("sunset, monochrome, greyscale, screentone, very aesthetic") && !/halftone|screentone|dithering/.test(p.parameters.negative_prompt) && p.parameters.negative_prompt.includes("lowres"), "black-and-white switch adds the tags and stops banning screentone");
   for (const bad of [{ width: 800 }, { width: 2048 }, { steps: 0 }, { scale: 11 }, { seed: 1.5 }]) { assert.throws(() => B.buildNovelAIPayload({ globals: { ...globals, ...bad }, panel })); checks++; }
   assert.throws(() => B.buildNovelAIPayload({ globals: { model: "nai-diffusion-5-full" }, panel: {} }), /비어/); checks++;
 
@@ -131,5 +139,15 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   ok(/한도/.test(quota.message) && /채팅 AI/.test(quota.message) && !quota.message.includes("g-secret-456"), "quota error points to the chat-AI route");
   script = [response(200, { candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [{ text: "{" }] } }] })];
   ok(/끊겼어/.test((await B.planWithGemini({ story: "s", pages: 1, minCuts: 1, maxCuts: 2 }).catch((x) => x)).message), "cut-off answers are reported");
+  // ---- picture-based lettering placement
+  calls.length = 0;
+  script = [answer({ panels: [{ panel: 2, items: [{ item: 1, x: 0.8, y: 0.2, tailX: 0.5, tailY: 0.45, rotation: 0, background: "light" }, { item: 2, x: 1.7, y: -3, tailX: 0.3, tailY: 0.9, rotation: 80, background: "dark" }, { item: 9, x: 0.5, y: 0.5 }, { item: 1, x: 0.1, y: 0.1 }] }, { panel: 5, items: [{ item: 1, x: 0.5, y: 0.5 }] }] })];
+  const placed = await B.placeTexts({ direction: "rtl", globals: { character1: "boy", character2: "" }, panels: [
+    { panel: 2, jpeg: "QUJD", items: [{ item: 1, kind: "speech", text: "안녕", speaker: 1, w: 0.2, h: 0.3 }, { item: 2, kind: "sfx", text: "ざっ", speaker: 0, w: 0.1, h: 0.1 }] },
+    { panel: 3, jpeg: null, items: [{ item: 1, kind: "speech", text: "x", speaker: 1 }] }] });
+  eq(placed.panels, [{ panel: 2, items: [{ item: 1, x: 0.8, y: 0.2, tailX: 0.5, tailY: 0.45, rotation: 0, background: "light" }, { item: 2, x: 1, y: 0, tailX: 0.3, tailY: 0.9, rotation: 25, background: "dark" }] }], "placements are clamped; unknown panels, unknown items and duplicates are dropped");
+  const sent = JSON.parse(calls[0].options.body).contents[0].parts;
+  ok(sent.length === 3 && sent[2].inline_data.mime_type === "image/jpeg" && sent[2].inline_data.data === "QUJD" && sent[0].text.includes("right to left") && sent[0].text.includes('"text":"안녕"') && !sent[0].text.includes("Panel 3"), "pictures go as inline JPEGs with the item list; panels without a picture are skipped");
+  eq(await B.placeTexts({ panels: [{ panel: 1, jpeg: null, items: [] }] }), { panels: [] }, "nothing to place means no request");
   console.log(`PASS: ${checks} backend assertions (prompts, parsing, NovelAI request, ZIP, keys, errors).`);
 })().catch((e) => { console.error(e); process.exit(1); });
