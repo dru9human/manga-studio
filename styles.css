@@ -1425,3 +1425,158 @@ body.text-editing .toast {
     font-size: 13px;
   }
 }
+
+/* ---- the four layers of a character: labels, state rows, badges ---- */
+.mini-label {
+  display: block;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--muted, #a9a3b5);
+}
+.mini-label > textarea,
+.mini-label > input,
+.mini-label > select {
+  margin-top: 4px;
+}
+.actor-item .mini-label textarea {
+  margin-top: 4px;
+}
+.side-label select {
+  max-width: 160px;
+}
+.state-box {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+.state-row {
+  display: grid;
+  grid-template-columns: minmax(84px, auto) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+}
+.state-row select {
+  width: auto;
+  min-width: 0;
+}
+.state-badge {
+  display: inline-block;
+  min-width: 30px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  text-align: center;
+  background: #3a3545;
+  color: #d8d2e4;
+  white-space: nowrap;
+}
+.state-badge:empty {
+  visibility: hidden;
+}
+.state-badge.start {
+  background: #1f4f4a;
+  color: #9af0e6;
+}
+.state-badge.change {
+  background: #5a4520;
+  color: #ffd98a;
+}
+.state-badge.end {
+  background: #5a2a33;
+  color: #ffc2cb;
+}
+.state-ended {
+  font-size: 12px;
+  line-height: 2;
+}
+.state-ended:empty {
+  display: none;
+}
+.state-chip {
+  appearance: none;
+  border: 1px solid #5a4b70;
+  border-radius: 999px;
+  padding: 3px 10px;
+  background: #2b2438;
+  color: #d9c9ff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.state-chip.current {
+  background: #d9c9ff;
+  color: #261d31;
+}
+.debug-count {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #f3c3c8;
+  color: #492028;
+  font-size: 11px;
+  font-weight: 700;
+}
+/* ---- prompt inspector ---- */
+.debug-dialog {
+  width: min(860px, calc(100vw - 20px));
+  max-height: calc(100vh - 24px);
+}
+.debug-body section {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.debug-body h3 {
+  margin: 0 0 8px;
+}
+.debug-body h4 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+}
+.debug-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  margin: 6px 0 4px;
+}
+.debug-table th,
+.debug-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.debug-table th {
+  color: var(--muted, #a9a3b5);
+  font-weight: 600;
+}
+.debug-table td:first-child {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.debug-list {
+  margin: 6px 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.debug-warning {
+  color: #ffc2cb;
+}
+.debug-raw {
+  max-height: 320px;
+  overflow: auto;
+}
+@media (max-width: 980px) {
+  .state-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .state-row select {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+  .state-chip {
+    min-height: 34px;
+  }
+}

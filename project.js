@@ -56,6 +56,8 @@
     // (NovelAI character positions) when two or more characters share a panel.
     sceneSeed: true,
     useCoords: true,
+    // Leave out look and outfit tags the camera cannot show (shoes in a close-up, eyes from behind).
+    cameraFilter: true,
   };
   const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
   /* Who is in a brand-new panel: the first two characters of the cast, like the two-character editor did. */
@@ -63,7 +65,7 @@
     (cast || [])
       .filter((c) => c.kind === "character")
       .slice(0, 2)
-      .map((c) => ({ id: c.id, tags: "", state: "", side: "auto" }));
+      .map((c) => ({ id: c.id, tags: "", states: [], side: "auto" }));
   const emptyPanel = () => ({
     uid: uid(),
     ...Object.fromEntries(textFields.map((k) => [k, ""])),
@@ -72,6 +74,8 @@
     aspect: "square",
     scene: 0,
     actors: [],
+    // What the planner wrote for this panel, untouched (JSON text), for the prompt inspector.
+    raw: "",
     imageFit: "cover",
     imageZoom: 1,
     focusX: 50,
@@ -138,9 +142,10 @@
             ? B.normalizeActors(p.actors)
             : [1, 2]
                 .filter((i) => p[`present${i}`] !== false)
-                .map((i) => ({ id: i, tags: String(p[`character${i}`] || "").slice(0, 2000), state: "", side: "auto" }))
+                .map((i) => ({ id: i, tags: String(p[`character${i}`] || "").slice(0, 2000), states: [], side: "auto" }))
         ).filter((a) => cast.some((c) => c.id === a.id));
         v.scene = scenes.some((s) => s.id === Number(p.scene)) ? Number(p.scene) : 0;
+        v.raw = typeof p.raw === "string" ? p.raw.slice(0, 6000) : "";
         v.imageFit = p.imageFit === "contain" ? "contain" : "cover";
         v.imageZoom = L.clamp(p.imageZoom ?? 1, 1, 5);
         v.focusX = L.clamp(p.focusX ?? 50, 0, 100);
@@ -201,6 +206,14 @@
     settings.smartPlace = obj.settings?.smartPlace !== false;
     settings.sceneSeed = obj.settings?.sceneSeed !== false;
     settings.useCoords = obj.settings?.useCoords !== false;
+    settings.cameraFilter = obj.settings?.cameraFilter !== false;
+    // Notes from the last planning run: which states were corrected and why.
+    const info = obj.planInfo && typeof obj.planInfo === "object" ? obj.planInfo : {};
+    const planInfo = {
+      model: String(info.model || "").slice(0, 80),
+      at: String(info.at || "").slice(0, 40),
+      notes: (Array.isArray(info.notes) ? info.notes : []).filter((n) => typeof n === "string").slice(0, 200).map((n) => n.slice(0, 400)),
+    };
     settings.borderColor = /^#[0-9a-f]{6}$/i.test(obj.settings?.borderColor)
       ? obj.settings.borderColor
       : settingDefaults.borderColor;
@@ -218,6 +231,7 @@
       globals,
       reference,
       settings,
+      planInfo,
       scenes,
       pages,
       layouts,

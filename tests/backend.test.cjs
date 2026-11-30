@@ -42,11 +42,17 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   const prompt = B.storyboardPrompt("이야기 본문", 3, 4, 6, "rtl", { character1: "boy", character2: "" });
   ok(prompt.includes("exactly 3 page") && prompt.includes("4 to 6 panels") && prompt.includes("<story>\n이야기 본문\n</story>"), "story and counts are in the prompt");
   ok(prompt.includes("KEEP TAGS SHORT") && prompt.includes("at most ONE panel") && !/layout\.rows/.test(prompt), "short tags, one hero per page, no AI layout");
-  ok(B.chatPlanPrompt("s", 1, 2, 3).includes('{"cast":[{"id":1,"name":"","kind":"character","look":""}],"scenes":[{"id":1') && B.chatPlanPrompt("s", 1, 2, 3).includes('"actors":[{"id":1,"tags":"","state":"","side":"auto"}]'), "chat prompt shows the answer format");
+  ok(B.chatPlanPrompt("s", 1, 2, 3).includes('{"cast":[{"id":1,"name":"","kind":"character","look":"","outfit":""}],"scenes":[{"id":1') && B.chatPlanPrompt("s", 1, 2, 3).includes('"actors":[{"id":1,"tags":"","states":[{"slot":"held","tags":"","status":"start"}],"side":"auto"}]'), "chat prompt shows the answer format");
   const castGlobals = { cast: [{ id: 1, name: "피즈", look: "blue yordle" }, { id: 4, name: "문어", look: "" }] };
   const castPromptText = B.storyboardPrompt("s", 1, 2, 3, "rtl", castGlobals);
-  ok(castPromptText.includes('Existing cast: [{"id":1,"name":"피즈","kind":"character","look":"blue yordle"},{"id":4,"name":"문어","kind":"character","look":""}]') && castPromptText.includes("Keep every existing entry exactly as given"), "the planner is given the cast and told to keep it");
-  ok(/remembers NOTHING/.test(castPromptText) && /state: compact English tags for conditions that CONTINUE/.test(castPromptText) && /keep each actor on the same side/.test(castPromptText) && /change the shot size one step at a time/.test(castPromptText) && /added to every panel of that scene/.test(castPromptText), "continuity rules: states, sides, shot sizes, scene tags");
+  ok(castPromptText.includes('Existing cast: [{"id":1,"name":"피즈","kind":"character","look":"blue yordle","outfit":""},{"id":4,"name":"문어","kind":"character","look":"","outfit":""}]') && castPromptText.includes("Keep every existing entry exactly as given"), "the planner is given the cast and told to keep it");
+  ok(/remembers NOTHING/.test(castPromptText) && /states: the actor's CONTINUING conditions/.test(castPromptText) && /keep each actor on the same side/.test(castPromptText) && /change the shot size one step at a time/.test(castPromptText) && /added to every panel of that scene/.test(castPromptText), "continuity rules: states, sides, shot sizes, scene tags");
+  ok(/1\. permanent body \(cast look\)[\s\S]*2\. normal clothes \(cast outfit\)[\s\S]*3\. continuing states[\s\S]*4\. this panel only/.test(castPromptText), "the four kinds of information are named and kept apart");
+  ok(/look: the PERMANENT body only/.test(castPromptText) && /No clothing, no pose, no expression/.test(castPromptText) && /NEVER put into look or outfit anything that is true only in part of the story/.test(castPromptText), "the fixed look may not hold clothes or passing features");
+  ok(/status: start = begins in this panel\. keep = began earlier[\s\S]*change = the same slot gets new tags[\s\S]*end = it stops being true in THIS panel/.test(castPromptText) && /decide for each: keep, change or end/.test(castPromptText), "states have a start, a keep, a change and an end");
+  ok(/slot: outfit = a change of clothes: the FULL outfit worn now, it replaces the cast outfit/.test(castPromptText), "a change of clothes replaces the default outfit");
+  ok(/KEEP TAGS SHORT, BUT COMPLETE/.test(castPromptText) && /Short never means leaving out something the story shows/.test(castPromptText) && !/at most 2 tags per field/.test(castPromptText) && !/one action and one expression/.test(castPromptText), "the tag limit that made V6 drop clothes and objects is gone");
+  ok(/The camera decides what can be seen/.test(castPromptText), "the planner is told about visibility");
   ok(JSON.stringify(B.PLAN_SCHEMA.propertyOrdering) === '["cast","scenes","pages"]' && JSON.stringify(B.PLAN_SCHEMA).includes('"actors"') && !JSON.stringify(B.PLAN_SCHEMA).includes("character1"), "schema: cast and scenes come before pages; actors replace the two fixed characters");
   ok(JSON.stringify(B.PLAN_SCHEMA).includes('"lines"') && JSON.stringify(B.PLAN_SCHEMA).includes('"sfx"') && !JSON.stringify(B.PLAN_SCHEMA).includes("layout"), "schema has lines and sfx, no layout");
   ok(B.storyboardPrompt("s", 1, 2, 3, "rtl", {}, { sfxLang: "ko" }).includes("Korean hangul, e.g.") && B.storyboardPrompt("s", 1, 2, 3, "rtl", {}, { sfxLang: "ja" }).includes("Japanese kana as in untranslated manga"), "sound-effect language follows the setting");
@@ -60,7 +66,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   assert.throws(() => B.parsePlanText(""), /비어/); assert.throws(() => B.parsePlanText("no json here"), /JSON/); assert.throws(() => B.parsePlanText('{"pages": [ {'), /JSON/); checks += 3;
   const v = B.validatePlan(good, { pages: 2 });
   eq([v.pages[0].panels[0].importance, v.pages[0].panels[0].beat, v.pages[0].panels[0].aspect, v.pages[0].panels[0].actors, v.cast, v.scenes],
-     [5, "dialogue", "tall", [{ id: 1, tags: "run", state: "", side: "auto" }], null, []], "values are clamped and cleaned; an old two-character answer becomes actors 1 and 2");
+     [5, "dialogue", "tall", [{ id: 1, tags: "run", states: [], side: "auto" }], null, []], "values are clamped and cleaned; an old two-character answer becomes actors 1 and 2");
   // ---- the cast-and-scenes answer shape
   const modern = B.validatePlan({
     cast: [{ id: 1, name: " 피즈 ", kind: "character", look: " blue yordle " }, { id: 3, name: "문어", kind: "weird", look: "octopus, red skin" }, { id: 3, name: "중복" }, { name: "낚싯대", kind: "prop", look: "fishing rod" }, "junk"],
@@ -68,12 +74,14 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
     pages: [{ panels: [{ summary: "컷", scene: 2, actors: [{ id: 3, tags: "looming", state: " open mouth ", side: "right" }, { id: 1, tags: "run", side: "sideways" }, { id: 3, tags: "dup" }, { id: 42, tags: "ghost" }, 5],
       lines: [{ speaker: 3, text: "크르르" }, { speaker: 42, text: "누구" }] }, { summary: "빈 컷", scene: 9, actors: [] }] }],
   });
-  eq(modern.cast, [{ id: 1, name: "피즈", kind: "character", look: "blue yordle" }, { id: 3, name: "문어", kind: "character", look: "octopus, red skin" }, { id: 4, name: "중복", kind: "character", look: "" }, { id: 5, name: "낚싯대", kind: "prop", look: "fishing rod" }], "cast ids are unique positive numbers, kinds are checked");
+  eq(modern.cast.map(({ outfit, ...c }) => c), [{ id: 1, name: "피즈", kind: "character", look: "blue yordle" }, { id: 3, name: "문어", kind: "character", look: "octopus, red skin" }, { id: 4, name: "중복", kind: "character", look: "" }, { id: 5, name: "낚싯대", kind: "prop", look: "fishing rod" }], "cast ids are unique positive numbers, kinds are checked");
   eq(modern.scenes, [{ id: 2, name: "부두", tags: "harbor, sunset" }, { id: 3, name: "장면 3", tags: "" }, { id: 4, name: "장면 4", tags: "x" }], "scenes are cleaned; the planner cannot set seeds");
   eq([modern.pages[0].panels[0].actors, modern.pages[0].panels[0].scene, modern.pages[0].panels[0].lines.map((l) => l.speaker), modern.pages[0].panels[1].actors, modern.pages[0].panels[1].scene],
-     [[{ id: 3, tags: "looming", state: "open mouth", side: "right" }, { id: 1, tags: "run", state: "", side: "auto" }, { id: 5, tags: "", state: "", side: "auto" }], 2, [3, 0], [], 0], "actors and speakers must be cast members; unknown scenes fall back to none");
+     [[{ id: 3, tags: "looming", states: [{ slot: "other", tags: "open mouth" }], side: "right" }, { id: 1, tags: "run", states: [], side: "auto" }, { id: 5, tags: "", states: [], side: "auto" }], 2, [3, 0], [], 0], "actors and speakers must be cast members; unknown scenes fall back to none");
   eq(B.mergeCast([{ id: 1, name: "피즈", look: "" }, { id: 2, name: "하람", look: "mine" }], [{ id: 1, name: "Fizz", look: "blue" }, { id: 2, name: "x", look: "theirs" }, { id: 7, name: "문어", look: "red" }, { id: 8, name: "하람", look: "again" }]),
-     [{ id: 1, name: "피즈", kind: "character", look: "blue" }, { id: 2, name: "하람", kind: "character", look: "mine" }, { id: 7, name: "문어", kind: "character", look: "red" }], "merging keeps the user's names and looks, fills empty looks, adds new members, skips repeats");
+     [{ id: 1, name: "피즈", kind: "character", look: "blue", outfit: "" }, { id: 2, name: "하람", kind: "character", look: "mine", outfit: "" }, { id: 7, name: "문어", kind: "character", look: "red", outfit: "" }], "merging keeps the user's names and looks, fills empty looks, adds new members, skips repeats");
+  eq(B.mergeCast([{ id: 1, name: "피즈", look: "male, solo male" }, { id: 2, name: "빈칸" }], [{ id: 1, look: "x", outfit: "blue scarf" }, { id: 2, look: "shark", outfit: "sailor hat" }]).map((c) => [c.look, c.outfit]),
+     [["male, solo male", ""], ["shark", "sailor hat"]], "an outfit is only suggested for a blank entry; a look the user wrote keeps its empty outfit");
   eq(B.normalizeCast(Array.from({ length: 30 }, (_, i) => ({ id: i + 1 }))).length, 12, "the cast is capped");
   eq(v.pages[0].panels[0].lines, [{ speaker: 2, text: "안녕", tone: "shout" }, { speaker: 0, text: "그날 밤", tone: "speech" }], "spoken lines are cleaned");
   eq(v.pages[0].panels[0].sfx, ["ざっ", "a".repeat(16)], "sound effects are cleaned and capped");
@@ -241,7 +249,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   calls.length = 0;
   script = [answer({ cast: [{ id: 1, name: "Fizz", kind: "character", look: "small blue amphibian" }, { id: 2, name: "문어 괴물", kind: "character", look: "giant octopus, red skin, yellow eyes" }, { id: 3, name: "낚싯대", kind: "prop", look: "wooden fishing rod" }] })];
   r = await B.castWithGemini({ story: "피즈가 문어를 낚는다", globals: { cast: [{ id: 1, name: "피즈", look: "male, solo male" }] } });
-  eq(r.cast, [{ id: 1, name: "피즈", kind: "character", look: "male, solo male" }, { id: 2, name: "문어 괴물", kind: "character", look: "giant octopus, red skin, yellow eyes" }, { id: 3, name: "낚싯대", kind: "prop", look: "wooden fishing rod" }], "the story's cast is added; what the user wrote stays");
+  eq(r.cast.map(({ outfit, ...c }) => c), [{ id: 1, name: "피즈", kind: "character", look: "male, solo male" }, { id: 2, name: "문어 괴물", kind: "character", look: "giant octopus, red skin, yellow eyes" }, { id: 3, name: "낚싯대", kind: "prop", look: "wooden fishing rod" }], "the story's cast is added; what the user wrote stays");
   const asked = JSON.parse(calls[0].options.body);
   ok(asked.contents[0].parts[0].text.includes('Existing cast: [{"id":1,"name":"피즈"') && asked.contents[0].parts[0].text.includes("<story>\n피즈가 문어를 낚는다") && /COLOURS/.test(asked.contents[0].parts[0].text) && !("responseSchema" in asked.generationConfig), "cast request carries the story and the existing cast");
   script = [answer({ cast: [] })];

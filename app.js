@@ -194,7 +194,7 @@
         "warm light",
       ],
     ];
-    const actor = (id, tags, side, state = "") => ({ id, tags, state, side });
+    const actor = (id, tags, side, held = "") => ({ id, tags, side, states: held ? [{ slot: "held", tags: held }] : [] });
     const first = specs.map(([summary, importance, beat, aspect, camera, setting], i) => ({
       ...emptyPanel(),
       summary,
@@ -208,10 +208,10 @@
       // The camera changes hands in panel 2 and stays in Haram's hands: that is a continuing state.
       actors:
         i === 5
-          ? [{ id: 3, tags: "close-up, old photo on screen", state: "", side: "auto" }]
+          ? [{ id: 3, tags: "close-up, old photo on screen", states: [], side: "auto" }]
           : [
-              actor(1, i === 1 ? "offering camera" : "standing", "left", i === 0 ? "holding camera" : ""),
-              actor(2, i === 4 ? "wide-eyed, surprised" : "looking at another", "right", i >= 2 ? "holding camera" : ""),
+              actor(1, i === 1 ? "offering camera" : "standing", "left", i === 0 ? "old silver camera" : ""),
+              actor(2, i === 4 ? "wide-eyed, surprised" : "looking at another", "right", i >= 2 ? "old silver camera" : ""),
             ],
       blocking: "민우는 화면 왼쪽, 하람은 오른쪽. 대화 축을 유지한다.",
       reason:
@@ -236,7 +236,7 @@
         beat: "reaction",
         aspect: "wide",
         scene: 1,
-        actors: [actor(2, "soft smile", "right", "holding camera")],
+        actors: [actor(2, "soft smile", "right", "old silver camera")],
         camera: "close-up",
       },
       {
@@ -246,7 +246,7 @@
         beat: "establish",
         aspect: "wide",
         scene: 1,
-        actors: [actor(1, "leaning on railing", "left"), actor(2, "leaning on railing", "right", "holding camera")],
+        actors: [actor(1, "leaning on railing", "left"), actor(2, "leaning on railing", "right", "old silver camera")],
         camera: "wide shot, from behind",
         setting: "at the railing",
         mood: "peaceful",
@@ -261,8 +261,8 @@
         ...globalDefaults,
         base: "anime coloring, clean lineart",
         cast: [
-          { id: 1, name: "민우", kind: "character", look: "boy, short white hair, blue eyes, dark jacket" },
-          { id: 2, name: "하람", kind: "character", look: "boy, short black hair, green eyes, light jacket" },
+          { id: 1, name: "민우", kind: "character", look: "boy, short white hair, blue eyes", outfit: "dark jacket" },
+          { id: 2, name: "하람", kind: "character", look: "boy, short black hair, green eyes", outfit: "light jacket" },
           { id: 3, name: "낡은 카메라", kind: "prop", look: "old silver digital camera" },
         ],
       },
@@ -357,6 +357,7 @@
     $("sfx-lang").value = state.settings.sfxLang;
     $("scene-seed").checked = state.settings.sceneSeed;
     $("use-coords").checked = state.settings.useCoords;
+    $("camera-filter").checked = state.settings.cameraFilter;
     renderCast();
     $("smart-auto").checked = state.settings.smartPlace;
     $("font-dialogue").value = state.settings.fontDialogue;
@@ -544,7 +545,7 @@
     }
     // A scene shares its seed, but only for a panel's first picture: drawing a panel again must give a new one.
     const scene = state.scenes.find((v) => v.id === p.scene) || null,
-      body = { globals: g, panel: p, scene, coords: state.settings.useCoords };
+      body = { globals: g, panel: p, scene, coords: state.settings.useCoords, cameraFilter: state.settings.cameraFilter };
     if (g.seed === -1 && state.settings.sceneSeed && scene && !image) body.seed = scene.seed;
     return body;
   }
@@ -592,7 +593,7 @@
   }
   function promptParts() {
     const c = B.composePrompt(generationBody());
-    return { base: c.scene, characters: c.characters, negative: c.negative };
+    return { base: c.scene, characters: c.characters, negative: c.negative, warnings: c.warnings };
   }
   function storyPreparationText() {
     const story = state.story.trim(),
@@ -635,6 +636,9 @@ ${story}`;
       $("preview-" + key).textContent = parts[key] || "(비어 있음)";
       document.querySelector(`[data-copy-part="${key}"]`).disabled = !parts[key];
     }
+    const alerts = parts.warnings.length;
+    $("debug-count").hidden = !alerts;
+    $("debug-count").textContent = alerts ? `알림 ${alerts}` : "";
     $("preview-characters").innerHTML = parts.characters.length
       ? parts.characters
           .map(
@@ -715,7 +719,10 @@ ${story}`;
           .map(
             (c) => `<div class="cast-item" data-cast="${c.id}">
   <div class="cast-row"><span class="char-dot" style="background:${castColor(c.id)}"></span><input data-cast-field="name" value="${esc(c.name)}" maxlength="40" aria-label="등장인물 이름"><select data-cast-field="kind" aria-label="종류"><option value="character"${c.kind === "character" ? " selected" : ""}>인물·생물</option><option value="prop"${c.kind === "prop" ? " selected" : ""}>소품</option></select><button class="icon-btn delete" data-cast-remove type="button" title="삭제" aria-label="${esc(c.name)} 삭제">×</button></div>
-  <textarea data-cast-field="look" class="field" spellcheck="false" aria-label="${esc(c.name)} 생김새" placeholder="${c.kind === "prop" ? "old silver camera" : "생김새와 색: octopus monster, red skin, yellow eyes"}">${esc(c.look)}</textarea>
+  <label class="mini-label">${c.kind === "prop" ? "생김새" : "고정 외형 · 안 바뀌는 몸과 색"}<textarea data-cast-field="look" class="field" spellcheck="false" placeholder="${c.kind === "prop" ? "old silver camera" : "octopus monster, red skin, yellow eyes"}">${esc(c.look)}</textarea></label>${
+    c.kind === "character" ? `
+  <label class="mini-label">기본 차림 · 평소 입는 옷<input data-cast-field="outfit" value="${esc(c.outfit)}" spellcheck="false" placeholder="dark jacket, blue jeans (없으면 비워 둬)"></label>` : ""
+  }
 </div>`,
           )
           .join("")
@@ -732,12 +739,13 @@ ${story}`;
   <label class="check"><input type="checkbox" data-actor-field="on"${a ? " checked" : ""}><span class="char-dot" style="background:${castColor(c.id)}"></span> <span>${esc(c.name)}${c.kind === "prop" ? ' <span class="muted">소품</span>' : ""}</span></label>${
     a
       ? `
-  <textarea data-actor-field="tags" class="field" spellcheck="false" aria-label="${esc(c.name)} 동작" placeholder="${c.kind === "prop" ? "이 컷에서의 모습 (비워도 돼)" : "자세·동작·표정 태그"}">${esc(a.tags)}</textarea>
-  <div class="grid2"><label>이어지는 상태<input data-actor-field="state" value="${esc(a.state)}" spellcheck="false" placeholder="open mouth, holding rod"></label>${
+  <label class="mini-label">${c.kind === "prop" ? "이 컷에서의 모습" : "동작 · 이 컷에서만"}<textarea data-actor-field="tags" class="field" spellcheck="false" placeholder="${c.kind === "prop" ? "비워도 돼" : "자세·행동·표정 태그"}">${esc(a.tags)}</textarea></label>
+  <div class="state-box" data-state-box>${stateRows(c, a)}</div>${
     c.kind === "character"
-      ? `<label>서는 쪽<select data-actor-field="side">${[["auto", "자동"], ["left", "왼쪽"], ["center", "가운데"], ["right", "오른쪽"]].map(([v, t]) => `<option value="${v}"${a.side === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>`
+      ? `
+  <label class="mini-label side-label">서는 쪽<select data-actor-field="side">${[["auto", "자동"], ["left", "왼쪽"], ["center", "가운데"], ["right", "오른쪽"]].map(([v, t]) => `<option value="${v}"${a.side === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>`
       : ""
-  }</div>`
+  }`
       : ""
   }
 </div>`;
@@ -745,6 +753,49 @@ ${story}`;
           .join("")
       : `<p class="hint">이야기 화면의 ‘등장인물’에 먼저 추가해 줘.</p>`;
   }
+  /* The same cast member in the nearest earlier panel, with that panel's scene. */
+  function previousActor(id, pi = selected[0], ci = selected[1]) {
+    for (let a = pi; a >= 0; a--)
+      for (let b = a === pi ? ci - 1 : state.pages[a].length - 1; b >= 0; b--) {
+        const found = state.pages[a][b].actors.find((v) => v.id === id);
+        if (found) return { actor: found, scene: state.pages[a][b].scene, at: [a, b] };
+      }
+    return null;
+  }
+  const sameState = (x, y) => B.splitTags(x).map(B.tagKey).join("|") === B.splitTags(y).map(B.tagKey).join("|");
+  /* start / keep / change for every state of an actor, and what ended, compared with the panel before. */
+  function stateFlow(actor, earlier) {
+    const before = earlier?.actor.states.filter((v) => v.tags.trim()) || [];
+    return {
+      rows: actor.states.map((v) => {
+        const old = before.find((o) => o.slot === v.slot);
+        return !v.tags.trim() ? "" : !old ? "start" : sameState(old.tags, v.tags) ? "keep" : "change";
+      }),
+      ended: before.filter((o) => !actor.states.some((v) => v.slot === o.slot && v.tags.trim())),
+    };
+  }
+  const FLOW_NAMES = { start: "시작", keep: "유지", change: "변경", "": "" };
+  function stateRows(c, a) {
+    const flow = stateFlow(a, previousActor(c.id)),
+      used = a.states.map((v) => v.slot);
+    return (
+      a.states
+        .map(
+          (v, i) => `<div class="state-row" data-state="${i}"><select data-state-field="slot" aria-label="상태 종류">${B.STATE_SLOTS.filter((slot) => slot === v.slot || !used.includes(slot))
+            .map((slot) => `<option value="${slot}"${slot === v.slot ? " selected" : ""}>${B.SLOT_NAMES[slot]}</option>`)
+            .join(
+              "",
+            )}</select><input data-state-field="tags" value="${esc(v.tags)}" spellcheck="false" aria-label="${B.SLOT_NAMES[v.slot]} 상태 태그" placeholder="${{ outfit: "white swimsuit", held: "red umbrella", body: "wet, wet hair", face: "open mouth", posture: "sitting", other: "…" }[v.slot]}"><span class="state-badge ${flow.rows[i]}" data-state-badge>${FLOW_NAMES[flow.rows[i]]}</span><button class="icon-btn delete" data-state-remove type="button" title="이 컷에서 빼기" aria-label="${B.SLOT_NAMES[v.slot]} 상태 빼기">×</button></div>`,
+        )
+        .join("") +
+      `<div class="state-ended" data-state-ended>${endedMarkup(flow.ended)}</div>` +
+      (a.states.length < B.STATE_SLOTS.length ? `<button class="btn small subtle" data-state-add type="button">＋ 이어지는 상태</button>` : "")
+    );
+  }
+  const endedMarkup = (ended) =>
+    ended.length
+      ? `<span class="muted">이 컷에서 끝남:</span> ${ended.map((o) => `<button class="state-chip" data-state-resume="${o.slot}" type="button" title="눌러서 이 컷에도 이어 가기">${B.SLOT_NAMES[o.slot]} · ${esc(o.tags)} ↩</button>`).join(" ")}`
+      : "";
   function renderScene() {
     const p = panel(),
       scene = state.scenes.find((v) => v.id === p.scene);
@@ -764,6 +815,90 @@ ${story}`;
     const out = [];
     state.pages.forEach((panels, pi) => panels.forEach((p, ci) => (pi > selected[0] || (pi === selected[0] && ci > selected[1])) && out.push(p)));
     return out;
+  }
+  /* ---- prompt inspector: what is really sent for a panel, where each tag came from, what was left out ---- */
+  function inspect(pi = selected[0], ci = selected[1]) {
+    return B.inspectPrompt(generationBody(pi, ci));
+  }
+  /* The story of one cast member's states, panel by panel. */
+  function stateTimeline(id) {
+    const out = [];
+    let earlier = null;
+    state.pages.forEach((panels, pi) =>
+      panels.forEach((p, ci) => {
+        const a = p.actors.find((v) => v.id === id);
+        if (!a) return;
+        const flow = stateFlow(a, earlier),
+          items = [
+            ...a.states.map((v, i) => (v.tags.trim() ? `<span class="state-badge ${flow.rows[i]}">${FLOW_NAMES[flow.rows[i]]}</span> ${B.SLOT_NAMES[v.slot]}: ${esc(v.tags)}` : "")),
+            ...flow.ended.map((o) => `<span class="state-badge end">끝</span> ${B.SLOT_NAMES[o.slot]}: <s>${esc(o.tags)}</s>`),
+          ].filter(Boolean);
+        out.push({ pi, ci, html: items.join("<br>") || `<span class="muted">상태 없음</span>` });
+        earlier = { actor: a, scene: p.scene };
+      }),
+    );
+    return out;
+  }
+  function renderDebug() {
+    const [pi, ci] = selected,
+      p = panel(),
+      info = inspect(),
+      here = `${pi + 1}-${ci + 1}`,
+      table = (head, rows) => `<table class="debug-table"><thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((v) => `<td>${v}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    $("debug-title").textContent = `${label()} 컷 프롬프트 살펴보기`;
+    // Every panel of the project that has something to look at.
+    const all = [];
+    state.pages.forEach((panels, a) =>
+      panels.forEach((_, b) => {
+        const count = inspect(a, b).warnings.length;
+        if (count) all.push(`<button class="state-chip" data-debug-go="${a},${b}" type="button">${a + 1}-${b + 1} 컷 · ${count}</button>`);
+      }),
+    );
+    const notes = state.planInfo.notes,
+      mine = notes.filter((n) => n.startsWith(here + " "));
+    let raw = "";
+    if (p.raw) {
+      try {
+        raw = JSON.stringify(JSON.parse(p.raw), null, 2);
+      } catch {
+        raw = p.raw; // cut off at the size limit: show it as it is
+      }
+    }
+    $("debug-body").innerHTML = `
+<section data-debug="warnings"><h3>알림 ${info.warnings.length ? `<span class="debug-count">${info.warnings.length}</span>` : ""}</h3>${
+      info.error ? `<p class="debug-warning">${esc(info.error)}</p>` : ""
+    }${info.warnings.length ? `<ul class="debug-list">${info.warnings.map((w) => `<li class="debug-warning">${esc(w)}</li>`).join("")}</ul>` : `<p class="hint">서로 부딪히는 태그는 못 찾았어.</p>`}
+${all.length ? `<p class="hint">알림이 있는 컷: ${all.join(" ")}</p>` : `<p class="hint">다른 컷에도 알림이 없어.</p>`}</section>
+<section data-debug="final"><h3>실제로 보내는 프롬프트</h3>
+<h4>장면 (Base Prompt)</h4><pre class="prompt-preview" data-debug-text="scene">${esc(info.input || info.scene)}</pre>
+${table(["태그", "어디서 왔나"], [...info.sceneParts.map((t) => [esc(t.tag), esc(t.source)]), ...info.extras.map((t) => [esc(t.tag), esc(t.source)])])}
+${info.characters
+  .map(
+    (c, i) => `<h4>인물 ${i + 1} · ${esc(c.name)}${info.useCoords ? ` <span class="muted">위치 ${c.center.x < 0.5 ? "왼쪽" : c.center.x > 0.5 ? "오른쪽" : "가운데"}</span>` : ""}</h4><pre class="prompt-preview" data-debug-text="character">${esc(c.caption)}</pre>
+${table(["태그", "어디서 왔나"], c.parts.map((t) => [esc(t.tag), esc(t.source)]))}`,
+  )
+  .join("")}
+${info.characters.length ? "" : `<p class="hint">이 컷에는 따로 그릴 인물이 없어.</p>`}
+<h4>뺀 태그 <span class="muted">${info.dropped.length}개</span></h4>
+${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], info.dropped.map((d) => [esc(d.tag), esc(`${d.owner} · ${d.source}`), esc(d.reason)])) : `<p class="hint">뺀 태그가 없어.</p>`}
+<details class="compact-detail"><summary>네거티브 (Undesired Content)</summary><pre class="prompt-preview">${esc(info.negativePrompt || "(비어 있음)")}</pre></details></section>
+<section data-debug="states"><h3>상태 흐름</h3>${
+      p.actors.length
+        ? p.actors
+            .map((a) => {
+              const c = state.globals.cast.find((m) => m.id === a.id);
+              return `<h4>${esc(c?.name || "")}</h4>${table(["컷", "이어지는 상태"], stateTimeline(a.id).map((r) => [`<button class="state-chip${r.pi === pi && r.ci === ci ? " current" : ""}" data-debug-go="${r.pi},${r.ci}" type="button">${r.pi + 1}-${r.ci + 1}</button>`, r.html]))}`;
+            })
+            .join("")
+        : `<p class="hint">이 컷에는 등장인물이 없어.</p>`
+    }</section>
+<section data-debug="raw"><h3>컷 나누기 AI가 쓴 원본</h3>${
+      mine.length ? `<p class="hint">이 컷에서 사이트가 바로잡은 것:</p><ul class="debug-list">${mine.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""
+    }${raw ? `<pre class="prompt-preview debug-raw">${esc(raw)}</pre>` : `<p class="hint">원본이 없어. 직접 만든 컷이거나 V6.3 이전에 나눈 컷이야.</p>`}${
+      notes.length
+        ? `<details class="compact-detail"><summary>지난 컷 나누기에서 바로잡은 상태 전체 · ${notes.length}곳${state.planInfo.model ? ` · ${esc(state.planInfo.model)}` : ""}</summary><ul class="debug-list">${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></details>`
+        : ""
+    }</section>`;
   }
   /* ---- how much Anlas is left (NovelAI's currency) ---- */
   let anlas = null;
@@ -1100,7 +1235,9 @@ ${story}`;
         lines: (p.lines || []).map((l) => ({ ...l, speaker: mapId(l.speaker) })),
       })),
     }));
-    const next = normalizeProject({ ...state, globals: { ...state.globals, cast }, scenes: result.scenes || [], pages, layouts: [] });
+    const planInfo = { model: result.model || "", at: new Date().toISOString(), notes: result.notes || [] };
+    const next = normalizeProject({ ...state, globals: { ...state.globals, cast }, scenes: result.scenes || [], planInfo, pages, layouts: [] });
+    if (planInfo.notes.length) doneMessage += ` 상태 흐름 ${planInfo.notes.length}곳을 바로잡았어. ‘🔍 프롬프트 살펴보기’에서 볼 수 있어.`;
     const added = cast.length - before.length;
     if (added > 0) doneMessage += ` 등장인물 ${added}개를 목록에 더했어. 이야기 화면에서 생김새를 확인해 줘.`;
     layoutAll(next);
@@ -1148,7 +1285,7 @@ ${story}`;
   }
   function applyPastedPlan() {
     try {
-      const result = B.validatePlan(B.parsePlanText($("plan-paste").value));
+      const result = B.validatePlan(B.parsePlanText($("plan-paste").value), { cast: state.globals.cast });
       if (!confirmReplace(`${result.pages.length}페이지 · ${result.pages.reduce((n, p) => n + p.panels.length, 0)}컷 구성으로 교체할까?`))
         return;
       applyPlan(result, "붙여넣은 컷 구성을 적용하고 배치했어.");
@@ -1624,8 +1761,9 @@ ${story}`;
       const c = castOf(e.target),
         field = e.target.dataset.castField;
       if (!c || !field) return;
-      c[field] = field === "kind" ? (e.target.value === "prop" ? "prop" : "character") : e.target.value.slice(0, field === "name" ? 40 : 2000);
-      if (field !== "look") renderActors();
+      c[field] = field === "kind" ? (e.target.value === "prop" ? "prop" : "character") : e.target.value.slice(0, field === "name" ? 40 : field === "outfit" ? 1000 : 2000);
+      if (field === "kind") renderCast(); // a prop has no outfit
+      if (field === "name" || field === "kind") renderActors();
       changed();
     });
     $("cast-list").addEventListener("click", (e) => {
@@ -1648,7 +1786,7 @@ ${story}`;
       if (busy || cast.length >= B.MAX_CAST) return;
       remember();
       const id = Math.max(0, ...cast.map((c) => c.id)) + 1;
-      cast.push({ id, name: `등장인물 ${cast.length + 1}`, kind: "character", look: "" });
+      cast.push({ id, name: `등장인물 ${cast.length + 1}`, kind: "character", look: "", outfit: "" });
       renderCast();
       renderActors();
       changed();
@@ -1684,17 +1822,9 @@ ${story}`;
         p = panel(),
         order = state.globals.cast.map((c) => c.id);
       if (e.target.checked) {
-        // Carry the state over from the nearest earlier panel where this cast member appears.
-        let state0 = "";
-        outer: for (let pi = selected[0]; pi >= 0; pi--)
-          for (let ci = pi === selected[0] ? selected[1] - 1 : state.pages[pi].length - 1; ci >= 0; ci--) {
-            const earlier = state.pages[pi][ci].actors.find((a) => a.id === id);
-            if (earlier) {
-              state0 = earlier.state;
-              break outer;
-            }
-          }
-        p.actors.push({ id, tags: "", state: state0, side: "auto" });
+        // Inside a scene, states carry over from the panel where this cast member was last seen.
+        const earlier = previousActor(id);
+        p.actors.push({ id, tags: "", states: earlier && earlier.scene === p.scene ? clone(earlier.actor.states) : [], side: "auto" });
         p.actors.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
       } else p.actors = p.actors.filter((a) => a.id !== id);
       renderActors();
@@ -1702,10 +1832,58 @@ ${story}`;
     });
     $("actor-list").addEventListener("input", (e) => {
       const field = e.target.dataset.actorField,
-        a = panel().actors.find((v) => v.id === actorOf(e.target));
-      if (!a || !field || field === "on") return;
-      a[field] = field === "side" ? (B.SIDES.includes(e.target.value) ? e.target.value : "auto") : e.target.value.slice(0, field === "state" ? 500 : 2000);
+        id = actorOf(e.target),
+        a = panel().actors.find((v) => v.id === id);
+      if (!a) return;
+      const row = e.target.closest("[data-state]"),
+        box = e.target.closest("[data-state-box]");
+      if (row && e.target.dataset.stateField === "tags") {
+        a.states[Number(row.dataset.state)].tags = e.target.value.slice(0, 300);
+        // Update the start/keep/change badges in place: redrawing the list would take the cursor away.
+        const flow = stateFlow(a, previousActor(id));
+        box.querySelectorAll("[data-state-badge]").forEach((el, i) => {
+          el.textContent = FLOW_NAMES[flow.rows[i]];
+          el.className = `state-badge ${flow.rows[i]}`;
+        });
+        box.querySelector("[data-state-ended]").innerHTML = endedMarkup(flow.ended);
+        return changed();
+      }
+      if (row && e.target.dataset.stateField === "slot") {
+        a.states[Number(row.dataset.state)].slot = e.target.value;
+        a.states.sort((x, y) => B.STATE_SLOTS.indexOf(x.slot) - B.STATE_SLOTS.indexOf(y.slot));
+        renderActors();
+        return changed();
+      }
+      if (!field || field === "on") return;
+      a[field] = field === "side" ? (B.SIDES.includes(e.target.value) ? e.target.value : "auto") : e.target.value.slice(0, 2000);
       changed();
+    });
+    $("actor-list").addEventListener("click", (e) => {
+      const id = actorOf(e.target),
+        a = panel().actors.find((v) => v.id === id);
+      if (!a || busy) return;
+      if (e.target.closest("[data-state-add]")) {
+        remember();
+        const slot = B.STATE_SLOTS.find((v) => !a.states.some((x) => x.slot === v));
+        a.states.push({ slot, tags: "" });
+        a.states.sort((x, y) => B.STATE_SLOTS.indexOf(x.slot) - B.STATE_SLOTS.indexOf(y.slot));
+        renderActors();
+        const input = $("actor-list").querySelector(`[data-actor="${id}"] [data-state="${a.states.findIndex((x) => x.slot === slot)}"] input`);
+        if (!window.matchMedia?.("(pointer: coarse)").matches) input?.focus();
+      } else if (e.target.closest("[data-state-remove]")) {
+        remember();
+        a.states.splice(Number(e.target.closest("[data-state]").dataset.state), 1);
+        renderActors();
+        changed();
+      } else if (e.target.closest("[data-state-resume]")) {
+        const old = previousActor(id)?.actor.states.find((v) => v.slot === e.target.closest("[data-state-resume]").dataset.stateResume);
+        if (!old) return;
+        remember();
+        a.states = a.states.filter((v) => v.slot !== old.slot).concat({ ...old });
+        a.states.sort((x, y) => B.STATE_SLOTS.indexOf(x.slot) - B.STATE_SLOTS.indexOf(y.slot));
+        renderActors();
+        changed();
+      }
     });
     // ---- scenes: shared background tags and seed ----
     for (const id of ["scene-name", "scene-tags"]) $(id).addEventListener("focus", () => busy || remember());
@@ -1749,36 +1927,66 @@ ${story}`;
       toast(`뒤따르는 ${run.length}컷을 같은 장면으로 맞췄어.`);
     };
     $("state-follow").onclick = () => {
-      const mine = panel().actors.filter((a) => a.state.trim());
-      if (busy || !mine.length) return toast("이 컷에 ‘이어지는 상태’를 적은 등장인물이 없어.");
-      const later = panelsAfter(),
-        end = later.findIndex((p) => p.scene !== panel().scene),
+      if (busy) return;
+      const here = panel(),
+        later = panelsAfter(),
+        end = later.findIndex((p) => p.scene !== here.scene),
         run = end < 0 ? later : later.slice(0, end);
+      if (!run.length) return toast("같은 장면에 뒤 컷이 없어.");
       remember();
-      let touched = 0;
-      for (const p of run) {
-        let hit = false;
-        for (const a of mine) {
-          const there = p.actors.find((v) => v.id === a.id);
-          if (!there) continue;
-          const have = there.state.split(",").map((t) => t.trim().toLowerCase()),
-            extra = a.state.split(",").map((t) => t.trim()).filter((t) => t && !have.includes(t.toLowerCase()));
-          if (extra.length) ((there.state = [there.state.trim(), ...extra].filter(Boolean).join(", ")), (hit = true));
+      const touched = new Set();
+      for (const a of here.actors) {
+        const before = previousActor(a.id)?.actor.states || [];
+        for (const slot of B.STATE_SLOTS) {
+          const mine = a.states.find((v) => v.slot === slot && v.tags.trim()),
+            old = before.find((v) => v.slot === slot);
+          if (!mine && !old) continue;
+          for (const p of run) {
+            const there = p.actors.find((v) => v.id === a.id);
+            if (!there) continue;
+            const theirs = there.states.find((v) => v.slot === slot && v.tags.trim());
+            if (mine) {
+              // Started or changed here: carry it on until a later panel changes it on purpose.
+              if (theirs && !sameState(theirs.tags, mine.tags) && !(old && sameState(theirs.tags, old.tags))) break;
+              if (theirs && sameState(theirs.tags, mine.tags)) continue;
+              there.states = there.states.filter((v) => v.slot !== slot).concat({ slot, tags: mine.tags });
+            } else {
+              // Ended here: take the same old state out of the panels that still have it.
+              if (!theirs || !sameState(theirs.tags, old.tags)) break;
+              there.states = there.states.filter((v) => v.slot !== slot);
+            }
+            there.states.sort((x, y) => B.STATE_SLOTS.indexOf(x.slot) - B.STATE_SLOTS.indexOf(y.slot));
+            touched.add(p);
+          }
         }
-        if (hit) touched++;
       }
-      if (!touched) undoStack.pop();
+      if (!touched.size) undoStack.pop();
       changed();
-      toast(touched ? `같은 장면의 뒤 컷 ${touched}개에 상태를 이어 붙였어. 상태가 끝나는 컷에서는 지워 줘.` : "같은 장면의 뒤 컷에는 이미 다 들어가 있어.");
+      toast(touched.size ? `같은 장면의 뒤 컷 ${touched.size}개를 이 컷 상태에 맞췄어. 시작한 건 이어 주고, 끝난 건 뺐어.` : "같은 장면의 뒤 컷들은 이미 이 컷과 맞아.");
     };
     for (const [id, key] of [
       ["scene-seed", "sceneSeed"],
       ["use-coords", "useCoords"],
+      ["camera-filter", "cameraFilter"],
     ])
       $(id).onchange = () => {
         state.settings[key] = $(id).checked;
         changed();
       };
+    $("open-debug").onclick = () => {
+      renderDebug();
+      $("debug-dialog").showModal();
+      $("debug-dialog").scrollTop = 0;
+    };
+    $("close-debug").onclick = () => $("debug-dialog").close();
+    $("debug-body").addEventListener("click", (e) => {
+      const go = e.target.closest("[data-debug-go]");
+      if (!go) return;
+      selected = go.dataset.debugGo.split(",").map(Number);
+      refresh();
+      renderDebug();
+      $("debug-dialog").scrollTop = 0;
+    });
     $("preview-characters").addEventListener("click", (e) => {
       const button = e.target.closest("[data-copy-character]");
       if (!button) return;

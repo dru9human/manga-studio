@@ -45,9 +45,13 @@ def fake_plan(pages=2, cuts=5):
     for p in range(pages):
         panels = []
         for c in range(cuts):
-            actors = [{"id": 1, "tags": "standing, smile", "state": "open mouth" if c >= 2 else "", "side": "left"}]
+            # The mouth opens in panel 3, is reworded in panel 4 and silently dropped in panel 5 (both get repaired);
+            # in panel 5 the character has changed clothes. Nothing is re-listed on the next page, a new scene.
+            states = [[], [], [{"slot": "face", "tags": "open mouth", "status": "start"}], [{"slot": "face", "tags": "mouth agape", "status": "keep"}],
+                      [{"slot": "outfit", "tags": "white swimsuit", "status": "start"}]][min(c, 4)]
+            actors = [{"id": 1, "tags": "standing, smile", "states": states, "side": "left"}]
             if c % 2:
-                actors.append({"id": 7, "tags": "looming", "state": "", "side": "right"})
+                actors.append({"id": 7, "tags": "looming", "states": [], "side": "right"})
             panels.append({
                 "summary": f"{p + 1}페이지 {c + 1}번째 장면", "scene": p + 1, "actors": actors,
                 "lines": [{"speaker": 1, "text": "이제 막 온 거잖아!", "tone": "speech"}, {"speaker": 7, "text": "저기, 이제 돌아가자~", "tone": "speech"}] if c % 2 else [],
@@ -58,7 +62,7 @@ def fake_plan(pages=2, cuts=5):
             })
         out.append({"panels": panels})
     return {
-        "cast": [{"id": 1, "name": "다른 이름", "kind": "character", "look": "should be ignored"}, {"id": 7, "name": "문어 괴물", "kind": "character", "look": "octopus monster, red skin"}],
+        "cast": [{"id": 1, "name": "다른 이름", "kind": "character", "look": "should be ignored", "outfit": "ignored too"}, {"id": 7, "name": "문어 괴물", "kind": "character", "look": "octopus monster, red skin", "outfit": ""}],
         "scenes": [{"id": n + 1, "name": f"장면 {n + 1}", "tags": "beach, ocean"} for n in range(pages)],
         "pages": out,
     }
@@ -214,22 +218,31 @@ def check_lettering_after_quick_make(page, s, mocks):
 
 
 def check_consistency_after_quick_make(page, s, mocks):
-    cast = [(c["id"], c["name"], c["kind"], c["look"]) for c in s["globals"]["cast"]]
-    ok(cast == [(1, "민우", "character", "boy, short white hair, blue eyes, dark jacket"), (2, "하람", "character", "boy, short black hair, green eyes, light jacket"),
-                (3, "낡은 카메라", "prop", "old silver digital camera"), (7, "문어 괴물", "character", "octopus monster, red skin")],
+    cast = [(c["id"], c["name"], c["kind"], c["look"], c["outfit"]) for c in s["globals"]["cast"]]
+    ok(cast == [(1, "민우", "character", "boy, short white hair, blue eyes", "dark jacket"), (2, "하람", "character", "boy, short black hair, green eyes", "light jacket"),
+                (3, "낡은 카메라", "prop", "old silver digital camera", ""), (7, "문어 괴물", "character", "octopus monster, red skin", "")],
        f"the planner's new cast member is added; existing names and looks are untouched: {cast}")
     seeds = [sc["seed"] for sc in s["scenes"]]
     ok([sc["name"] for sc in s["scenes"]] == ["장면 1", "장면 2"] and all(isinstance(v, int) for v in seeds) and seeds[0] != seeds[1], f"each scene has its own seed: {s['scenes']}")
     panel = s["pages"][0][3]
-    ok(panel["actors"] == [{"id": 1, "tags": "standing, smile", "state": "open mouth", "side": "left"}, {"id": 7, "tags": "looming", "state": "", "side": "right"}] and panel["scene"] == 1,
-       f"panels know their scene and who is in them: {panel['actors']}")
+    ok(panel["actors"] == [{"id": 1, "tags": "standing, smile", "states": [{"slot": "face", "tags": "open mouth"}], "side": "left"}, {"id": 7, "tags": "looming", "states": [], "side": "right"}] and panel["scene"] == 1,
+       f"panels know their scene and who is in them; a reworded 'keep' is back to its first wording: {panel['actors']}")
+    flow = [[(v["slot"], v["tags"]) for v in p["actors"][0]["states"]] for pg in s["pages"] for p in pg]
+    ok(flow[:5] == [[], [], [("face", "open mouth")], [("face", "open mouth")], [("outfit", "white swimsuit"), ("face", "open mouth")]] and flow[5:7] == [[], []],
+       f"states follow start, keep and end; a silently dropped state is carried inside the scene and nothing leaks into the next scene: {flow}")
+    notes = s["planInfo"]["notes"]
+    ok(len(notes) == 6 and any("1-4 민우: ‘얼굴’ 유지인데 태그가 달라져서 처음 태그로 맞췄어: mouth agape → open mouth" in n for n in notes)
+       and any(n.startswith("1-5 민우: ‘얼굴’ 상태(open mouth)가 목록에서 빠졌는데") for n in notes) and any(n.startswith("2-1 민우: 장면이 바뀌었고") for n in notes), f"every repair is written down: {notes}")
+    ok('"mouth agape"' in s["pages"][0][3]["raw"] and '"status":"keep"' in s["pages"][0][3]["raw"], "the planner's own words are kept with the panel")
     ok(s["pages"][0][1]["texts"][1]["speaker"] == 7, "balloons remember which cast member speaks")
     sent = [b for b in mocks.novelai]
     ok({b["parameters"]["seed"] for b in sent[:6]} == {seeds[0]} and {b["parameters"]["seed"] for b in sent[6:]} == {seeds[1]}, "every first drawing of a scene uses that scene's seed")
     ok(all("beach, ocean" in b["input"] for b in sent) and "beach, ocean, at the shore" in sent[0]["input"], f"scene tags are in every panel of the scene: {sent[0]['input']}")
     duo = next(b for b in sent if len(b["parameters"]["v4_prompt"]["caption"]["char_captions"]) == 2 and "open mouth" in json.dumps(b))["parameters"]
     captions = [c["char_caption"] for c in duo["v4_prompt"]["caption"]["char_captions"]]
-    ok(captions == ["boy, short white hair, blue eyes, dark jacket, {{open mouth}}, standing, smile", "octopus monster, red skin, looming"], f"look + emphasised state + action for each character: {captions}")
+    ok(captions == ["boy, short white hair, blue eyes, dark jacket, {{open mouth}}, standing, smile", "octopus monster, red skin, looming"], f"look + outfit + emphasised state + action for each character: {captions}")
+    changed = next(b for b in sent if "white swimsuit" in json.dumps(b))["parameters"]["v4_prompt"]["caption"]["char_captions"][0]["char_caption"]
+    ok(changed == "boy, short white hair, blue eyes, {{white swimsuit}}, {{open mouth}}, standing, smile", f"a change of clothes replaces the default outfit in the request: {changed}")
     ok(duo["use_coords"] is True and [c["centers"][0]["x"] for c in duo["v4_prompt"]["caption"]["char_captions"]] == [0.3, 0.7], "two characters keep their sides through NovelAI positions")
     solo = sent[0]["parameters"]
     ok(solo["use_coords"] is False and "{{" not in solo["v4_prompt"]["caption"]["char_captions"][0]["char_caption"], "a lone character without a state is sent plainly")
@@ -406,12 +419,18 @@ def run_desktop(browser, url, mocks):
     page.locator("#actor-list .actor-item").last.locator("[data-actor-field='on']").check()
     shark = page.locator("#actor-list .actor-item").last
     shark.locator("[data-actor-field='tags']").fill("jumping")
-    shark.locator("[data-actor-field='state']").fill("open mouth")
+    shark.locator("[data-state-add]").click()
+    shark = page.locator("#actor-list .actor-item").last
+    ok(shark.locator("[data-state-field='slot']").input_value() == "outfit" and shark.locator("[data-state-badge]").inner_text() == "", "a new state row starts in the first free slot, without a badge until it has tags")
+    shark.locator("[data-state-field='slot']").select_option("face")
+    shark = page.locator("#actor-list .actor-item").last
+    shark.locator("[data-state-field='tags']").fill("open mouth")
+    ok(shark.locator("[data-state-badge]").inner_text() == "시작", "a state that was not there before is marked as a start")
     shark.locator("[data-actor-field='side']").select_option("right")
     settle(page)
     st = state(page)
     shark_id = st["globals"]["cast"][-1]["id"]
-    ok(shark_id == 8 and st["pages"][0][0]["actors"] == [{"id": 1, "tags": "standing, smile", "state": "", "side": "left"}, {"id": 8, "tags": "jumping", "state": "open mouth", "side": "right"}],
+    ok(shark_id == 8 and st["pages"][0][0]["actors"] == [{"id": 1, "tags": "standing, smile", "states": [], "side": "left"}, {"id": 8, "tags": "jumping", "states": [{"slot": "face", "tags": "open mouth"}], "side": "right"}],
        f"the panel stores who is in it, in cast order: {st['pages'][0][0]['actors']}")
     ok("grey shark, white belly, {{open mouth}}, jumping" in page.locator("#preview-characters").text_content() and "상어" in page.locator("#preview-characters").text_content(), "the copy-paste prompts list every character of the panel")
     scene_seed = st["scenes"][0]["seed"]
@@ -425,7 +444,15 @@ def run_desktop(browser, url, mocks):
     page.wait_for_function(f"document.querySelector('.inspector [data-anlas]').textContent === 'Anlas {mocks.anlas:,} 남음'", timeout=10000)
     page.click("#page-svg .panel-group[data-cut='1']")
     page.locator("#actor-list .actor-item").last.locator("[data-actor-field='on']").check()
-    ok(page.locator("#actor-list .actor-item").last.locator("[data-actor-field='state']").input_value() == "open mouth", "a cast member joining a later panel brings the state from the panel before")
+    joined = page.locator("#actor-list .actor-item").last
+    ok(joined.locator("[data-state-field='tags']").input_value() == "open mouth" and joined.locator("[data-state-badge]").inner_text() == "유지", "a cast member joining a later panel of the scene brings its states, marked as kept")
+    joined.locator("[data-state-field='tags']").fill("closed mouth")
+    ok(joined.locator("[data-state-badge]").inner_text() == "변경", "new tags in the same slot are a change")
+    joined.locator("[data-state-remove]").click()
+    joined = page.locator("#actor-list .actor-item").last
+    ok("얼굴 · open mouth" in joined.locator("[data-state-ended]").inner_text(), "taking the state out shows it as ended in this panel")
+    joined.locator("[data-state-resume]").click()
+    ok(page.locator("#actor-list .actor-item").last.locator("[data-state-field='tags']").input_value() == "open mouth", "and one tap continues it again")
     page.locator("#actor-list .actor-item").last.locator("[data-actor-field='on']").uncheck()
     ok(page.locator("#actor-list .actor-item").last.locator("[data-actor-field='tags']").count() == 0, "unchecking takes the cast member out of the panel")
 
@@ -437,14 +464,26 @@ def run_desktop(browser, url, mocks):
     page.fill("#scene-tags", "pier, fog")
     ok("pier, fog, at the shore" in page.locator("#preview-base").text_content() and "beach, ocean" not in page.locator("#preview-base").text_content(), "a new scene replaces the old scene's tags in the prompt")
     page.click("#scene-follow")
-    page.locator("#actor-list .actor-item").first.locator("[data-actor-field='state']").fill("holding rod")
+    first = page.locator("#actor-list .actor-item").first
+    first.locator("[data-state-add]").click()
+    page.locator("#actor-list .actor-item").first.locator("[data-state-field='slot']").select_option("held")
+    page.locator("#actor-list .actor-item").first.locator("[data-state-field='tags']").fill("fishing rod")
     page.click("#state-follow")
     settle(page)
     st = state(page)
     ok([p["scene"] for p in st["pages"][0]] == [3] * 5 and [p["scene"] for p in st["pages"][1]] == [2] * 5 and st["scenes"][2]["name"] == "부두", "the following panels of the old scene move to the new one; the next scene is left alone")
-    states = [next(a["state"] for a in p["actors"] if a["id"] == 1) for p in st["pages"][0]]
-    ok(states == ["holding rod", "holding rod", "open mouth, holding rod", "open mouth, holding rod", "open mouth, holding rod"] and all(a["state"] == "" for a in st["pages"][1][0]["actors"]),
-       f"a state is carried to the later panels of the scene without duplicates: {states}")
+    held = lambda: [[(v["slot"], v["tags"]) for v in next(a["states"] for a in p["actors"] if a["id"] == 1)] for p in state_now(page)["pages"][0]]
+    states = held()
+    ok(states == [[("held", "fishing rod")], [("held", "fishing rod")], [("held", "fishing rod"), ("face", "open mouth")], [("held", "fishing rod"), ("face", "open mouth")],
+                  [("outfit", "white swimsuit"), ("held", "fishing rod"), ("face", "open mouth")]] and all(a["states"] == [] for a in st["pages"][1][0]["actors"]),
+       f"a state started here is carried to the later panels of the scene, next to their own states: {states}")
+    # the rod is put down in panel 4: end it there, and the follow button takes it out of panel 5 as well
+    page.click("#page-svg .panel-group[data-cut='3']")
+    page.locator("#actor-list .actor-item").first.locator("[data-state='0'] [data-state-remove]").click()
+    page.click("#state-follow")
+    states = held()
+    ok(states[2:] == [[("held", "fishing rod"), ("face", "open mouth")], [("face", "open mouth")], [("outfit", "white swimsuit"), ("face", "open mouth")]], f"a state ended here is removed from the later panels too: {states}")
+    page.click("#page-svg .panel-group[data-cut='0']")
     page.click("#add-panel")
     settle(page)
     added = state(page)["pages"][0][-1]
@@ -458,6 +497,49 @@ def run_desktop(browser, url, mocks):
     ok(B_use_coords(page) is False, "fixed sides can be switched off")
     page.check("#use-coords")
     ok(B_use_coords(page) is True, "and on again")
+
+    # --- default outfit and what the camera can see
+    minwoo = page.locator("#cast-list .cast-item").first
+    ok(minwoo.locator("[data-cast-field='outfit']").input_value() == "dark jacket" and page.locator("#cast-list .cast-item").nth(2).locator("[data-cast-field='outfit']").count() == 0, "characters have a default outfit, props do not")
+    minwoo.locator("[data-cast-field='outfit']").fill("dark jacket, white sneakers")
+    page.click("#page-svg .panel-group[data-cut='3']")
+    shown = lambda: page.locator("#preview-characters").text_content()
+    ok(page.input_value("[data-panel='camera']") == "close-up" and "dark jacket, {{open mouth}}" in shown() and "white sneakers" not in shown(), f"shoes are not described in a close-up: {shown()}")
+    page.uncheck("#camera-filter")
+    ok("dark jacket, white sneakers, {{open mouth}}" in shown(), "unless the camera filter is switched off")
+    page.check("#camera-filter")
+    page.click("#page-svg .panel-group[data-cut='4']")
+    ok("{{white swimsuit}}" in shown() and "dark jacket" not in shown() and "white sneakers" not in shown(), f"in the panel with a change of clothes the default outfit is not sent: {shown()}")
+
+    # --- prompt inspector: final prompt, where each tag came from, what was left out, the planner's own words
+    ok(not page.locator("#debug-count").is_visible(), "no alert badge on a clean panel")
+    page.click("#open-debug")
+    page.wait_for_selector("#debug-dialog[open]")
+    final = page.locator("[data-debug='final']").inner_text()
+    ok(page.inner_text("#debug-title") == "1-5 컷 프롬프트 살펴보기" and page.locator("[data-debug-text='character']").first.inner_text() == "boy, short white hair, blue eyes, {{white swimsuit}}, {{open mouth}}, standing, smile",
+       "the inspector shows the character prompt exactly as it is sent")
+    ok(page.locator("[data-debug-text='scene']").inner_text() == "anime coloring, clean lineart, wide shot, calm, pier, fog, very aesthetic, masterpiece, no text", f"and the scene prompt with what the switches add: {page.locator('[data-debug-text=scene]').inner_text()}")
+    for origin in ["기본 그림체", "카메라", "무드", "장면 공통 배경 · 부두", "품질 태그 자동 추가", "고정 외형", "이어지는 상태 · 차림", "이어지는 상태 · 얼굴", "이 컷 동작"]:
+        ok(origin in final, f"every tag is listed with its origin: {origin}")
+    ok("차림이 바뀌어서 기본 차림을 뺐어 (지금: white swimsuit)" in final and "민우 · 기본 차림" in final, "left-out tags are listed with the reason")
+    flow = page.locator("[data-debug='states']").inner_text()
+    ok("시작" in flow and "유지" in flow and "끝" in flow and "차림: white swimsuit" in flow and "손에 든 것: fishing rod" in flow, f"the state flow of the cast member is shown panel by panel: {flow[:200]}")
+    raw = page.locator("[data-debug='raw']").inner_text()
+    ok('"tags": "white swimsuit"' in raw and '"status": "start"' in raw and "1-5 민우: ‘얼굴’ 상태(open mouth)가 목록에서 빠졌는데" in raw and "지난 컷 나누기에서 바로잡은 상태 전체 · 6곳" in raw, "the planner's own answer and the repairs are shown")
+    ok("서로 부딪히는 태그는 못 찾았어" in page.locator("[data-debug='warnings']").inner_text(), "no warnings for this panel")
+    page.click("#close-debug")
+    page.locator("#actor-list .actor-item").first.locator("[data-actor-field='tags']").fill("closed mouth, standing")
+    ok(page.inner_text("#debug-count") == "알림 1", "a contradiction shows up on the button at once")
+    page.click("#page-svg .panel-group[data-cut='0']")
+    page.click("#open-debug")
+    ok("1-5 컷 · 1" in page.locator("[data-debug='warnings']").inner_text(), "the inspector lists the panels that have alerts")
+    page.click("[data-debug='warnings'] [data-debug-go='0,4']")
+    ok(page.inner_text("#debug-title") == "1-5 컷 프롬프트 살펴보기" and "민우: 입 태그가 서로 달라 — {{open mouth}} (이어지는 상태 · 얼굴) ↔ closed mouth (이 컷 동작)" in page.locator("[data-debug='warnings']").inner_text(),
+       "and jumps to them: the conflict names both tags and where they come from")
+    page.click("#close-debug")
+    page.locator("#actor-list .actor-item").first.locator("[data-actor-field='tags']").fill("standing, smile")
+    page.locator("#cast-list .cast-item").first.locator("[data-cast-field='outfit']").fill("dark jacket")
+    page.click("#page-svg .panel-group[data-cut='0']")
 
     page.click("#cast-extract")
     page.wait_for_function("document.querySelector('#toast').textContent.includes('등장인물 1개를 더했어')", timeout=20000)
@@ -678,6 +760,16 @@ def run_desktop(browser, url, mocks):
     ok("3페이지" in page.inner_text("#count-label"), "project restored after reload")
     ok("키 있음" in page.inner_text("#novelai-status"), "keys restored after reload")
     ok(page.locator("#page-svg image").count() >= 1, "pictures restored after reload")
+
+    # --- a project saved by V6.3 (free-text state, no outfit) opens and draws the same prompt
+    v63 = {"schemaVersion": 5, "title": "v63", "story": "s", "scenes": [{"id": 1, "name": "부두", "tags": "pier", "seed": 5}],
+           "pages": [[{"summary": "a", "scene": 1, "camera": "medium shot", "actors": [{"id": 1, "tags": "run", "state": "open mouth, holding rod", "side": "left"}, {"id": 2, "tags": "wave", "state": "", "side": "right"}]}]],
+           "globals": {"base": "anime", "cast": [{"id": 1, "name": "피즈", "kind": "character", "look": "blue yordle"}, {"id": 2, "name": "문어", "kind": "character", "look": "red octopus"}]}}
+    page.set_input_files("#import-file", {"name": "v63.json", "mimeType": "application/json", "buffer": json.dumps(v63).encode()})
+    page.wait_for_function("document.querySelector('#count-label').textContent.includes('1페이지') && document.querySelectorAll('#cast-list .cast-item').length === 2")
+    old_actor = page.locator("#actor-list .actor-item").first
+    ok(old_actor.locator("[data-state-field='slot']").input_value() == "other" and old_actor.locator("[data-state-field='tags']").input_value() == "open mouth, holding rod", "the V6.3 state text becomes one state row")
+    ok("blue yordle, {{open mouth}}, {{holding rod}}, run" in page.locator("#preview-characters").text_content() and page.locator("#preview-base").text_content() == "anime, medium shot, pier", "and the prompt is what V6.3 sent")
 
     # --- old V5.1 projects (row layouts) still open
     legacy = {"schemaVersion": 5, "title": "old", "story": "옛 프로젝트", "pages": [[{"summary": "a"}, {"summary": "b"}, {"summary": "c"}]],

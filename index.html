@@ -7,17 +7,17 @@
 <meta name="robots" content="noindex">
 <title>Manga Tag Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23bba4ff%22/%3E%3Cpath d=%22M8 7h7v18H8zM17 7h7v8h-7zM17 17h7v8h-7z%22 fill=%22%2322202b%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=6.3">
-<script defer src="vendor/fflate.js?v=6.3"></script>
-<script defer src="layout.js?v=6.3"></script>
-<script defer src="bubbles.js?v=6.3"></script>
-<script defer src="backend.js?v=6.3"></script>
-<script defer src="project.js?v=6.3"></script>
-<script defer src="app.js?v=6.3"></script>
+<link rel="stylesheet" href="styles.css?v=6.4">
+<script defer src="vendor/fflate.js?v=6.4"></script>
+<script defer src="layout.js?v=6.4"></script>
+<script defer src="bubbles.js?v=6.4"></script>
+<script defer src="backend.js?v=6.4"></script>
+<script defer src="project.js?v=6.4"></script>
+<script defer src="app.js?v=6.4"></script>
 </head>
 <body data-pane="story">
 <header class="topbar">
-  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.3</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
+  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.4</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
   <div class="top-actions"><span id="save-state" class="save-state" role="status">준비 중</span><button id="undo" class="icon-btn" title="실행 취소 · Ctrl+Z" aria-label="실행 취소">↶</button><button id="redo" class="icon-btn" title="다시 실행 · Ctrl+Shift+Z" aria-label="다시 실행">↷</button><span class="divider"></span><button id="import-btn" class="btn subtle"><span class="wide-only">프로젝트 </span>열기</button><button id="export-btn" class="btn"><span class="wide-only">프로젝트 </span>저장</button><button id="api-settings" class="btn purple">⚙<span class="wide-only"> API 연결</span></button></div>
 </header>
 <div class="workspace">
@@ -41,7 +41,7 @@
     <div class="cast-head"><h3>등장인물 <span class="muted" id="cast-count"></span></h3><button id="cast-extract" class="btn small purple" type="button">✦ 소설에서 뽑기</button></div>
     <div id="cast-list" class="cast-list"></div>
     <button id="cast-add" class="btn small subtle full" type="button">＋ 등장인물 추가</button>
-    <p class="hint">인물·괴물·소품마다 생김새와 <b>색</b>을 영어 태그로 적어 둬. 그 등장인물이 나오는 모든 컷에 똑같이 들어가서 컷마다 색이나 모습이 바뀌지 않아. 컷 나누기 AI가 소설에 나오는 등장인물을 알아서 더하고, 이미 적어 둔 건 건드리지 않아. 한 컷에 따로 그릴 수 있는 인물은 6명까지고, 3명을 넘으면 서로 섞이기 쉬워.</p>
+    <p class="hint"><b>고정 외형</b>에는 이야기 내내 안 바뀌는 몸·털·머리·눈 <b>색</b>만 적어. 모든 컷에 들어가. <b>기본 차림</b>에는 평소 입는 옷을 적어. 옷을 갈아입는 컷에서는 자동으로 빠져. 들고 있는 물건, 젖은 몸, 표정처럼 한때만 맞는 건 여기 말고 컷의 ‘이어지는 상태’나 ‘동작’에 적어야 다른 장면에 새지 않아. 컷 나누기 AI가 소설에 나오는 등장인물을 알아서 더하고, 이미 적어 둔 건 건드리지 않아. 한 컷에 따로 그릴 수 있는 인물은 6명까지야.</p>
     <label class="field-label">네거티브 <span class="muted">아래 프리셋 뒤에 붙어</span><textarea data-global="negative" class="field" spellcheck="false" placeholder="white background, text…"></textarea></label>
     <label class="field-label">네거티브 프리셋<select data-global="ucPreset"><option value="heavy">기본 (Heavy)</option><option value="light">가볍게 (Light)</option><option value="furry">퍼리 (Furry Focus)</option><option value="none">없음</option></select></label>
     <label class="check space-top"><input type="checkbox" data-global="quality"> 품질 태그 자동 추가</label>
@@ -59,6 +59,7 @@
     <p class="hint">자동 크기는 832×1216 · 1024×1024 · 1216×832 중에서 골라. Steps는 28 이하로 두면 Opus 무료 생성 조건에 맞아.</p>
     <label class="check space-top"><input type="checkbox" id="scene-seed"> 같은 장면은 같은 시드로 그리기</label>
     <label class="check space-top"><input type="checkbox" id="use-coords"> 둘 이상 나오는 컷은 서는 쪽(왼쪽·오른쪽) 고정</label>
+    <label class="check space-top"><input type="checkbox" id="camera-filter"> 카메라에 안 보이는 외형 태그 빼기 <span class="muted">(클로즈업의 신발, 뒷모습의 눈 색)</span></label>
     <p class="hint">시드는 Seed가 −1일 때, 컷을 처음 그릴 때만 장면 시드를 써. 이미 그림이 있는 컷을 다시 그리면 새 시드로 다른 그림이 나와. 서는 쪽은 NovelAI의 캐릭터 위치 지정으로 보내.</p>
     <h3>캐릭터 레퍼런스 그림 <span class="muted">Precise Reference</span></h3>
     <div class="reference-box">
@@ -118,8 +119,8 @@
     <label class="field-label">이 컷의 이야기<textarea id="edit-summary" class="field" data-panel="summary" placeholder="장면을 한국어로 설명해 줘."></textarea></label>
     <h3 class="actor-title">이 컷에 나오는 등장인물</h3>
     <div id="actor-list" class="actor-list"></div>
-    <button id="state-follow" class="btn small subtle" type="button">이어지는 상태를 뒤 컷들에도 넣기</button>
-    <p class="hint">‘이어지는 상태’는 입 벌림, 들고 있는 물건, 젖은 몸처럼 앞 컷에서 이어지는 것. 그림 AI는 앞 컷을 기억하지 못해서, 그 상태가 끝날 때까지 컷마다 적혀 있어야 해. 강조해서 보내. 버튼을 누르면 같은 장면의 뒤 컷들에 한 번에 넣어 줘.</p>
+    <button id="state-follow" class="btn small subtle" type="button">같은 장면의 뒤 컷들을 이 컷 상태에 맞추기</button>
+    <p class="hint"><b>동작</b>은 이 컷에서만 맞는 자세·행동·표정. <b>이어지는 상태</b>는 여러 컷에 걸쳐 이어지는 것: 갈아입은 옷(기본 차림 대신 들어가), 손에 든 것, 젖음·상처, 벌린 입, 앉은 자세. 그림 AI는 앞 컷을 기억하지 못해서 상태가 끝날 때까지 컷마다 적혀 있어야 하고, 끝난 컷부터는 지워야 해. 배지가 시작·유지·변경을 알려 줘. 버튼은 이 컷에서 시작한 상태를 뒤로 이어 주고, 이 컷에서 끝난 상태를 뒤에서도 빼 줘.</p>
     <div class="grid2"><label>상호작용<input data-panel="interaction" placeholder="eye contact" spellcheck="false"></label><label>카메라<input data-panel="camera" placeholder="close-up" spellcheck="false"></label><label>컴포지션<input data-panel="composition" placeholder="two shot" spellcheck="false"></label><label>무드<input data-panel="mood" placeholder="quiet, tense" spellcheck="false"></label></div>
     <div class="scene-box">
       <div class="grid2"><label>장면<select id="panel-scene"></select></label><label id="scene-name-wrap">장면 이름<input id="scene-name" maxlength="40" placeholder="옥상 · 저녁"></label></div>
@@ -169,6 +170,7 @@
   <div class="generation-box">
     <h3>이 컷 그리기</h3>
     <div class="row between tiny muted"><span id="resolution-label"></span><button id="preview-json" class="text-btn">요청 JSON 확인</button></div>
+    <button id="open-debug" class="btn subtle full" type="button">🔍 프롬프트 살펴보기 <span id="debug-count" class="debug-count" hidden></span></button>
     <button class="anlas-chip" data-anlas type="button" title="눌러서 다시 확인" hidden></button>
     <button id="generate" class="btn primary full">✦ 선택 컷 이미지 1장 생성</button><p id="generate-status" class="hint" role="status">NovelAI 사이트에서 직접 뽑은 그림을 넣어도 돼. 여기서 생성하면 설정에 따라 Anlas가 들 수 있어.</p>
     <button id="upload-image" class="btn subtle full">내 이미지 넣기</button>
@@ -202,6 +204,10 @@
   <img id="test-image-result" class="test-image" alt="테스트 그림" hidden>
 </form></dialog>
 
+<dialog id="debug-dialog" class="debug-dialog"><div class="row between"><div><span class="eyebrow">PROMPT INSPECTOR</span><h2 id="debug-title">프롬프트 살펴보기</h2></div><button type="button" id="close-debug" class="icon-btn" aria-label="닫기">×</button></div>
+  <p class="hint">이 컷에 실제로 보내는 프롬프트와, 태그마다 어느 설정에서 왔는지 보여 줘. 그림은 그리지 않아.</p>
+  <div id="debug-body" class="debug-body"></div>
+</dialog>
 <dialog id="paste-dialog"><div class="row between"><div><span class="eyebrow">NO API KEY NEEDED</span><h2>채팅 AI로 컷 나누기</h2></div><button type="button" id="close-paste" class="icon-btn" aria-label="닫기">×</button></div>
   <ol class="steps"><li>아래 버튼으로 지시문을 복사해. 스토리와 페이지·컷 설정이 들어 있어.</li><li>Claude나 ChatGPT 같은 채팅 AI에 붙여넣고 답을 받아.</li><li>답변의 코드 블록을 통째로 복사해서 아래 칸에 붙여넣어.</li></ol>
   <button type="button" id="copy-chat-prompt" class="btn full">① 지시문 복사</button>
