@@ -1010,11 +1010,12 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     ctx.drawImage(im, (ir.x - box.x) * k, (ir.y - box.y) * k, ir.w * k, ir.h * k);
     return canvas.toDataURL("image/jpeg", 0.8).split(",")[1];
   }
-  /* Gemini looks at the finished pictures and says where balloons and SFX should go. */
+  /* The story AI (Gemini or Grok) looks at the finished pictures and says where balloons and SFX should go. */
   async function smartPlace(pageIndexes, options = {}) {
     if (busy && !options.nested) return 0;
-    if (!B.keys.get("gemini")) {
-      if (!options.nested) openKeys("그림을 보고 자리를 잡으려면 Gemini 키가 필요해. 키가 없으면 ‘이 페이지 자동 배치’를 써 줘.");
+    const ai = B.planner();
+    if (!ai.ready) {
+      if (!options.nested) openKeys(`그림을 보고 자리를 잡으려면 ${ai.name} 키가 필요해. 키가 없으면 ‘이 페이지 자동 배치’를 써 줘.`);
       return 0;
     }
     const wanted = (t) => !t.manual && t.kind !== "symbol";
@@ -1172,15 +1173,17 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     }
   }
   function status() {
-    const s = B.keys.status();
-    for (const [key, name] of [
-      ["gemini", "Gemini"],
-      ["novelai", "NovelAI"],
-    ]) {
-      $(key + "-status").textContent = `${name} ${s[key] ? "● 키 있음" : "○ 키 없음"}`;
-      $(key + "-status").classList.toggle("ready", s[key]);
-    }
+    const s = B.keys.status(),
+      ai = B.planner();
+    $("planner-status").textContent = `${ai.name} ${ai.ready ? "● 키 있음" : "○ 키 없음"}`;
+    $("planner-status").classList.toggle("ready", ai.ready);
+    $("novelai-status").textContent = `NovelAI ${s.novelai ? "● 키 있음" : "○ 키 없음"}`;
+    $("novelai-status").classList.toggle("ready", s.novelai);
     $("gemini-model").value = s.model || "";
+    $("grok-model").value = s.grokModel || "";
+    $("planner-choice").value = s.planner;
+    // Buttons and notes name the AI that will actually be used ("Gemini로", "Grok으로").
+    document.querySelectorAll("[data-ai]").forEach((el) => (el.textContent = ai[el.dataset.ai] ?? ai.name));
   }
   function openKeys(message = "") {
     status();
@@ -1256,15 +1259,16 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     if (busy) return false;
     try {
       if (!state.story.trim()) throw Error("스토리를 먼저 입력해 줘.");
-      const settings = readPlanSettings();
-      if (!B.keys.get("gemini")) {
-        openPasteDialog("Gemini 키가 없어서 채팅 AI 방식으로 안내할게. 키가 있으면 ‘⚙ API 연결’에 넣어 줘.");
+      const settings = readPlanSettings(),
+        ai = B.planner();
+      if (!ai.ready) {
+        openPasteDialog(`${ai.name} 키가 없어서 채팅 AI 방식으로 안내할게. 키가 있으면 ‘⚙ API 연결’에 넣어 줘.`);
         return false;
       }
-      if (!options.confirmed && !confirmReplace("Gemini로 스토리를 컷으로 나누고 현재 컷과 이미지를 새 구성으로 교체할까?"))
+      if (!options.confirmed && !confirmReplace(`${ai.ro} 스토리를 컷으로 나누고 현재 컷과 이미지를 새 구성으로 교체할까?`))
         return false;
-      setBusy(true, "Gemini가 이야기를 컷으로 나누는 중…");
-      const r = await B.planWithGemini({
+      setBusy(true, `${ai.i} 이야기를 컷으로 나누는 중…`);
+      const r = await B.planWithAI({
         story: state.story,
         ...settings,
         direction: state.settings.direction,
@@ -1560,21 +1564,22 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     } catch (e) {
       return toast(e.message, true);
     }
-    const s = B.keys.status();
-    if (!s.gemini)
+    const s = B.keys.status(),
+      ai = B.planner();
+    if (!ai.ready)
       return openPasteDialog(
-        "Gemini 키가 없어서 컷 나누기는 채팅 AI 방식으로 할게. 적용한 다음 원고 화면의 ‘빈 컷 모두 그리기’를 누르면 그림까지 이어져.",
+        `${ai.name} 키가 없어서 컷 나누기는 채팅 AI 방식으로 할게. 적용한 다음 원고 화면의 ‘빈 컷 모두 그리기’를 누르면 그림까지 이어져.`,
       );
     const most = state.planPages * state.planMaxCuts;
     if (
       !confirm(
-        `스토리를 컷으로 나누고 배치한 다음, ${s.novelai ? `그림을 최대 ${most}장 그릴게.` : "거기서 멈출게. (NovelAI 토큰이 없어서 그림은 건너뛰어)"}\n현재 컷과 이미지는 새 구성으로 교체돼. 실행 취소로 되돌릴 수 있어.${s.novelai ? "\n그림은 설정에 따라 Anlas가 들 수 있어." : ""}${s.novelai && state.settings.smartPlace ? "\n다 그리면 말풍선 자리를 잡으려고 줄인 컷 그림을 Gemini로 보내. (말풍선 모드의 ‘쓰는 법 · 설정’에서 끌 수 있어)" : ""}`,
+        `스토리를 컷으로 나누고 배치한 다음, ${s.novelai ? `그림을 최대 ${most}장 그릴게.` : "거기서 멈출게. (NovelAI 토큰이 없어서 그림은 건너뛰어)"}\n현재 컷과 이미지는 새 구성으로 교체돼. 실행 취소로 되돌릴 수 있어.${s.novelai ? "\n그림은 설정에 따라 Anlas가 들 수 있어." : ""}${s.novelai && state.settings.smartPlace ? `\n다 그리면 말풍선 자리를 잡으려고 줄인 컷 그림을 ${ai.ro} 보내. (말풍선 모드의 ‘쓰는 법 · 설정’에서 끌 수 있어)` : ""}`,
       )
     )
       return;
     if ((await aiPlan({ confirmed: true })) && s.novelai) {
       await generateAll({ confirmed: true });
-      // With the pictures in place, let Gemini move the balloons off the faces (unless switched off).
+      // With the pictures in place, let the story AI move the balloons off the faces (unless switched off).
       const moved = state.settings.smartPlace
         ? await smartPlace(
             state.pages.map((_, pi) => pi),
@@ -1828,11 +1833,12 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     $("cast-extract").onclick = async () => {
       if (busy) return;
       if (!state.story.trim()) return toast("먼저 스토리를 입력해 줘.", true);
-      if (!B.keys.get("gemini")) return openKeys("소설에서 등장인물을 뽑으려면 Gemini 키가 필요해. 키가 없으면 ‘＋ 등장인물 추가’로 직접 넣어 줘.");
-      setBusy(true, "Gemini가 소설에서 등장인물을 찾는 중…");
+      const ai = B.planner();
+      if (!ai.ready) return openKeys(`소설에서 등장인물을 뽑으려면 ${ai.name} 키가 필요해. 키가 없으면 ‘＋ 등장인물 추가’로 직접 넣어 줘.`);
+      setBusy(true, `${ai.i} 소설에서 등장인물을 찾는 중…`);
       try {
         const before = state.globals.cast.length,
-          r = await B.castWithGemini({ story: state.story, globals: state.globals, fillBlank: state.settings.fillBlankCast });
+          r = await B.castWithAI({ story: state.story, globals: state.globals, fillBlank: state.settings.fillBlankCast });
         remember();
         state.globals.cast = r.cast;
         renderCast();
@@ -2785,17 +2791,38 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     $("api-settings").onclick = () => openKeys();
     const clearInputs = () => {
       $("gemini-key").value = "";
+      $("grok-key").value = "";
       $("novelai-key").value = "";
     };
+    // A key typed into one AI's field picks that AI, unless the choice was changed by hand.
+    let plannerTouched = false;
+    $("keys-dialog").addEventListener("close", () => (plannerTouched = false));
+    $("planner-choice").onchange = () => (plannerTouched = true);
+    for (const [field, ai, other] of [
+      ["gemini-key", "gemini", "grok-key"],
+      ["grok-key", "grok", "gemini-key"],
+    ])
+      $(field).addEventListener("input", () => {
+        if (!plannerTouched && $(field).value.trim() && !$(other).value.trim()) $("planner-choice").value = ai;
+      });
     $("close-keys").onclick = () => $("keys-dialog").close();
     $("keys-dialog").addEventListener("close", clearInputs);
     const saveKeys = () => {
-      const model = $("gemini-model").value.trim();
+      const model = $("gemini-model").value.trim(),
+        grokModel = $("grok-model").value.trim();
       B.keys.set(
-        { gemini: $("gemini-key").value, novelai: $("novelai-key").value, geminiModel: model },
+        {
+          gemini: $("gemini-key").value,
+          grok: $("grok-key").value,
+          novelai: $("novelai-key").value,
+          geminiModel: model,
+          grokModel,
+          planner: $("planner-choice").value,
+        },
         $("remember-keys").checked,
       );
       if (!model) B.keys.remove("geminiModel");
+      if (!grokModel) B.keys.remove("grokModel");
       clearInputs();
       status();
     };
@@ -2811,7 +2838,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       }
     };
     $("clear-keys").onclick = () => {
-      if (!confirm("이 기기에 저장된 Gemini 키와 NovelAI 토큰을 지울까?")) return;
+      if (!confirm("이 기기에 저장된 Gemini·Grok 키와 NovelAI 토큰을 지울까?")) return;
       B.keys.clear();
       clearInputs();
       status();
@@ -2844,14 +2871,30 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
           line.className = "bad";
         }
       }
-      if (!s.gemini) logLine(log, "Gemini: 키가 없어. 컷 나누기는 ‘채팅 AI로 컷 나누기’로도 할 수 있어.", "warn");
-      else {
+      const chosen = B.planner();
+      logLine(log, `컷 나누기 AI: ${chosen.name}${chosen.ready ? "" : " · 키가 없어. 컷 나누기는 ‘채팅 AI로 컷 나누기’로도 할 수 있어."}`, chosen.ready ? "" : "warn");
+      if (s.gemini) {
         const line = logLine(log, "Gemini: 쓸 수 있는 모델을 찾는 중…");
         try {
           const r = await B.checkGemini();
           if (!B.keys.get("geminiModel")) B.keys.set({ geminiModel: r.model }, $("remember-keys").checked);
-          line.textContent = `Gemini: 연결됨 · ${r.model} 사용`;
+          line.textContent = `Gemini: 연결됨 · ${r.model} 사용${chosen.id === "gemini" ? "" : " (지금은 안 써)"}`;
           line.className = "good";
+          status();
+        } catch (err) {
+          line.textContent = err.message;
+          line.className = "bad";
+        }
+      }
+      if (s.grok) {
+        const line = logLine(log, "Grok: 쓸 수 있는 모델을 찾는 중…");
+        try {
+          const r = await B.checkGrok();
+          if (!B.keys.get("grokModel")) B.keys.set({ grokModel: r.model }, $("remember-keys").checked);
+          const seeing =
+            r.image !== false ? "" : r.imageModel ? ` · 그림 보고 자리 잡기는 ${r.imageModel}` : " · 이 키로는 그림을 볼 수 있는 모델이 없어서 ‘그림 보고 자리 잡기’는 못 해";
+          line.textContent = `Grok: 연결됨 · ${r.model} 사용${seeing}${chosen.id === "grok" ? "" : " (지금은 안 써)"}`;
+          line.className = r.image === false && !r.imageModel ? "warn" : "good";
           status();
         } catch (err) {
           line.textContent = err.message;

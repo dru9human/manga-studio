@@ -1,6 +1,6 @@
-"""End-to-end checks in a real Chrome (desktop and phone-sized), with Gemini and NovelAI mocked.
+"""End-to-end checks in a real Chrome (desktop and phone-sized), with Gemini, Grok (xAI) and NovelAI mocked.
 
-No real API is called and no real key is used: the two providers are replaced by local handlers
+No real API is called and no real key is used: the providers are replaced by local handlers
 that also inspect what the page sends them.
 
     python3 tests/browser_test.py            # needs playwright + a Chrome/Chromium binary
@@ -13,7 +13,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SHOTS = pathlib.Path(os.environ.get("SHOTS", "/tmp/mts_shots"))
 SHOTS.mkdir(parents=True, exist_ok=True)
 CHROME = os.environ.get("CHROME") or shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
-GEMINI_KEY, NOVELAI_TOKEN = "test-gemini-key-0000", "pst-test-token-0000"
+GEMINI_KEY, NOVELAI_TOKEN, GROK_KEY = "test-gemini-key-0000", "pst-test-token-0000", "xai-test-key-0000"
 checks = 0
 
 
@@ -81,10 +81,11 @@ def legacy_plan(pages=2, cuts=5):
 class Mocks:
     def __init__(self):
         self.novelai, self.gemini, self.fail_next, self.fonts, self.placements, self.plan_answers = [], [], [], [], [], []
-        self.anlas, self.cast_requests = 10234, []
+        self.anlas, self.cast_requests, self.grok = 10234, [], []
 
     def attach(self, context):
         context.route("https://generativelanguage.googleapis.com/**", self.on_gemini)
+        context.route("https://api.x.ai/**", self.on_grok)
         context.route("https://image.novelai.net/**", self.on_novelai)
         # Web fonts are not part of what is tested: answer with an empty stylesheet, note what was asked for.
         context.route("https://fonts.googleapis.com/**", self.on_fonts)
@@ -135,6 +136,42 @@ class Mocks:
             text = json.dumps({"ok": True}) if "Reply with the JSON" in (req.post_data or "") else json.dumps(self.plan_answers.pop(0) if self.plan_answers else fake_plan())
         body = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": text}]}}]}
         route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+
+    def on_grok(self, route):
+        """xAI's OpenAI-style API, with the CORS answers the real one gives (checked 2026-11-30)."""
+        req = route.request
+        cors = {"access-control-allow-origin": "*"}
+        if req.method == "OPTIONS":
+            return route.fulfill(status=200, headers={**cors, "access-control-allow-headers": "*", "access-control-allow-methods": "*"})
+        body = json.loads(req.post_data) if req.post_data else None
+        content = body["messages"][0]["content"] if body else ""
+        text = content if isinstance(content, str) else "\n".join(part.get("text", "") for part in content)
+        self.grok.append({"url": req.url, "method": req.method, "auth": req.headers.get("authorization"), "body": body, "text": text})
+        if req.headers.get("authorization") != "Bearer " + GROK_KEY:
+            return route.fulfill(status=400, headers=cors, content_type="application/json",
+                                 body=json.dumps({"code": "invalid-argument", "error": "Incorrect API key provided. You can obtain an API key from https://console.x.ai."}))
+        if req.method == "GET":
+            models = [{"id": "grok-4.7", "aliases": ["grok-4.7-latest"], "input_modalities": ["text", "image"], "output_modalities": ["text"]},
+                      {"id": "grok-420-reasoning", "aliases": [], "input_modalities": ["text"], "output_modalities": ["text"]},
+                      {"id": "grok-code-fast-1", "aliases": [], "input_modalities": ["text"], "output_modalities": ["text"]},
+                      {"id": "grok-imagine-image", "aliases": [], "input_modalities": ["text"], "output_modalities": ["image"]}]
+            return route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps({"models": models}))
+        if isinstance(content, list) and any(part.get("type") == "image_url" for part in content):
+            # Same stand-in vision model as for Gemini: turn the parts into Gemini's shape and reuse it.
+            parts = [{"inline_data": {"mime_type": "image/jpeg", "data": part["image_url"]["url"].split(",", 1)[1]}} if part.get("type") == "image_url"
+                     else {"text": part["text"]} for part in content]
+            answer = self.placement({"contents": [{"parts": parts}]})
+        elif "list its cast" in text:
+            self.cast_requests.append(text)
+            answer = {"cast": [{"id": 1, "name": "x", "kind": "character", "look": "ignored"}, {"id": 9, "name": "상어", "kind": "character", "look": "grey shark, white belly"}, {"id": 11, "name": "등대", "kind": "prop", "look": "white lighthouse"}]}
+        elif "Reply with the JSON" in text:
+            answer = {"ok": True}
+        else:
+            answer = self.plan_answers.pop(0) if self.plan_answers else fake_plan()
+        reply = {"id": "test", "object": "chat.completion", "model": body["model"],
+                 "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": json.dumps(answer, ensure_ascii=False), "refusal": None}}],
+                 "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}
+        route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps(reply))
 
     def on_novelai(self, route):
         req = route.request
@@ -264,12 +301,13 @@ def run_desktop(browser, url, mocks):
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
-    page.on("dialog", lambda d: d.accept())
+    dialogs = []
+    page.on("dialog", lambda d: (dialogs.append(d.message), d.accept()))
     page.goto(url)
     page.wait_for_selector("#page-svg polygon.panel-frame")
     ok(page.locator("#page-svg polygon.panel-frame").count() == 6, "demo page shows its six panels")
     ok(page.inner_text("#layout-source").startswith("동인지식"), "demo uses the doujin layout engine")
-    ok("키 없음" in page.inner_text("#gemini-status") and "키 없음" in page.inner_text("#novelai-status"), "no keys on first visit")
+    ok(page.inner_text("#planner-status").startswith("Gemini") and "키 없음" in page.inner_text("#planner-status") and "키 없음" in page.inner_text("#novelai-status"), "no keys on first visit; Gemini is the default story AI")
     page.screenshot(path=str(SHOTS / "desktop_1_demo.png"))
 
     # --- relayout cycles through alternatives and can be undone
@@ -313,7 +351,7 @@ def run_desktop(browser, url, mocks):
     page.wait_for_selector("#test-image-result:not([hidden])", timeout=20000)
     page.screenshot(path=str(SHOTS / "desktop_2_keys.png"))
     page.click("#keys-form button[type=submit]")
-    ok("키 있음" in page.inner_text("#gemini-status") and "키 있음" in page.inner_text("#novelai-status"), "key status pills update")
+    ok("Gemini ● 키 있음" in page.inner_text("#planner-status") and "키 있음" in page.inner_text("#novelai-status"), "key status pills update")
     stored = page.evaluate("localStorage.getItem('manga-studio-keys-v1')")
     ok(GEMINI_KEY in stored and NOVELAI_TOKEN in stored, "keys are remembered on this device when asked")
 
@@ -774,7 +812,7 @@ def run_desktop(browser, url, mocks):
     with page.expect_download() as info:
         page.click("#export-btn")
     project_text = pathlib.Path(info.value.path()).read_text(encoding="utf-8")
-    ok(GEMINI_KEY not in project_text and NOVELAI_TOKEN not in project_text, "project file contains no API key")
+    ok(GEMINI_KEY not in project_text and NOVELAI_TOKEN not in project_text and GROK_KEY not in project_text, "project file contains no API key")
     project = json.loads(project_text)
     ok(project["schemaVersion"] == 5 and len(project["pages"]) == 2, "project export structure")
     ok(len(project["pages"][0][0]["texts"]) == 5 and project["pages"][0][1]["texts"][0]["manual"] and "dialogue" not in project["pages"][0][1], "project file carries the lettering")
@@ -844,6 +882,57 @@ def run_desktop(browser, url, mocks):
     ok("3페이지" in page.inner_text("#count-label"), "project restored after reload")
     ok("키 있음" in page.inner_text("#novelai-status"), "keys restored after reload")
     ok(page.locator("#page-svg image").count() >= 1, "pictures restored after reload")
+
+    # --- Grok as the story AI: splitting the story, finding the cast and placing the lettering go to xAI
+    page.click("#api-settings")
+    ok(page.input_value("#planner-choice") == "gemini" and page.locator("#planner-choice option").all_inner_texts() == ["Gemini (Google)", "Grok (xAI)"], "Gemini stays the story AI while only its key is saved")
+    page.fill("#grok-key", GROK_KEY)
+    ok(page.input_value("#planner-choice") == "grok", "typing a Grok key picks Grok")
+    page.click("#diagnose")
+    page.wait_for_function("document.querySelector('#diagnose-log').textContent.includes('Grok: 연결됨')", timeout=15000)
+    log = page.inner_text("#diagnose-log")
+    ok("컷 나누기 AI: Grok" in log and "Grok: 연결됨 · grok-4.7 사용" in log and "Gemini: 연결됨" in log and "(지금은 안 써)" in log, f"diagnosis checks both AIs and says which one is used: {log}")
+    ok([g["url"] for g in mocks.grok[:2]] == ["https://api.x.ai/v1/language-models", "https://api.x.ai/v1/chat/completions"], "the check lists the models, then sends one tiny request")
+    page.click("#keys-form button[type=submit]")
+    ok("Grok ● 키 있음" in page.inner_text("#planner-status") and page.inner_text("#ai-plan") == "컷만 나누기 · Grok", "the pill and the button name Grok")
+    ok("Grok이 컷 그림을 보고" in page.text_content("#text-hint") and "Grok으로 보내" in page.text_content("label:has(#smart-auto)"), "notes about the picture step name Grok with the right particle")
+    stored = page.evaluate("localStorage.getItem('manga-studio-keys-v1')")
+    ok(GROK_KEY in stored and '"planner":"grok"' in stored and '"grokModel":"grok-4.7"' in stored, "the Grok key, its model and the choice stay on this device")
+    gemini_before = len(mocks.gemini)
+    mocks.grok.clear()
+    page.click("#cast-extract")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('등장인물')", timeout=20000)
+    settle(page)
+    names = [c["name"] for c in state(page)["globals"]["cast"]]
+    ok("상어" in names and "등대" in names and len(mocks.grok) == 1 and "list its cast" in mocks.grok[0]["text"] and mocks.grok[0]["body"]["response_format"]["type"] == "json_object", f"Grok finds the cast: {names}")
+    dialogs.clear()
+    sent_before = len(mocks.placements)
+    page.click("#quick-make")
+    page.wait_for_function("document.querySelector('#batch-status').textContent.includes('10/10')", timeout=90000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    page.wait_for_function("document.querySelector('#batch-status').textContent.includes('자리를 잡았어')", timeout=20000)
+    settle(page)
+    ok(any("Grok으로 보내" in d for d in dialogs), f"the one-click confirmation says the pictures go to Grok: {dialogs[-1:]}")
+    plan_req = [g for g in mocks.grok if "<story>" in g["text"] and "list its cast" not in g["text"]][-1]
+    ok(plan_req["auth"] == "Bearer " + GROK_KEY and GROK_KEY not in plan_req["url"] and plan_req["url"] == "https://api.x.ai/v1/chat/completions", "the Grok key travels in the Authorization header only")
+    schema = plan_req["body"]["response_format"]
+    ok(plan_req["body"]["model"] == "grok-4.7" and schema["type"] == "json_schema" and schema["json_schema"]["strict"] and "propertyOrdering" not in json.dumps(schema), "the plan is asked for as strict JSON Schema")
+    ok(plan_req["text"].startswith("You are a storyboard planner for a general-audience manga editor.") and "Existing cast:" in plan_req["text"] and "상어" in plan_req["text"], "the same planner prompt, with the cast Grok found")
+    seen = [g for g in mocks.grok if isinstance(g["body"]["messages"][0]["content"], list)]
+    ok(seen and all(part["image_url"]["url"].startswith("data:image/jpeg;base64,") for g in seen for part in g["body"]["messages"][0]["content"] if part["type"] == "image_url"), "panel pictures go to Grok as JPEG image parts")
+    ok(len(mocks.placements) > sent_before and len(mocks.gemini) == gemini_before, "the picture step ran on Grok; nothing went to Gemini")
+    s = state(page)
+    ok(len(s["pages"]) == 2 and all(p["image"] for pg in s["pages"] for p in pg) and s["planInfo"]["model"] == "grok-4.7", "Grok's plan was drawn in full and the project remembers which model split it")
+    with page.expect_download() as info:
+        page.click("#export-btn")
+    ok(GROK_KEY not in pathlib.Path(info.value.path()).read_text(encoding="utf-8"), "the project file never holds the Grok key either")
+    page.click("#api-settings")
+    page.select_option("#planner-choice", "gemini")
+    page.click("#keys-form button[type=submit]")
+    ok("Gemini ● 키 있음" in page.inner_text("#planner-status") and page.inner_text("#ai-plan") == "컷만 나누기 · Gemini", "switching back to Gemini is one choice away")
+    page.click("#api-settings")
+    page.select_option("#planner-choice", "grok")
+    page.click("#keys-form button[type=submit]")
 
     # --- a project saved by V6.3 (free-text state, no outfit) opens and draws the same prompt
     v63 = {"schemaVersion": 5, "title": "v63", "story": "s", "scenes": [{"id": 1, "name": "부두", "tags": "pier", "seed": 5}],
@@ -996,7 +1085,7 @@ def main():
         run_phone(browser, url, mocks, project)
         browser.close()
     server.shutdown()
-    print(f"PASS: {checks} browser checks (desktop + phone, providers mocked). Screenshots in {SHOTS}")
+    print(f"PASS: {checks} browser checks (desktop + phone, Gemini/Grok/NovelAI mocked). Screenshots in {SHOTS}")
 
 
 if __name__ == "__main__":

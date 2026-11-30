@@ -1,7 +1,7 @@
 /* Browser-side replacement for the old Python server.
- * Talks to Gemini and NovelAI straight from the page, so the site can be static (GitHub Pages)
- * and work on a phone. API keys live only in this browser (localStorage or memory) and are sent
- * only to the two providers. Nothing here ever writes a key into a project file.
+ * Talks to the story AI (Gemini or Grok) and NovelAI straight from the page, so the site can be
+ * static (GitHub Pages) and work on a phone. API keys live only in this browser (localStorage or
+ * memory) and are sent only to their own provider. Nothing here ever writes a key into a project file.
  */
 (function (root, factory) {
   const api = factory(root);
@@ -12,8 +12,17 @@
   const NOVELAI_IMAGE_URL = "https://image.novelai.net/ai/generate-image";
   const NOVELAI_ACCOUNT_URL = "https://image.novelai.net/user/subscription";
   const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+  const XAI_BASE = "https://api.x.ai/v1";
   const STORAGE_KEY = "manga-studio-keys-v1";
-  const KEY_NAMES = ["gemini", "novelai", "geminiModel"];
+  // planner = which AI splits the story ("gemini" or "grok"); it is a setting, not a secret.
+  const KEY_NAMES = ["gemini", "novelai", "geminiModel", "grok", "grokModel", "planner"];
+  const SECRET_NAMES = ["gemini", "novelai", "grok"];
+  /* Korean particles differ after a vowel (Gemini) and a consonant (Grok). */
+  const AI_NAMES = {
+    gemini: { id: "gemini", name: "Gemini", i: "Gemini가", eun: "Gemini는", ro: "Gemini로" },
+    grok: { id: "grok", name: "Grok", i: "Grok이", eun: "Grok은", ro: "Grok으로" },
+  };
+  const PLANNERS = Object.keys(AI_NAMES);
   const MAX_IMAGE_BYTES = 30_000_000;
 
   /* Model facts mirror NovelAI's own web client (checked 2026-11): default guidance scale and the
@@ -71,7 +80,9 @@
     if (options.reset) {
       memory = {};
       payloadVariant = "modern";
-      planSchemaRefused = false;
+      for (const ai of PLANNERS) schemaRefused[ai] = false;
+      grokModelCache = null;
+      grokImageModel = "";
     }
   }
 
@@ -98,7 +109,9 @@
         if (!value) continue;
         if (value.length > 3000) throw Error("키가 너무 길어. 붙여넣은 내용을 확인해 줘.");
         if (name === "geminiModel" && !/^[A-Za-z0-9._-]{1,100}$/.test(value)) throw Error("Gemini 모델 이름 형식을 확인해 줘.");
-        clean[name] = name === "novelai" ? value.replace(/^Bearer\s+/i, "") : value;
+        if (name === "grokModel" && !/^[A-Za-z0-9._-]{1,100}$/.test(value)) throw Error("Grok 모델 이름 형식을 확인해 줘.");
+        if (name === "planner" && !PLANNERS.includes(value)) throw Error("컷 나누기 AI는 Gemini나 Grok 중에서 골라 줘.");
+        clean[name] = name === "novelai" || name === "grok" ? value.replace(/^Bearer\s+/i, "") : value;
       }
       memory = { ...memory, ...clean };
       if (remember) {
@@ -138,14 +151,32 @@
       }
     },
     status() {
-      return { gemini: !!keys.get("gemini"), novelai: !!keys.get("novelai"), model: keys.get("geminiModel") };
+      return {
+        gemini: !!keys.get("gemini"),
+        novelai: !!keys.get("novelai"),
+        model: keys.get("geminiModel"),
+        grok: !!keys.get("grok"),
+        grokModel: keys.get("grokModel"),
+        planner: plannerId(),
+      };
     },
   };
+  /* The AI that splits the story, finds the cast and places the lettering. Without a saved choice it is
+     the one that has a key (Gemini when both or neither do, as before). */
+  function plannerId() {
+    const chosen = keys.get("planner");
+    if (PLANNERS.includes(chosen)) return chosen;
+    return !keys.get("gemini") && keys.get("grok") ? "grok" : "gemini";
+  }
+  function planner() {
+    const ai = AI_NAMES[plannerId()];
+    return { ...ai, ready: !!keys.get(ai.id) };
+  }
   function hideSecrets(message) {
     let text = String(message ?? "")
       .replace(/[\r\n\x00-\x1f]+/g, " ")
       .slice(0, 500);
-    for (const name of ["gemini", "novelai"]) {
+    for (const name of SECRET_NAMES) {
       const secret = keys.get(name);
       if (secret) text = text.split(secret).join("[키 숨김]");
     }
@@ -238,7 +269,7 @@
     BOOL = { type: "BOOLEAN" };
   const pick = (values) => ({ type: "STRING", enum: values });
   const listOf = (items) => ({ type: "ARRAY", items });
-  // Gemini writes properties in this order, so the cast and the scenes are decided before the panels.
+  // The AI writes properties in this order, so the cast and the scenes are decided before the panels.
   const objectSchema = (properties) => ({ type: "OBJECT", properties, required: Object.keys(properties), propertyOrdering: Object.keys(properties) });
   const CAST_SCHEMA = listOf(objectSchema({ id: INT, name: STR, kind: pick(CAST_KINDS), look: STR, outfit: STR }));
   const PANEL_SCHEMA = objectSchema({
@@ -779,22 +810,42 @@ ${story}
               : status >= 500
                 ? "Gemini 서버 오류야. 잠시 뒤 다시 시도해 줘."
                 : "요청이 거절됐어.";
+    const auth = (status === 400 && /API key/i.test(detail)) || status === 401 || status === 403;
     return new ApiError(`Gemini HTTP ${status}: ${hint}${detail ? ` (${detail})` : ""}`, {
       status,
       provider: "Gemini",
       retryable: status === 429 || status >= 500,
+      detail: hideSecrets(detail),
+      ...(auth ? { kind: "auth" } : {}),
     });
   }
-  /* Why Gemini gave no usable answer, in words. `subject` names what was sent ("스토리", "컷 그림"). */
+  /* Why the AI gave no usable answer, in words. `subject` names what was sent ("스토리", "컷 그림");
+     `said` is the AI's own refusal text, when it gave one. */
   const CONTENT_REASONS = ["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "IMAGE_SAFETY"];
-  function geminiRefusal(reason, subject) {
+  function aiRefusal(ai, reason, subject, said = "") {
+    const who = AI_NAMES[ai],
+      provider = who.name;
     if (reason === "MAX_TOKENS")
-      return new ApiError("Gemini 답이 너무 길어서 중간에 끊겼어. 페이지 수나 최대 컷 수를 줄이거나, 스토리를 나눠서 다시 해 줘. 기존 작업은 그대로야.", { provider: "Gemini", kind: "truncated" });
+      return new ApiError(`${provider} 답이 너무 길어서 중간에 끊겼어. 페이지 수나 최대 컷 수를 줄이거나, 스토리를 나눠서 다시 해 줘. 기존 작업은 그대로야.`, { provider, kind: "truncated" });
     if (reason === "RECITATION")
-      return new ApiError("Gemini가 원문을 그대로 옮기는 답이 된다며 멈췄어 (RECITATION). 다시 시도해 줘. 기존 작업은 그대로야.", { provider: "Gemini", kind: "recitation", retryable: true });
-    if (CONTENT_REASONS.includes(reason) || reason === "BLOCKED")
-      return new ApiError(`Gemini가 ${subject} 내용 때문에 답을 거절했어 (${reason}). 성적인 장면처럼 Gemini가 다루지 않는 부분을 빼고 다시 해 줘. 기존 작업은 그대로야.`, { provider: "Gemini", kind: "blocked" });
-    return new ApiError(`Gemini가 답을 끝까지 쓰지 못하고 멈췄어 (${reason}). 잠시 뒤 다시 시도해 줘. 기존 작업은 그대로야.`, { provider: "Gemini", kind: "stopped", retryable: true });
+      return new ApiError(`${who.i} 원문을 그대로 옮기는 답이 된다며 멈췄어 (RECITATION). 다시 시도해 줘. 기존 작업은 그대로야.`, { provider, kind: "recitation", retryable: true });
+    if (CONTENT_REASONS.includes(reason) || reason === "BLOCKED" || reason === "CONTENT_FILTER") {
+      const words = String(said || "").trim().slice(0, 160);
+      return new ApiError(
+        `${who.i} ${subject} 내용 때문에 답을 거절했어 (${reason}${words ? `: ${words}` : ""}). 성적인 장면처럼 ${who.i} 다루지 않는 부분을 빼고 다시 해 줘. 기존 작업은 그대로야.`,
+        { provider, kind: "blocked" },
+      );
+    }
+    return new ApiError(`${who.i} 답을 끝까지 쓰지 못하고 멈췄어 (${reason}). 잠시 뒤 다시 시도해 줘. 기존 작업은 그대로야.`, { provider, kind: "stopped", retryable: true });
+  }
+  const geminiRefusal = (reason, subject) => aiRefusal("gemini", reason, subject);
+  /* Both AIs sometimes wrap JSON in a code fence. */
+  function readJsonAnswer(text, ai) {
+    try {
+      return JSON.parse(String(text || "").trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
+    } catch {
+      throw new ApiError(`${AI_NAMES[ai].name} 답이 JSON 형식이 아니라서 읽지 못했어. 기존 작업은 그대로야. 다시 시도해 줘.`, { provider: AI_NAMES[ai].name, kind: "broken", retryable: true });
+    }
   }
   async function geminiCall(model, prompt, schema, subject = "스토리") {
     const body = {
@@ -820,11 +871,7 @@ ${story}
       .filter((p) => !p.thought)
       .map((p) => p.text || "")
       .join("");
-    try {
-      return JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
-    } catch {
-      throw new ApiError("Gemini 답이 JSON 형식이 아니라서 읽지 못했어. 기존 작업은 그대로야. 다시 시도해 줘.", { provider: "Gemini", kind: "broken", retryable: true });
-    }
+    return readJsonAnswer(text, "gemini");
   }
   /* Uses the saved model; if none is saved or it is gone (404), picks the best available one. */
   async function geminiJson(prompt, schema, subject) {
@@ -844,30 +891,217 @@ ${story}
     keys.set({ geminiModel: model }, !!readStored().gemini);
     return { data, model };
   }
+
+  /* ---------------- Grok (xAI) ----------------
+     OpenAI-style Chat Completions: stateless, so the story is not kept as a stored conversation. */
+  /* "grok-4.7" → 4.7, "grok-4-1-fast" → 4.1, "grok-420-reasoning" → 4.20 (read as 4.2), "grok-4-0709" → 4. */
+  function grokVersion(id) {
+    const m = String(id).match(/^grok-(\d+)(?:[.-](\d{1,2})(?!\d))?/);
+    if (!m) return 0;
+    let major = m[1],
+      minor = m[2] || "";
+    if (major.length === 3 && !minor) [major, minor] = [major[0], major.slice(1)];
+    return Number(major) + (minor ? Number(`0.${minor}`) : 0);
+  }
+  function rankGrokModel(name) {
+    const id = String(name || "").toLowerCase();
+    if (!/^grok-\d/.test(id) || /image|imagine|video|vision|embed|tts|audio|voice|realtime|speech|code|build|agent/.test(id)) return -9999;
+    let score = grokVersion(id) * 100;
+    if (/mini/.test(id)) score -= 15;
+    if (/non-?reasoning/.test(id)) score -= 5; // the planner is better when it thinks first
+    if (/fast/.test(id)) score -= 3;
+    if (/preview|beta|exp/.test(id)) score -= 1000;
+    if (/latest/.test(id)) score -= 2;
+    if (/-\d{4}(?:\d{4})?$/.test(id)) score -= 3; // dated snapshots lose to the plain name
+    return score;
+  }
+  /* Models this key can use, best first: [{ id, names, image }]. image: true/false from the model list,
+     null when the list does not say. An entry may be known by several names; id is its best one. */
+  async function listGrokModels() {
+    const key = keys.get("grok");
+    if (!key) throw new ApiError("Grok API 키를 ‘API 연결’에 먼저 넣어 줘.", { provider: "Grok" });
+    const headers = { Authorization: "Bearer " + key };
+    let res = await request(`${XAI_BASE}/language-models`, { headers }, 30000, "Grok");
+    if (res.status === 404) res = await request(`${XAI_BASE}/models`, { headers }, 30000, "Grok");
+    if (!res.ok) throw grokError(res.status, await errorDetail(res));
+    const data = await res.json().catch(() => ({}));
+    const entries = Array.isArray(data?.models) ? data.models : Array.isArray(data?.data) ? data.data : [];
+    const out = [];
+    for (const m of entries) {
+      const names = [m?.id, ...(Array.isArray(m?.aliases) ? m.aliases : [])].filter((n) => typeof n === "string" && /^[A-Za-z0-9._-]{1,100}$/.test(n));
+      const id = [...names].sort((a, b) => rankGrokModel(b) - rankGrokModel(a))[0];
+      if (!id || rankGrokModel(id) < -5000 || out.some((o) => o.id === id)) continue;
+      const modalities = Array.isArray(m.input_modalities) ? m.input_modalities.map((x) => String(x).toLowerCase()) : null;
+      out.push({ id, names, image: modalities ? modalities.includes("image") : null });
+    }
+    return out.sort((a, b) => rankGrokModel(b.id) - rankGrokModel(a.id));
+  }
+  let grokModelCache = null; // the list for the current key, fetched at most once per visit unless asked
+  async function grokModels(fresh = false) {
+    const key = keys.get("grok");
+    if (!fresh && grokModelCache?.key === key) return grokModelCache.models;
+    const models = await listGrokModels();
+    grokModelCache = { key, models };
+    return models;
+  }
+  function grokError(status, detail) {
+    const badKey = (status === 400 || status === 401) && /api key|credential|unauthenticated|unauthorized/i.test(detail);
+    const hint =
+      status === 429
+        ? "사용 한도나 요청 속도 한도에 걸렸어. 잠시 뒤 다시 하거나 xAI 콘솔에서 한도와 크레딧을 확인해 줘. ‘채팅 AI로 컷 나누기’도 쓸 수 있어."
+        : badKey
+          ? "API 키가 올바르지 않아. xAI 콘솔에서 만든 키를 다시 확인해 줘."
+          : status === 401
+            ? "키가 없거나 올바르지 않아. 키를 다시 확인해 줘."
+            : status === 402 || status === 403
+              ? "이 키로는 쓸 수 없어. xAI 콘솔에서 크레딧(잔액)이 남아 있는지, 키 권한에 이 모델이 들어 있는지 확인해 줘."
+              : status === 404
+                ? "이 모델을 쓸 수 없어. 모델 칸을 비우면 쓸 수 있는 모델을 자동으로 고를게."
+                : status === 504 || status === 524
+                  ? "Grok 답이 너무 오래 걸려서 연결이 끊겼어. 페이지 수를 줄이거나 스토리를 나눠서 다시 해 줘."
+                  : status >= 500
+                    ? "Grok 서버 오류야. 잠시 뒤 다시 시도해 줘."
+                    : "요청이 거절됐어.";
+    return new ApiError(`Grok HTTP ${status}: ${hint}${detail ? ` (${detail})` : ""}`, {
+      status,
+      provider: "Grok",
+      retryable: status === 429 || status >= 500,
+      detail: hideSecrets(detail),
+      ...(badKey || status === 401 || status === 402 || status === 403 ? { kind: "auth" } : {}),
+    });
+  }
+  /* The answer shapes are written for Gemini (OBJECT, propertyOrdering). Grok reads standard JSON Schema;
+     property order is kept by the order of the keys. */
+  function toJsonSchema(schema) {
+    if (Array.isArray(schema)) return schema.map(toJsonSchema);
+    if (!schema || typeof schema !== "object") return schema;
+    const out = {};
+    for (const [key, value] of Object.entries(schema)) {
+      if (key === "propertyOrdering") continue;
+      if (key === "type") out.type = String(value).toLowerCase();
+      else if (key === "properties") out.properties = Object.fromEntries(Object.entries(value).map(([name, inner]) => [name, toJsonSchema(inner)]));
+      else if (key === "items") out.items = toJsonSchema(value);
+      else out[key] = value;
+    }
+    if (out.type === "object") out.additionalProperties = false;
+    return out;
+  }
+  /* Same prompt pieces as Gemini: plain text, or a list of text parts and inline JPEG parts. */
+  function grokContent(prompt) {
+    if (!Array.isArray(prompt)) return String(prompt ?? "");
+    return prompt.map((part) =>
+      part?.inline_data
+        ? { type: "image_url", image_url: { url: `data:${part.inline_data.mime_type || "image/jpeg"};base64,${part.inline_data.data}`, detail: "high" } }
+        : { type: "text", text: String(part?.text ?? "") },
+    );
+  }
+  const hasPicture = (prompt) => Array.isArray(prompt) && prompt.some((part) => part?.inline_data);
+  async function grokCall(model, prompt, schema, subject = "스토리") {
+    const body = {
+      model,
+      messages: [{ role: "user", content: grokContent(prompt) }],
+      temperature: 0.4,
+      max_completion_tokens: 32768, // visible answer only; thinking does not count against it
+      response_format: schema ? { type: "json_schema", json_schema: { name: "answer", schema: toJsonSchema(schema), strict: true } } : { type: "json_object" },
+    };
+    const res = await request(
+      `${XAI_BASE}/chat/completions`,
+      { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + keys.get("grok") }, body: JSON.stringify(body) },
+      300000, // a thinking model can take minutes on a long story
+      "Grok",
+    );
+    if (!res.ok) throw grokError(res.status, await errorDetail(res));
+    const result = await res.json().catch(() => null);
+    const choice = result?.choices?.[0];
+    if (!choice) throw aiRefusal("grok", "NO_ANSWER", subject);
+    const message = choice.message || {};
+    if (typeof message.refusal === "string" && message.refusal.trim()) throw aiRefusal("grok", "BLOCKED", subject, message.refusal);
+    const finish = String(choice.finish_reason || "stop").toLowerCase();
+    if (finish === "length") throw aiRefusal("grok", "MAX_TOKENS", subject);
+    if (finish === "content_filter") throw aiRefusal("grok", "CONTENT_FILTER", subject);
+    if (finish !== "stop" && finish !== "end_turn") throw aiRefusal("grok", finish.toUpperCase(), subject);
+    const text = Array.isArray(message.content) ? message.content.map((part) => part?.text || "").join("") : String(message.content ?? "");
+    if (!text.trim()) throw aiRefusal("grok", "EMPTY", subject);
+    return readJsonAnswer(text, "grok");
+  }
+  /* Uses the saved model; if none is saved or it is gone (404), picks the best available one.
+     Pictures need a model that can see: a text-only saved model is passed over for those requests. */
+  let grokImageModel = "";
+  async function grokJson(prompt, schema, subject) {
+    if (!keys.get("grok")) throw new ApiError("Grok API 키를 ‘API 연결’에 먼저 넣어 줘.", { provider: "Grok" });
+    const needPicture = hasPicture(prompt),
+      saved = keys.get("grokModel");
+    let tried = "";
+    if (saved) {
+      let canSee = true;
+      if (needPicture) {
+        const listed = await grokModels().catch(() => null);
+        canSee = listed?.find((m) => m.names.includes(saved))?.image !== false;
+      }
+      if (canSee) {
+        try {
+          return { data: await grokCall(saved, prompt, schema, subject), model: saved };
+        } catch (e) {
+          if (e.status !== 404) throw e;
+          tried = saved;
+        }
+      }
+    }
+    if (needPicture && grokImageModel && grokImageModel !== tried) {
+      try {
+        return { data: await grokCall(grokImageModel, prompt, schema, subject), model: grokImageModel };
+      } catch (e) {
+        if (e.status !== 404) throw e;
+        grokImageModel = "";
+      }
+    }
+    // A fresh list when the saved model just vanished (404); otherwise this visit's list will do.
+    const available = (await grokModels(!!tried)).filter((m) => !m.names.includes(tried) && (!needPicture || m.image !== false));
+    // For pictures, models the list says can see come before models it says nothing about.
+    if (needPicture) available.sort((a, b) => (b.image === true) - (a.image === true) || rankGrokModel(b.id) - rankGrokModel(a.id));
+    if (!available.length)
+      throw new ApiError(
+        needPicture ? "이 키로 쓸 수 있는 Grok 모델 중에 그림을 볼 수 있는 모델이 없어. ‘이 페이지 자동 배치’를 써 줘." : "이 키로 쓸 수 있는 Grok 모델을 찾지 못했어.",
+        { provider: "Grok" },
+      );
+    const model = available[0].id;
+    const data = await grokCall(model, prompt, schema, subject);
+    if (needPicture) grokImageModel = model;
+    else keys.set({ grokModel: model }, !!readStored().grok);
+    return { data, model };
+  }
+  /* One door for the story AI: the chosen planner, unless the caller names one. */
+  function aiJson(prompt, schema, subject, ai = plannerId()) {
+    return ai === "grok" ? grokJson(prompt, schema, subject) : geminiJson(prompt, schema, subject);
+  }
+
   /* An answer with no panels at all is usually a quiet refusal (the schema leaves no room for words),
      sometimes a glitch, like a broken or stopped answer: try once more, then say so plainly.
-     If Gemini rejects the answer schema itself (HTTP 400), the same request goes out once more without
-     a schema, with the answer shape written into the prompt instead. */
+     If the AI rejects the answer schema itself (HTTP 400/422, not a key problem), the same request goes
+     out once more without a schema, with the answer shape written into the prompt instead. Both AIs get
+     the same planner prompt. */
   const RETRY_KINDS = ["empty", "broken", "stopped", "recitation"];
-  let planSchemaRefused = false;
-  async function planWithGemini({ story, pages, minCuts, maxCuts, direction, globals, sfxLang, fillBlank }) {
+  const schemaRefused = { gemini: false, grok: false };
+  const refusesSchema = (e) => (e.status === 400 || e.status === 422) && e.kind !== "auth" && !/API key/i.test(e.message);
+  async function planWithAI({ story, pages, minCuts, maxCuts, direction, globals, sfxLang, fillBlank, ai = plannerId() }) {
+    const who = AI_NAMES[ai] || AI_NAMES.gemini;
     const withSchema = storyboardPrompt(story, pages, minCuts, maxCuts, direction, globals, { sfxLang }),
       withoutSchema = chatPlanPrompt(story, pages, minCuts, maxCuts, direction, globals, { sfxLang });
     for (let attempt = 1; ; attempt++) {
       try {
-        const { data, model } = planSchemaRefused ? await geminiJson(withoutSchema, null, "스토리") : await geminiJson(withSchema, PLAN_SCHEMA, "스토리");
-        return { ...validatePlan(data, { pages, cast: globals?.cast, fillBlank }), model };
+        const { data, model } = schemaRefused[who.id] ? await aiJson(withoutSchema, null, "스토리", who.id) : await aiJson(withSchema, PLAN_SCHEMA, "스토리", who.id);
+        return { ...validatePlan(data, { pages, cast: globals?.cast, fillBlank }), model, planner: who.id };
       } catch (e) {
-        if (e.status === 400 && !planSchemaRefused && !/API key/i.test(e.message)) {
-          planSchemaRefused = true;
+        if (refusesSchema(e) && !schemaRefused[who.id]) {
+          schemaRefused[who.id] = true;
           attempt--;
           continue;
         }
         if (RETRY_KINDS.includes(e.kind) && attempt < 2) continue;
         if (e.kind === "empty")
           throw new ApiError(
-            "Gemini가 두 번 다 컷이 하나도 없는 빈 답을 보냈어. 스토리 내용 때문에 거절했을 수 있어. 성적인 장면처럼 Gemini가 다루지 않는 부분이 있으면 빼고 다시 해 줘. 그런 장면이 없다면 잠시 뒤 다시 시도해 줘. 기존 작업은 그대로야.",
-            { provider: "Gemini", kind: "empty" },
+            `${who.i} 두 번 다 컷이 하나도 없는 빈 답을 보냈어. 스토리 내용 때문에 거절했을 수 있어. 성적인 장면처럼 ${who.i} 다루지 않는 부분이 있으면 빼고 다시 해 줘. 그런 장면이 없다면 잠시 뒤 다시 시도해 줘. 기존 작업은 그대로야.`,
+            { provider: who.name, kind: "empty" },
           );
         throw e;
       }
@@ -878,12 +1112,13 @@ ${story}
     return reconcileCast(existing, proposed, options).cast;
   }
   /* Reads the story and proposes the cast with fixed looks. Existing entries keep their id, name and look. */
-  async function castWithGemini({ story, globals, fillBlank }) {
-    const { data, model } = await geminiJson(castPrompt(story, globals), null, "스토리");
+  async function castWithAI({ story, globals, fillBlank, ai = plannerId() }) {
+    const who = AI_NAMES[ai] || AI_NAMES.gemini;
+    const { data, model } = await aiJson(castPrompt(story, globals), null, "스토리", who.id);
     const proposed = normalizeCast(Array.isArray(data) ? data : data?.cast);
-    if (!proposed.length) throw new ApiError("Gemini가 등장인물을 하나도 적지 않았어. 스토리 내용 때문에 거절했을 수 있어. 직접 추가하거나 다시 시도해 줘.", { provider: "Gemini", kind: "empty" });
+    if (!proposed.length) throw new ApiError(`${who.i} 등장인물을 하나도 적지 않았어. 스토리 내용 때문에 거절했을 수 있어. 직접 추가하거나 다시 시도해 줘.`, { provider: who.name, kind: "empty" });
     const result = reconcileCast(globals?.cast, proposed, { fillBlank });
-    return { cast: result.cast, notes: result.notes, model };
+    return { cast: result.cast, notes: result.notes, model, planner: who.id };
   }
   /* Lettering placement by looking at the finished pictures. One request per page:
      panels = [{ panel, jpeg (base64), items: [{ item, kind, text, speaker, w, h }] }]. */
@@ -917,12 +1152,12 @@ background: "dark" if the picture under the item is dark, otherwise "light" (dec
 Return ONLY JSON matching the schema, with one entry per panel and one per item.
 ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`;
   }
-  async function placeTexts({ panels, direction, globals }) {
+  async function placeTexts({ panels, direction, globals, ai = plannerId() }) {
     const usable = (panels || []).filter((p) => p.jpeg && p.items?.length);
     if (!usable.length) return { panels: [] };
     const parts = [{ text: placementPrompt(usable, direction, globals) }];
     for (const p of usable) parts.push({ text: `Panel ${p.panel} picture:` }, { inline_data: { mime_type: "image/jpeg", data: p.jpeg } });
-    const { data, model } = await geminiJson(parts, PLACE_SCHEMA, "컷 그림");
+    const { data, model } = await aiJson(parts, PLACE_SCHEMA, "컷 그림", ai);
     const unit = (v, fallback) => (Number.isFinite(Number(v)) ? Math.max(0, Math.min(1, Number(v))) : fallback);
     const out = [];
     for (const entry of Array.isArray(data?.panels) ? data.panels : []) {
@@ -1440,6 +1675,18 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     const data = await geminiCall(model, 'Reply with the JSON object {"ok":true} and nothing else.', null, "진단 요청");
     return { ok: data?.ok === true || !!data, model, models: models.slice(0, 8) };
   }
+  /* Lists the models, then sends one tiny request. Also says whether the model can look at pictures
+     (needed for placing balloons by the picture). */
+  async function checkGrok() {
+    const models = await grokModels(true);
+    if (!models.length) throw new ApiError("이 키로 쓸 수 있는 Grok 모델이 없어.", { provider: "Grok" });
+    const saved = keys.get("grokModel"),
+      entry = (saved && models.find((m) => m.names.includes(saved))) || models[0],
+      model = saved && entry.names.includes(saved) ? saved : entry.id;
+    const data = await grokCall(model, 'Reply with the JSON object {"ok":true} and nothing else.', null, "진단 요청");
+    const seeing = models.find((m) => m.image === true);
+    return { ok: data?.ok === true || !!data, model, models: models.slice(0, 8).map((m) => m.id), image: entry.image, imageModel: entry.image === false ? seeing?.id || "" : model };
+  }
 
   return {
     MODELS,
@@ -1456,8 +1703,16 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     validatePlan,
     rankGeminiModel,
     listGeminiModels,
-    planWithGemini,
-    castWithGemini,
+    rankGrokModel,
+    listGrokModels,
+    toJsonSchema,
+    planner,
+    AI_NAMES,
+    planWithAI,
+    castWithAI,
+    // older names, kept so nothing that calls them breaks
+    planWithGemini: planWithAI,
+    castWithGemini: castWithAI,
     castPrompt,
     mergeCast,
     normalizeCast,
@@ -1486,5 +1741,6 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     generateImage,
     checkNovelAI,
     checkGemini,
+    checkGrok,
   };
 });

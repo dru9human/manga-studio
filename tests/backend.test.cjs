@@ -22,7 +22,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   // ---- keys: stay on the device, can be session-only, can be wiped
   let store = memoryStorage();
   B.configure({ storage: store, reset: true });
-  eq(B.keys.status(), { gemini: false, novelai: false, model: "" }, "empty at first");
+  eq(B.keys.status(), { gemini: false, novelai: false, model: "", grok: false, grokModel: "", planner: "gemini" }, "empty at first");
   B.keys.set({ gemini: " g-key ", novelai: "Bearer n-token", geminiModel: "" });
   eq([B.keys.get("gemini"), B.keys.get("novelai")], ["g-key", "n-token"], "trimmed, Bearer prefix removed");
   ok(store.getItem("manga-studio-keys-v1").includes("n-token"), "remembered when asked");
@@ -306,5 +306,152 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   script = [response(200, { candidates: [{ finishReason: "IMAGE_SAFETY" }] })];
   e = await B.placeTexts({ panels: [{ panel: 1, jpeg: "QUJD", items: [{ item: 1, kind: "speech", text: "x", speaker: 1 }] }] }).catch((x) => x);
   ok(/컷 그림 내용 때문에/.test(e.message), "a refused picture says it was the picture");
-  console.log(`PASS: ${checks} backend assertions (prompts, parsing, NovelAI request, ZIP, keys, errors).`);
+
+  // ---- Grok (xAI): same three jobs, chosen in API 연결
+  const grokAnswer = (obj, extra = {}) => response(200, { choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "```json\n" + JSON.stringify(obj) + "\n```", refusal: null, ...extra } }] });
+  const grokList = (models) => response(200, { models });
+  B.configure({ storage: memoryStorage(), reset: true });
+  B.keys.set({ grok: "Bearer xai-secret-789" });
+  eq([B.keys.get("grok"), B.keys.status().grok, B.keys.status().planner, B.planner().name, B.planner().ready], ["xai-secret-789", true, "grok", "Grok", true], "a Grok key alone makes Grok the story AI; the Bearer prefix is dropped");
+  B.keys.set({ gemini: "g-secret-456" });
+  eq(B.keys.status().planner, "gemini", "with both keys and no choice, Gemini stays the default as before");
+  B.keys.set({ planner: "grok" });
+  eq([B.keys.status().planner, B.planner().i, B.AI_NAMES.gemini.i, B.AI_NAMES.grok.ro], ["grok", "Grok이", "Gemini가", "Grok으로"], "the saved choice wins; Korean particles fit each name");
+  assert.throws(() => B.keys.set({ planner: "claude" }), /Gemini나 Grok/); checks++;
+  assert.throws(() => B.keys.set({ grokModel: "grok 4!" }), /Grok 모델 이름/); checks++;
+  const grokRanked = ["grok-4-1-fast-non-reasoning", "grok-code-fast-1", "grok-3-mini", "grok-420-reasoning", "grok-imagine-image", "grok-4.3-latest", "grok-5-beta", "grok-4-0709", "grok-4.7", "grok-2-vision-1212", "grok-4-1-fast-reasoning"].sort((a, b) => B.rankGrokModel(b) - B.rankGrokModel(a));
+  eq(grokRanked.slice(0, 8), ["grok-4.7", "grok-4.3-latest", "grok-420-reasoning", "grok-4-1-fast-reasoning", "grok-4-1-fast-non-reasoning", "grok-4-0709", "grok-3-mini", "grok-5-beta"], "newest general model first; 420 reads as 4.20; dated, fast, mini and beta later");
+  ok(["grok-code-fast-1", "grok-imagine-image", "grok-2-vision-1212", "latest"].every((m) => B.rankGrokModel(m) < -5000), "coding, picture-making and old vision models are never picked");
+  const xaiModels = [
+    { id: "latest", aliases: ["grok-4.3-latest"], input_modalities: ["text", "image"], output_modalities: ["text"] },
+    { id: "grok-420-reasoning", aliases: [], input_modalities: ["text"], output_modalities: ["text"] },
+    { id: "grok-imagine-image", aliases: [], input_modalities: ["text"], output_modalities: ["image"] },
+  ];
+  calls.length = 0;
+  script = [grokList(xaiModels)];
+  eq(await B.listGrokModels(), [{ id: "grok-4.3-latest", names: ["latest", "grok-4.3-latest"], image: true }, { id: "grok-420-reasoning", names: ["grok-420-reasoning"], image: false }], "the model list: best name per model, whether it can see pictures");
+  eq([calls[0].url, calls[0].options.headers.Authorization], ["https://api.x.ai/v1/language-models", "Bearer xai-secret-789"], "listed with the key in the Authorization header");
+  calls.length = 0;
+  script = [response(404, { error: "not found" }), response(200, { object: "list", data: [{ id: "grok-4.7" }, { id: "grok-imagine-image" }] })];
+  eq(await B.listGrokModels(), [{ id: "grok-4.7", names: ["grok-4.7"], image: null }], "falls back to /v1/models when the detailed list is missing");
+  eq(calls[1].url, "https://api.x.ai/v1/models", "fallback address");
+
+  // planning: auto model choice, the same planner prompt, the schema in standard JSON Schema
+  B.configure({ reset: true });
+  B.keys.set({ grok: "xai-secret-789", planner: "grok" });
+  calls.length = 0;
+  script = [grokList(xaiModels), grokAnswer({ cast: [{ id: 1, name: "피즈", kind: "character", look: "blue yordle", outfit: "" }], scenes: [{ id: 1, name: "부두", tags: "pier" }], pages: [{ panels: [{ summary: "Grok 컷", scene: 1, actors: [{ id: 1, tags: "fishing", states: [], side: "auto" }] }] }] })];
+  r = await B.planWithAI({ story: "피즈가 낚시한다", pages: 1, minCuts: 1, maxCuts: 2, direction: "rtl", globals: {} });
+  eq([r.planner, r.model, r.pages[0].panels[0].summary, r.cast[0].name, B.keys.get("grokModel")], ["grok", "grok-4.3-latest", "Grok 컷", "피즈", "grok-4.3-latest"], "Grok splits the story; the best model is picked and remembered");
+  const grokBody = JSON.parse(calls[1].options.body), grokSchema = JSON.stringify(grokBody.response_format);
+  ok(calls[1].url === "https://api.x.ai/v1/chat/completions" && calls[1].options.headers.Authorization === "Bearer xai-secret-789" && !calls[1].url.includes("xai-secret"), "the request goes to xAI with the key in a header, never in the URL");
+  ok(grokBody.model === "grok-4.3-latest" && grokBody.messages.length === 1 && grokBody.messages[0].role === "user" && grokBody.messages[0].content === B.storyboardPrompt("피즈가 낚시한다", 1, 1, 2, "rtl", {}, {}), "exactly the same planner prompt as Gemini gets");
+  ok(/^You are a storyboard planner for a general-audience manga editor\./.test(grokBody.messages[0].content), "the general-audience standard is unchanged");
+  ok(grokBody.response_format.type === "json_schema" && grokBody.response_format.json_schema.strict === true && grokBody.response_format.json_schema.name === "answer", "structured answer (json_schema, strict)");
+  ok(!/propertyOrdering|"OBJECT"|"STRING"|"INTEGER"|"ARRAY"/.test(grokSchema) && grokBody.response_format.json_schema.schema.type === "object" && grokBody.response_format.json_schema.schema.additionalProperties === false, "Gemini-only schema words are translated to JSON Schema");
+  eq(Object.keys(grokBody.response_format.json_schema.schema.properties), ["cast", "scenes", "pages"], "cast and scenes still come before pages");
+  const panelSchema = grokBody.response_format.json_schema.schema.properties.pages.items.properties.panels.items;
+  ok(panelSchema.additionalProperties === false && panelSchema.properties.actors.items.properties.states.items.properties.status.enum.join() === "start,keep,change,end" && panelSchema.required.includes("actors"), "nested objects are closed and keep their enums and required lists");
+  ok(grokBody.max_completion_tokens === 32768 && !("max_tokens" in grokBody) && grokBody.temperature === 0.4 && !("stop" in grokBody) && !("presence_penalty" in grokBody), "only parameters thinking models accept");
+  eq(B.toJsonSchema({ type: "OBJECT", properties: { a: { type: "ARRAY", items: { type: "STRING", enum: ["x"] } } }, required: ["a"], propertyOrdering: ["a"] }), { type: "object", properties: { a: { type: "array", items: { type: "string", enum: ["x"] } } }, required: ["a"], additionalProperties: false }, "schema translation");
+  ok(B.planWithGemini === B.planWithAI && B.castWithGemini === B.castWithAI, "the older function names still work");
+
+  // Grok errors, in words, with the key hidden
+  for (const [status, body, words, kind, retryable] of [
+    [400, { code: "invalid-argument", error: "Incorrect API key provided: xai-secret-789. You can obtain an API key from https://console.x.ai." }, /API 키가 올바르지 않아/, "auth", false],
+    [401, { code: "unauthenticated:no-credentials", error: "No credentials presented." }, /API 키가 올바르지 않아/, "auth", false],
+    [403, { code: "permission-denied", error: "Your team does not have any credits." }, /크레딧/, "auth", false],
+    [429, { error: "Rate limit reached" }, /한도/, undefined, true],
+    [503, { error: "Service unavailable" }, /서버 오류/, undefined, true],
+    [524, "<html>timeout</html>", /너무 오래/, undefined, true],
+  ]) {
+    calls.length = 0;
+    script = [response(status, body)];
+    e = await B.planWithAI({ story: "s", pages: 1, minCuts: 1, maxCuts: 2, globals: {} }).catch((x) => x);
+    ok(words.test(e.message) && e.status === status && e.kind === kind && e.retryable === retryable && e.provider === "Grok" && calls.length === 1, `Grok HTTP ${status} → ${e.message}`);
+    ok(!e.message.includes("xai-secret-789"), "the Grok key never appears in an error message");
+  }
+  const grokOnce = () => B.planWithAI({ story: "s", pages: 2, minCuts: 1, maxCuts: 2, globals: {} }).catch((x) => x);
+  for (const [body, words, kind, tries] of [
+    [{ choices: [{ finish_reason: "length", message: { content: '{"pa' } }] }, /Grok 답이 너무 길어서/, "truncated", 1],
+    [{ choices: [{ finish_reason: "stop", message: { content: null, refusal: "I can't help with that story." } }] }, /Grok이 스토리 내용 때문에 답을 거절했어 \(BLOCKED: I can't help with that story\.\)/, "blocked", 1],
+    [{ choices: [{ finish_reason: "content_filter", message: { content: "" } }] }, /거절했어 \(CONTENT_FILTER\)/, "blocked", 1],
+    [{ choices: [] }, /Grok이 답을 끝까지 쓰지 못하고 멈췄어 \(NO_ANSWER\)/, "stopped", 2],
+    [{ choices: [{ finish_reason: "stop", message: { content: "  " } }] }, /멈췄어 \(EMPTY\)/, "stopped", 2],
+    [{ choices: [{ finish_reason: "stop", message: { content: "sorry, no" } }] }, /Grok 답이 JSON 형식이 아니라서/, "broken", 2],
+  ]) {
+    calls.length = 0;
+    script = Array.from({ length: tries }, () => response(200, body));
+    e = await grokOnce();
+    ok(words.test(e.message) && e.kind === kind && calls.length === tries, `Grok answer ${JSON.stringify(body).slice(0, 70)} → ${e.message} (${calls.length} calls)`);
+  }
+  calls.length = 0;
+  script = [grokAnswer({ cast: [], scenes: [], pages: [{ panels: [] }] }), grokAnswer({ cast: [], scenes: [], pages: [] })];
+  e = await grokOnce();
+  ok(calls.length === 2 && e.kind === "empty" && /^Grok이 두 번 다/.test(e.message) && /Grok이 다루지 않는/.test(e.message) && /기존 작업은 그대로/.test(e.message), `two empty Grok answers are explained: ${e.message}`);
+
+  // a refused schema falls back to a plain JSON request, for Grok only
+  calls.length = 0;
+  script = [response(400, { code: "invalid-argument", error: "Invalid request content: response_format schema is too complex." }), grokAnswer({ cast: [], scenes: [], pages: [{ panels: [{ summary: "스키마 없이 Grok" }] }] }), grokAnswer(plan)];
+  r = await B.planWithAI({ story: "s", pages: 1, minCuts: 1, maxCuts: 2, globals: {} });
+  const grokBodies = calls.map((c) => JSON.parse(c.options.body));
+  eq([calls.length, grokBodies[0].response_format.type, grokBodies[1].response_format.type, grokBodies[1].messages[0].content.includes("Output format: reply with ONE JSON code block"), r.pages[0].panels[0].summary], [2, "json_schema", "json_object", true, "스키마 없이 Grok"], "a schema Grok refuses is replaced by the written answer shape");
+  await B.planWithAI({ story: "s", pages: 1, minCuts: 1, maxCuts: 2, globals: {} });
+  ok(JSON.parse(calls[2].options.body).response_format.type === "json_object", "and remembered for this visit");
+  calls.length = 0;
+  script = [answer(plan)];
+  B.keys.set({ gemini: "g-secret-456", geminiModel: "gemini-3.6-flash" });
+  await B.planWithAI({ story: "s", pages: 1, minCuts: 1, maxCuts: 2, globals: {}, ai: "gemini" });
+  ok(calls[0].url.includes("generativelanguage.googleapis.com") && "responseSchema" in JSON.parse(calls[0].options.body).generationConfig, "Gemini keeps its own schema setting, and can still be named directly");
+
+  // a saved model that is gone is replaced
+  B.configure({ reset: true });
+  B.keys.set({ grok: "xai-secret-789", planner: "grok", grokModel: "grok-9-gone" });
+  calls.length = 0;
+  script = [response(404, { code: "not-found", error: "The model grok-9-gone does not exist or your team does not have access to it." }), grokList(xaiModels), grokAnswer(plan)];
+  r = await B.planWithAI({ story: "s", pages: 1, minCuts: 1, maxCuts: 2, globals: {} });
+  eq([calls.length, r.model, B.keys.get("grokModel"), JSON.parse(calls[2].options.body).model], [3, "grok-4.3-latest", "grok-4.3-latest", "grok-4.3-latest"], "a missing Grok model is replaced by the best available one and remembered");
+
+  // cast from the story with Grok
+  calls.length = 0;
+  script = [grokAnswer({ cast: [{ id: 1, name: "Fizz", kind: "character", look: "small blue yordle" }, { id: 2, name: "문어 괴물", kind: "character", look: "giant octopus, red skin" }] })];
+  r = await B.castWithAI({ story: "피즈가 문어를 낚는다", globals: { cast: [{ id: 1, name: "피즈", look: "male, solo male" }] } });
+  const castBody = JSON.parse(calls[0].options.body);
+  eq([r.planner, r.cast.map((c) => [c.id, c.name, c.look])], ["grok", [[1, "피즈", "male, solo male"], [2, "문어 괴물", "giant octopus, red skin"]]], "Grok's cast is merged the same way; the user's entry stays");
+  ok(castBody.response_format.type === "json_object" && castBody.messages[0].content === B.castPrompt("피즈가 문어를 낚는다", { cast: [{ id: 1, name: "피즈", look: "male, solo male" }] }), "the same cast prompt, as a JSON object answer");
+  script = [grokAnswer({ cast: [] })];
+  ok(/^Grok이 등장인물을 하나도/.test((await B.castWithAI({ story: "s", globals: {} }).catch((x) => x)).message), "an empty Grok cast answer is explained");
+
+  // placement by picture: a text-only saved model is passed over for a model that can see
+  B.configure({ reset: true });
+  B.keys.set({ grok: "xai-secret-789", planner: "grok", grokModel: "grok-420-reasoning" });
+  calls.length = 0;
+  script = [grokList(xaiModels), grokAnswer({ panels: [{ panel: 2, items: [{ item: 1, x: 0.2, y: 0.15, tailX: 0.5, tailY: 0.5, rotation: 0, background: "light" }] }] })];
+  const grokPlaced = await B.placeTexts({ direction: "rtl", globals: {}, panels: [{ panel: 2, jpeg: "QUJD", items: [{ item: 1, kind: "speech", text: "안녕", speaker: 1, w: 0.2, h: 0.2 }] }] });
+  const placeBody = JSON.parse(calls[1].options.body), parts = placeBody.messages[0].content;
+  eq(grokPlaced.panels[0].items[0].x, 0.2, "Grok's placements are read the same way");
+  ok(placeBody.model === "grok-4.3-latest" && B.keys.get("grokModel") === "grok-420-reasoning", "a model that can see is used for the pictures; the saved planner model stays");
+  ok(parts.length === 3 && parts[0].type === "text" && parts[0].text === B.placementPrompt([{ panel: 2, jpeg: "QUJD", items: [{ item: 1, kind: "speech", text: "안녕", speaker: 1, w: 0.2, h: 0.2 }] }], "rtl", {}) && parts[1].text === "Panel 2 picture:" && parts[2].type === "image_url" && parts[2].image_url.url === "data:image/jpeg;base64,QUJD", "pictures go as image parts with the same prompt");
+  ok(placeBody.response_format.type === "json_schema" && placeBody.response_format.json_schema.schema.properties.panels.items.properties.items.items.properties.background.enum.join() === "dark,light", "placement answer shape");
+  calls.length = 0;
+  script = [grokAnswer({ panels: [] })];
+  await B.placeTexts({ direction: "rtl", globals: {}, panels: [{ panel: 1, jpeg: "QUJD", items: [{ item: 1, kind: "speech", text: "x", speaker: 1 }] }] });
+  ok(calls.length === 1 && JSON.parse(calls[0].options.body).model === "grok-4.3-latest", "the model that could see is reused without listing again");
+  B.configure({ reset: true });
+  B.keys.set({ grok: "xai-secret-789", planner: "grok", grokModel: "grok-420-reasoning" });
+  script = [grokList([xaiModels[1]])];
+  e = await B.placeTexts({ panels: [{ panel: 1, jpeg: "QUJD", items: [{ item: 1, kind: "speech", text: "x", speaker: 1 }] }] }).catch((x) => x);
+  ok(/그림을 볼 수 있는 모델이 없어/.test(e.message) && /자동 배치/.test(e.message), "no model that can see is said plainly");
+
+  // connection check
+  B.configure({ reset: true });
+  B.keys.set({ grok: "xai-secret-789", planner: "grok", grokModel: "grok-420-reasoning" });
+  calls.length = 0;
+  script = [grokList(xaiModels), grokAnswer({ ok: true })];
+  r = await B.checkGrok();
+  eq([r.ok, r.model, r.image, r.imageModel, r.models], [true, "grok-420-reasoning", false, "grok-4.3-latest", ["grok-4.3-latest", "grok-420-reasoning"]], "diagnosis names the model and the one used for pictures");
+  ok(JSON.parse(calls[1].options.body).response_format.type === "json_object", "the check is one tiny JSON request");
+  B.keys.clear();
+  eq([B.keys.get("grok"), B.keys.status().planner], ["", "gemini"], "clearing the keys wipes the Grok key and the choice");
+  console.log(`PASS: ${checks} backend assertions (prompts, parsing, NovelAI request, ZIP, keys, errors, Grok).`);
 })().catch((e) => { console.error(e); process.exit(1); });
