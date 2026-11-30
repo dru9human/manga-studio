@@ -1700,15 +1700,60 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
   const NOVELAI_TEXT_BASE = "https://text.novelai.net/oa/v1";
   const WRITER_MODEL = "glm-4-6";
   let writerModel = WRITER_MODEL;
-  /* Strip what is not the answer: a thinking block, and a code fence around the text. */
+  /* Separate GLM's thinking from its answer: closed <think> blocks, a closing tag whose opening tag was
+     in the prompt, and an opening tag that never closed (the length ran out while it was thinking). */
+  function splitThinking(raw) {
+    let answer = String(raw ?? ""),
+      thinking = "";
+    answer = answer.replace(/<think>([\s\S]*?)<\/think>/gi, (_, t) => ((thinking += t), ""));
+    const close = answer.search(/<\/think>/i);
+    if (close >= 0) (thinking += answer.slice(0, close)), (answer = answer.slice(close + 8));
+    const open = answer.search(/<think>/i);
+    if (open >= 0) (thinking += answer.slice(open + 7)), (answer = answer.slice(0, open));
+    return { answer, thinking };
+  }
+  /* The answer alone: no thinking, no code fence around it. */
   function writerText(raw) {
-    let text = String(raw ?? "")
-      .replace(/<think>[\s\S]*?<\/think>/gi, "")
-      .replace(/^[\s\S]*?<\/think>/i, "")
-      .trim();
+    let text = splitThinking(raw).answer.trim();
     const fenced = text.match(/^```[a-z]*\n([\s\S]*?)\n```$/i);
     if (fenced) text = fenced[1].trim();
     return text;
+  }
+  /* Read the reply however it comes: OpenAI JSON (text or a list of parts), thinking kept apart
+     (reasoning_content), or an event stream. Also notes its shape, for an error message that can be acted on. */
+  async function readChat(res) {
+    const raw = await res.text().catch(() => ""),
+      out = { content: "", reasoning: "", finish: "", kind: raw.trim() ? "text" : "empty", type: String(res.headers?.get?.("content-type") || "").split(";")[0], size: raw.length };
+    const str = (v) =>
+      typeof v === "string" ? v : Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : typeof x?.text === "string" ? x.text : "")).join("") : "";
+    const take = (choice) => {
+      if (!choice || typeof choice !== "object") return;
+      const m = choice.message || choice.delta || {};
+      out.content += str(m.content) || str(choice.text);
+      out.reasoning += str(m.reasoning_content) || str(m.reasoning);
+      if (choice.finish_reason) out.finish = String(choice.finish_reason);
+    };
+    let data = null;
+    try {
+      data = JSON.parse(raw);
+    } catch {}
+    if (data && typeof data === "object") {
+      out.kind = "json";
+      take(Array.isArray(data.choices) ? data.choices[0] : null);
+      if (!out.content && typeof data.output === "string") out.content = data.output;
+    } else if (/^data:/m.test(raw)) {
+      out.kind = "stream";
+      for (const line of raw.split(/\r?\n/)) {
+        const m = line.match(/^data:\s?(.*)$/);
+        if (!m || !m[1].trim() || m[1].trim() === "[DONE]") continue;
+        try {
+          const chunk = JSON.parse(m[1]);
+          take(Array.isArray(chunk?.choices) ? chunk.choices[0] : null);
+        } catch {}
+      }
+    }
+    out.thinking = splitThinking(out.content).thinking; // thinking written into the text itself, between tags
+    return out;
   }
   async function novelaiTextModels() {
     const token = keys.get("novelai");
@@ -1731,10 +1776,18 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
   async function novelaiChat(messages, { maxTokens = 2048, temperature = 0.8 } = {}) {
     const token = keys.get("novelai");
     if (!token) throw new ApiError("NovelAI 토큰을 ‘API 연결’에 먼저 넣어 줘. 소설 쓰기도 그 토큰을 써.", { provider: "NovelAI" });
+    // GLM's own switch for answering without thinking: its chat template adds /nothink to the last user
+    // message when enable_thinking is false. Written here too, it works even if the flag is not passed on.
+    const last = messages.length - 1,
+      quiet = messages.map((m, i) => (i === last && m.role === "user" && !/\/nothink\s*$/.test(m.content) ? { ...m, content: `${m.content}\n/nothink` } : m));
     const send = (model) =>
       request(
         `${NOVELAI_TEXT_BASE}/chat/completions`,
-        { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature, enable_thinking: false }) },
+        {
+          method: "POST",
+          headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          body: JSON.stringify({ model, messages: quiet, max_tokens: maxTokens, temperature, enable_thinking: false, stream: false }),
+        },
         180000,
         "NovelAI",
       );
@@ -1749,11 +1802,23 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
       res = await send(writerModel);
     }
     if (!res.ok) throw writerError(res.status, await errorDetail(res));
-    const data = await res.json().catch(() => null);
-    const choice = data?.choices?.[0];
-    const text = writerText(choice?.message?.content ?? choice?.text ?? "");
-    if (!text) throw new ApiError("NovelAI가 빈 글을 보냈어. 잠시 뒤 다시 해 줘.", { provider: "NovelAI", kind: "empty", retryable: true });
-    return { text, model: writerModel, cut: choice?.finish_reason === "length" };
+    const reply = await readChat(res);
+    let text = writerText(reply.content);
+    // Some servers file the whole answer under the separate thinking field when the model did not think
+    // (no tags to tell them apart): then that is the answer.
+    if (!text && reply.reasoning.trim() && reply.finish !== "length") text = writerText(reply.reasoning);
+    if (!text) {
+      const thought = reply.reasoning.length + reply.thinking.length;
+      const why =
+        reply.finish === "length" && thought
+          ? "모델이 생각하는 데 한 번에 쓸 수 있는 길이를 다 써서 본문까지 못 갔어."
+          : reply.kind === "json" || reply.kind === "stream"
+            ? "답은 왔는데 본문 칸이 비어 있었어."
+            : "답을 글로 읽지 못했어.";
+      const seen = `확인용: ${reply.kind}${reply.type ? ` · ${reply.type}` : ""} · 끝난 이유 ${reply.finish || "없음"} · 본문 칸 ${reply.content.length}자 · 생각 ${thought}자 · ${reply.size}바이트 · ${writerModel}`;
+      throw new ApiError(`NovelAI가 빈 글을 보냈어. ${why} (${seen})`, { provider: "NovelAI", kind: "empty", retryable: true });
+    }
+    return { text, model: writerModel, cut: reply.finish === "length" };
   }
   const WRITER_RULES = `너는 일반 독자용 만화의 원작을 쓰는 작가야. 한국어로 써.
 만화로 그리기 좋게 써: 장면마다 장소와 시간, 나오는 인물, 옷차림, 눈에 보이는 행동, 짧은 대사가 분명하게 드러나야 해.
@@ -1879,6 +1944,7 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     decodeImageResponse,
     generateImage,
     writePlot,
+    readChat,
     revisePlot,
     writeScene,
     plotScenes,

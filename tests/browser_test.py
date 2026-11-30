@@ -192,8 +192,12 @@ class Mocks:
         if req.method == "GET":
             return route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps({"object": "list", "data": [{"id": "glm-4-6"}, {"id": "glm-4-5"}]}))
         forced = self.writer_script.pop(0) if self.writer_script else None
-        if forced:
+        if isinstance(forced, int):
             return route.fulfill(status=forced, headers=cors, content_type="application/json", body=json.dumps({"statusCode": forced, "message": "simulated"}))
+        if isinstance(forced, dict):  # a reply of a given shape, e.g. thinking that used up the length
+            message = {k: v for k, v in forced.items() if k != "finish"}
+            reply = {"id": "w", "object": "chat.completion", "model": body["model"], "choices": [{"index": 0, "finish_reason": forced.get("finish", "stop"), "message": {"role": "assistant", **message}}]}
+            return route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps(reply, ensure_ascii=False))
         prompt = body["messages"][-1]["content"]
         part = re.search(r"이번에 쓸 부분 \((\d+)/(\d+)\)", prompt)
         if part:
@@ -1045,7 +1049,8 @@ def run_desktop(browser, url, mocks):
     page.wait_for_selector("#busy-status", state="hidden")
     req = mocks.writer[-1]
     ok(req["url"] == "https://text.novelai.net/oa/v1/chat/completions" and req["auth"] == "Bearer " + NOVELAI_TOKEN and NOVELAI_TOKEN not in req["url"], "the plot is asked of NovelAI's text API, the token in the header only")
-    ok(req["body"]["model"] == "glm-4-6" and req["body"]["enable_thinking"] is False and req["body"]["max_tokens"] == 2048, "GLM-4.6 without thinking, with the longest answer NovelAI allows")
+    ok(req["body"]["model"] == "glm-4-6" and req["body"]["enable_thinking"] is False and req["body"]["stream"] is False and req["body"]["max_tokens"] == 2048
+       and req["body"]["messages"][-1]["content"].endswith("\n/nothink"), "GLM-4.6 without thinking (flag and /nothink), not streamed, with the longest answer NovelAI allows")
     ok("일반 독자용" in req["body"]["messages"][0]["content"] and "피즈가 거대한 문어" in req["body"]["messages"][1]["content"] and "이름을 그대로 써): 피즈, 문어" in req["body"]["messages"][1]["content"], "general-audience rules, the idea and the project's cast go out")
     ok(page.inner_text("#plot-version") == "1/1번째 버전" and page.inner_text("#writer-status") == "쓰는 모델: glm-4-6", f"version 1 of the plot: {page.inner_text('#plot-version')} / {page.inner_text('#writer-status')}")
     page.fill("#plot-notes", "2번에서 문어가 먼저 장난치게")
@@ -1108,6 +1113,15 @@ def run_desktop(browser, url, mocks):
     ok(page.input_value("#story-output").count("본문.") == 1, "and adds no empty undo step")
     page.click("#redo")
     ok(page.input_value("#story-output") == novel, "redo after it still works")
+    # a reply that is all thinking: explained under the writer, and it stays there; nothing changes
+    mocks.writer_script = [{"content": "", "reasoning_content": "Let me think about the scenes first. The boy...", "finish": "length"}]
+    page.evaluate("document.querySelector('#toast').textContent = ''")
+    page.click("#gen-plot")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('빈 글')", timeout=20000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    status_line = page.inner_text("#writer-status")
+    ok(status_line.startswith("⚠ NovelAI가 빈 글을 보냈어. 모델이 생각하는 데") and "확인용: json · application/json · 끝난 이유 length" in status_line
+       and "warn" in page.get_attribute("#writer-status", "class") and len(state_now(page)["writer"]["plots"]) == 2, f"an all-thinking reply is explained under the writer: {status_line}")
     # ‘이 소설로 만화 만들기’: the story box gets the novel, after asking; undo puts the old story back
     dialogs.clear()
     page.click("#use-story")

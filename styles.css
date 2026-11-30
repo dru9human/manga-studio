@@ -1628,3 +1628,9 @@ body.text-editing .toast {
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+#writer-status.warn {
+  color: var(--red);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}

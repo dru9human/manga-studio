@@ -1253,6 +1253,8 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
           ? `${n.toLocaleString()} / 60,000자 · 한 번에 최대 48컷이라 많이 줄어들어. 장면별로 나눠서 하는 게 좋아.`
           : `${n.toLocaleString()}자`;
   }
+  /* The last NovelAI problem stays under the writer until the next request works, so it can be read in full. */
+  let writerNote = "";
   /* The story writer's boxes follow the project (also after undo, redo and opening another project). */
   function renderWriter(boxes = true) {
     const w = state.writer,
@@ -1268,7 +1270,9 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     $("plot-version").textContent = n ? `${w.plotIndex + 1}/${n}번째 버전${notes ? ` · 고친 내용: ${notes.slice(0, 60)}` : ""}` : "아직 없음";
     $("plot-prev").disabled = busy || !n || w.plotIndex === 0;
     $("plot-next").disabled = busy || !n || w.plotIndex >= n - 1;
-    $("writer-status").textContent = w.novel ? `소설 ${w.novel.length.toLocaleString()}자${w.model ? ` · ${w.model}` : ""}` : w.model ? `쓰는 모델: ${w.model}` : "";
+    $("writer-status").textContent =
+      writerNote || (w.novel ? `소설 ${w.novel.length.toLocaleString()}자${w.model ? ` · ${w.model}` : ""}` : w.model ? `쓰는 모델: ${w.model}` : "");
+    $("writer-status").classList.toggle("warn", !!writerNote);
   }
   function confirmReplace(message) {
     return confirm(message + "\n현재 작업은 실행 취소로 되돌릴 수 있어.");
@@ -1766,7 +1770,9 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       setBusy(true, label);
       try {
         await job();
+        writerNote = "";
       } catch (e) {
+        if (e.provider) writerNote = "⚠ " + e.message; // NovelAI's answer, kept on screen; a missing idea is only a toast
         toast(e.message || "NovelAI 요청이 실패했어.", true);
       } finally {
         setBusy(false);
@@ -1790,7 +1796,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
           r = await B.writePlot({ idea: w.idea, cast: state.globals.cast });
         remember(before);
         addPlot(w, r, "");
-        toast(`플롯을 만들었어 (${w.model}). 고칠 게 있으면 수정사항에 적고 ‘플롯 고치기’를 눌러 줘.`);
+        toast(`플롯을 만들었어 (${w.model}).${r.cut ? " 길이 제한에 걸려 끝이 잘렸을 수 있어." : ""} 고칠 게 있으면 수정사항에 적고 ‘플롯 고치기’를 눌러 줘.`);
       });
     $("revise-plot").onclick = () =>
       writerCall("NovelAI가 플롯을 고치는 중…", async () => {
@@ -1803,7 +1809,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
         remember(before);
         addPlot(w, r, notes);
         w.notes = "";
-        toast(`플롯 ${w.plots.length}번째 버전이야. 마음에 안 들면 ‘◀ 이전’으로 돌아가.`);
+        toast(`플롯 ${w.plots.length}번째 버전이야.${r.cut ? " 길이 제한에 걸려 끝이 잘렸을 수 있어." : ""} 마음에 안 들면 ‘◀ 이전’으로 돌아가.`);
       });
     $("gen-novel").onclick = () =>
       writerCall("NovelAI가 소설을 쓰는 중…", async () => {

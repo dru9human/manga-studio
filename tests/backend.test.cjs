@@ -518,6 +518,36 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   ok(/구독 등급에서 쓸 수 없는/.test(e.message) && calls.length === 2, "a model outside the tier, with nothing else to try, is explained as a tier question");
   script = [response(402, { statusCode: 402, message: "no subscription" })];
   ok(/Anlas가 아니라 NovelAI 구독/.test((await B.writePlot({ idea: "x" }).catch((x) => x)).message), "402 explains that writing needs the subscription, not Anlas");
+  // ---- reading NovelAI's reply (after the first real run came back as "빈 글"): every shape GLM servers use
+  B.configure({ storage: memoryStorage(), reset: true });
+  B.keys.set({ novelai: "pst-writer-777" });
+  calls.length = 0;
+  script = [chat("1. 출항")];
+  await B.writePlot({ idea: "x" });
+  const quietBody = JSON.parse(calls[0].options.body);
+  ok(quietBody.stream === false && quietBody.enable_thinking === false && quietBody.messages[1].content.endsWith("\n/nothink") && !quietBody.messages[0].content.includes("/nothink"),
+    "no streaming, no thinking: the flag, plus GLM's own /nothink switch at the end of the request (not in the rules)");
+  const reply = (message, finish = "stop") => response(200, { id: "c", object: "chat.completion", model: "glm-4-6", choices: [{ index: 0, finish_reason: finish, message: { role: "assistant", ...message } }] });
+  script = [reply({ content: "", reasoning_content: "1. 출항 — 부두\n2. 입질 — 바다" })];
+  eq((await B.writePlot({ idea: "x" })).text, "1. 출항 — 부두\n2. 입질 — 바다", "an answer filed under the separate thinking field (no thinking happened) is used");
+  script = [reply({ content: null, reasoning_content: "Let me plan the scenes. First, the boy..." }, "length")];
+  e = await B.writePlot({ idea: "x" }).catch((x) => x);
+  ok(/빈 글/.test(e.message) && /생각하는 데 한 번에 쓸 수 있는 길이를 다 써서/.test(e.message) && e.message.includes("확인용: json · application/json · 끝난 이유 length · 본문 칸 0자 · 생각 41자") && e.message.includes("glm-4-6"),
+    `thinking that used up the length is named, with what came back: ${e.message}`);
+  script = [reply({ content: "<think>먼저 장면을 나누면, 첫째" }, "length")];
+  ok(/생각하는 데 한 번에 쓸 수 있는 길이를 다 써서/.test((await B.writePlot({ idea: "x" }).catch((x) => x)).message), "so is thinking written into the text that never closed");
+  script = [reply({ content: "장면부터 나누자</think>\n\n1. 출항" })];
+  eq((await B.writePlot({ idea: "x" })).text, "1. 출항", "a closing tag alone (opened by the template) ends the thinking");
+  script = [reply({ content: [{ type: "text", text: "1. 출항" }, { type: "text", text: "\n2. 입질" }] })];
+  eq((await B.writePlot({ idea: "x" })).text, "1. 출항\n2. 입질", "text sent as a list of parts is joined");
+  script = [response(200, { output: "1. 출항" })];
+  eq((await B.writePlot({ idea: "x" })).text, "1. 출항", "NovelAI's own {output} shape is read too");
+  const sse = ["data: " + JSON.stringify({ choices: [{ index: 0, delta: { role: "assistant", content: "1. 출" } }] }), "", "data: " + JSON.stringify({ choices: [{ index: 0, delta: { content: "항" }, finish_reason: "stop" }] }), "", "data: [DONE]", ""].join("\n");
+  script = [response(200, sse, "text/event-stream")];
+  eq((await B.writePlot({ idea: "x" })).text, "1. 출항", "an event stream is put together");
+  script = [response(200, "upstream hiccup", "text/plain")];
+  e = await B.writePlot({ idea: "x" }).catch((x) => x);
+  ok(/답을 글로 읽지 못했어/.test(e.message) && e.message.includes("확인용: text · text/plain · 끝난 이유 없음 · 본문 칸 0자 · 생각 0자 · 15바이트"), `a reply that is not chat JSON is described: ${e.message}`);
   script = [chat("<think>…</think>   ")];
   ok(/빈 글/.test((await B.writePlot({ idea: "x" }).catch((x) => x)).message), "an empty answer is explained");
   console.log(`PASS: ${checks} backend assertions (prompts, parsing, NovelAI request, ZIP, keys, errors, Grok, story writer).`);
