@@ -80,6 +80,7 @@
     if (options.reset) {
       memory = {};
       payloadVariant = "modern";
+      writerModel = WRITER_MODEL;
       for (const ai of PLANNERS) schemaRefused[ai] = false;
       grokModelCache = null;
       grokImageModel = "";
@@ -1691,36 +1692,139 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
   }
 
 
-  const NOVELAI_TEXT_URL = "https://text.novelai.net/ai/generate";
-  async function generateStoryText(prompt, model = "kayra-v1") {
+  /* ---------------- story writer (NovelAI text) ----------------
+     Idea → plot → revisions → novel, with the NovelAI token the site already has. Text generation is
+     part of every paid NovelAI subscription, so it costs no Anlas. It uses NovelAI's OpenAI-style chat
+     endpoint: its GLM model follows instructions ("split this into scenes", "change only scene 2"),
+     which NovelAI's classic storytelling models, made to continue a text, do not do reliably. */
+  const NOVELAI_TEXT_BASE = "https://text.novelai.net/oa/v1";
+  const WRITER_MODEL = "glm-4-6";
+  let writerModel = WRITER_MODEL;
+  /* Strip what is not the answer: a thinking block, and a code fence around the text. */
+  function writerText(raw) {
+    let text = String(raw ?? "")
+      .replace(/<think>[\s\S]*?<\/think>/gi, "")
+      .replace(/^[\s\S]*?<\/think>/i, "")
+      .trim();
+    const fenced = text.match(/^```[a-z]*\n([\s\S]*?)\n```$/i);
+    if (fenced) text = fenced[1].trim();
+    return text;
+  }
+  async function novelaiTextModels() {
     const token = keys.get("novelai");
-    if (!token) throw new ApiError("NovelAI 토큰이 없어.", { provider: "NovelAI" });
-    const body = {
-      input: prompt,
-      model,
-      parameters: {
-        temperature: 0.9,
-        max_length: 300,
-        min_length: 50,
-        top_k: 50,
-        top_p: 0.95,
-        tail_free_sampling: 0.95,
-        repetition_penalty: 1.1,
-        repetition_penalty_range: 1024,
-        repetition_penalty_slope: 0.0,
-        repetition_penalty_frequency: 0.0,
-        repetition_penalty_presence: 0.0,
-        order: [2, 3, 0, 4, 1],
-      },
-    };
-    const res = await request(NOVELAI_TEXT_URL, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    }, 120000, "NovelAI");
+    const res = await request(`${NOVELAI_TEXT_BASE}/models`, { headers: { Authorization: "Bearer " + token } }, 25000, "NovelAI");
     if (!res.ok) throw novelaiError(res.status, await errorDetail(res));
-    const data = await res.json();
-    return data.output || data.text || "";
+    const data = await res.json().catch(() => ({}));
+    return (Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : [])
+      .map((m) => String(m?.id || m?.name || ""))
+      .filter((id) => /^[A-Za-z0-9._-]{1,80}$/.test(id));
+  }
+  /* NovelAI's text API answers 403 when the model is not part of the subscription tier (see its spec). */
+  function writerError(status, detail) {
+    const tail = detail ? ` (${detail})` : "";
+    if (status === 403)
+      return new ApiError(`NovelAI HTTP 403: 이 구독 등급에서 쓸 수 없는 글쓰기 모델이거나, VPN·차단 확장 프로그램이 막았어.${tail}`, { status, provider: "NovelAI" });
+    if (status === 402)
+      return new ApiError(`NovelAI HTTP 402: 글쓰기는 Anlas가 아니라 NovelAI 구독으로 써. 구독이 살아 있는지 확인해 줘.${tail}`, { status, provider: "NovelAI" });
+    return novelaiError(status, detail);
+  }
+  async function novelaiChat(messages, { maxTokens = 2048, temperature = 0.8 } = {}) {
+    const token = keys.get("novelai");
+    if (!token) throw new ApiError("NovelAI 토큰을 ‘API 연결’에 먼저 넣어 줘. 소설 쓰기도 그 토큰을 써.", { provider: "NovelAI" });
+    const send = (model) =>
+      request(
+        `${NOVELAI_TEXT_BASE}/chat/completions`,
+        { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature, enable_thinking: false }) },
+        180000,
+        "NovelAI",
+      );
+    let res = await send(writerModel);
+    if ([400, 403, 404].includes(res.status) && writerModel === WRITER_MODEL) {
+      // The default model may have been renamed, retired or kept from this tier: ask which ones this token can use.
+      const detail = await errorDetail(res);
+      const available = await novelaiTextModels().catch(() => []);
+      const next = available.find((id) => /glm/i.test(id) && id !== writerModel) || available.find((id) => id !== writerModel);
+      if (!next) throw writerError(res.status, detail);
+      writerModel = next;
+      res = await send(writerModel);
+    }
+    if (!res.ok) throw writerError(res.status, await errorDetail(res));
+    const data = await res.json().catch(() => null);
+    const choice = data?.choices?.[0];
+    const text = writerText(choice?.message?.content ?? choice?.text ?? "");
+    if (!text) throw new ApiError("NovelAI가 빈 글을 보냈어. 잠시 뒤 다시 해 줘.", { provider: "NovelAI", kind: "empty", retryable: true });
+    return { text, model: writerModel, cut: choice?.finish_reason === "length" };
+  }
+  const WRITER_RULES = `너는 일반 독자용 만화의 원작을 쓰는 작가야. 한국어로 써.
+만화로 그리기 좋게 써: 장면마다 장소와 시간, 나오는 인물, 옷차림, 눈에 보이는 행동, 짧은 대사가 분명하게 드러나야 해.
+속마음은 길게 설명하지 말고 대사, 표정, 행동으로 보여 줘.
+인사말, 설명, 제목 없이 요청한 글만 써.`;
+  const PLOT_FORMAT = `형식 (꼭 지켜):
+1. 장면 제목 — 장소, 시간
+등장: 이름, 이름
+내용: 무슨 일이 일어나는지 2~3문장
+대사: 이 장면의 중요한 대사 한두 마디
+
+장면 사이에는 빈 줄을 넣어.`;
+  function castLine(cast) {
+    const list = normalizeCast(cast).filter((c) => c.name);
+    return list.length ? `이미 정한 등장인물 (이 이름을 그대로 써): ${list.map((c) => `${c.name}${c.kind === "prop" ? "(소품)" : ""}`).join(", ")}\n` : "";
+  }
+  /* One block per scene of a plot written in PLOT_FORMAT; a plot in another shape is one block.
+     Scene heads may come with markdown (**1. …**, ### 1. …) or as "장면 1:"; a time like 12:30 is not a head. */
+  const SCENE_HEAD = String.raw`\s*(?:#{1,4}\s*)?(?:\*\*)?\s*(?:장면\s*\d{1,2}\s*[.):]|\d{1,2}[.)]\s)`;
+  function plotScenes(plot) {
+    const text = String(plot ?? "").trim();
+    if (!text) return [];
+    const head = new RegExp("^" + SCENE_HEAD),
+      blocks = text.split(new RegExp(`\n(?=${SCENE_HEAD})`)).map((b) => b.trim()).filter(Boolean);
+    if (blocks.filter((b) => head.test(b)).length < 2) return [text];
+    // A title or note before scene 1 goes with scene 1, so nothing in the plot is left out.
+    if (!head.test(blocks[0])) blocks.splice(0, 2, `${blocks[0]}\n${blocks[1]}`);
+    return blocks;
+  }
+  async function writePlot({ idea, cast, scenes = "4~6" }) {
+    const text = cleanText(idea, 5000);
+    if (!text) throw new ApiError("아이디어를 먼저 적어 줘.", { provider: "NovelAI" });
+    return novelaiChat(
+      [
+        { role: "system", content: WRITER_RULES },
+        { role: "user", content: `아이디어:\n${text}\n\n${castLine(cast)}이 아이디어로 만화 플롯을 장면 ${scenes}개로 짜 줘.\n${PLOT_FORMAT}` },
+      ],
+      { maxTokens: 2048, temperature: 0.8 },
+    );
+  }
+  async function revisePlot({ idea, plot, notes, cast }) {
+    const current = cleanText(plot, 20000),
+      wish = cleanText(notes, 2000);
+    if (!current) throw new ApiError("고칠 플롯이 없어. 먼저 플롯을 만들어 줘.", { provider: "NovelAI" });
+    if (!wish) throw new ApiError("수정사항을 적어 줘.", { provider: "NovelAI" });
+    return novelaiChat(
+      [
+        { role: "system", content: WRITER_RULES },
+        {
+          role: "user",
+          content: `아이디어:\n${cleanText(idea, 5000)}\n\n${castLine(cast)}지금 플롯:\n${current}\n\n수정사항:\n${wish}\n\n수정사항을 반영해서 플롯 전체를 다시 써 줘. 수정사항과 상관없는 장면은 글자 그대로 둬.\n${PLOT_FORMAT}`,
+        },
+      ],
+      { maxTokens: 2048, temperature: 0.6 },
+    );
+  }
+  /* One scene of the novel. `before` is the end of what is already written, so the scenes join up. */
+  async function writeScene({ idea, plot, scene, index, total, before = "" }) {
+    const tail = String(before ?? "").slice(-1500);
+    return novelaiChat(
+      [
+        { role: "system", content: WRITER_RULES },
+        {
+          role: "user",
+          content: `아이디어:\n${cleanText(idea, 5000)}\n\n전체 플롯:\n${cleanText(plot, 20000)}\n\n${tail ? `바로 앞에 쓴 글의 끝부분:\n${tail}\n\n` : ""}이번에 쓸 부분 (${index + 1}/${total}):\n${cleanText(scene, 4000)}\n\n${
+            total > 1 ? "이 장면만" : "이 플롯 전체를"
+          } 소설 문장으로 써 줘. ${total > 1 ? "700~1200자" : "1500~2000자"}. 장면 첫머리에 장소와 시간을 밝히고, 인물이 처음 나올 때 생김새와 옷차림을 짧게 묘사해. 대사는 큰따옴표로 써.`,
+        },
+      ],
+      { maxTokens: 2048, temperature: 0.85 },
+    );
   }
 
   return {
@@ -1774,7 +1878,11 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     buildNovelAIPayload,
     decodeImageResponse,
     generateImage,
-    generateStoryText,
+    writePlot,
+    revisePlot,
+    writeScene,
+    plotScenes,
+    writerText,
     checkNovelAI,
     checkGemini,
     checkGrok,

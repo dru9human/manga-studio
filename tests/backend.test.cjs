@@ -453,5 +453,72 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   ok(JSON.parse(calls[1].options.body).response_format.type === "json_object", "the check is one tiny JSON request");
   B.keys.clear();
   eq([B.keys.get("grok"), B.keys.status().planner], ["", "gemini"], "clearing the keys wipes the Grok key and the choice");
-  console.log(`PASS: ${checks} backend assertions (prompts, parsing, NovelAI request, ZIP, keys, errors, Grok).`);
+
+  // ---- story writer (NovelAI text): idea → plot → revisions → novel, with the NovelAI token
+  const chat = (text, extra = {}) => response(200, { id: "c", object: "chat.completion", model: "glm-4-6", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: text }, ...extra }] });
+  B.configure({ storage: memoryStorage(), reset: true });
+  await assert.rejects(B.writePlot({ idea: "문어 이야기" }), /NovelAI 토큰을/); checks++;
+  B.keys.set({ novelai: "pst-writer-777" });
+  await assert.rejects(B.writePlot({ idea: "   " }), /아이디어를 먼저/); checks++;
+  const plotText = "1. 출항 — 부두, 아침\n등장: 꼬마\n내용: 꼬마가 낚싯대를 메고 배에 오른다.\n대사: \"오늘은 큰 거 잡는다!\"\n\n2. 입질 — 바다 위, 낮\n등장: 꼬마, 문어\n내용: 거대한 문어가 미끼를 문다.\n대사: \"으악!\"\n\n3. 친구 — 해변, 저녁\n등장: 꼬마, 문어\n내용: 둘이 나란히 앉아 웃는다.\n대사: \"내일 또 와.\"";
+  calls.length = 0;
+  script = [chat("<think>장면을 셋으로 나누자</think>\n" + plotText)];
+  r = await B.writePlot({ idea: "바닷가 꼬마가 거대한 문어를 낚다가 친구가 되는 이야기", cast: [{ id: 1, name: "꼬마", look: "boy" }, { id: 2, name: "낚싯대", kind: "prop", look: "rod" }] });
+  const plotCall = JSON.parse(calls[0].options.body);
+  eq([r.text, r.model, r.cut], [plotText, "glm-4-6", false], "the plot comes back without the model's thinking");
+  ok(calls[0].url === "https://text.novelai.net/oa/v1/chat/completions" && calls[0].options.headers.Authorization === "Bearer pst-writer-777" && !calls[0].url.includes("pst-writer"), "NovelAI's chat endpoint with the token in a header, never in the URL");
+  ok(plotCall.model === "glm-4-6" && plotCall.max_tokens === 2048 && plotCall.enable_thinking === false && plotCall.messages.length === 2 && plotCall.messages[0].role === "system", "an instruction-following model, the longest answer NovelAI allows, no thinking to eat it, rules as the system message");
+  ok(/일반 독자용 만화의 원작/.test(plotCall.messages[0].content) && /옷차림, 눈에 보이는 행동, 짧은 대사/.test(plotCall.messages[0].content), "the writer rules: general audience, written so it can be drawn");
+  ok(plotCall.messages[1].content.includes("바닷가 꼬마가 거대한 문어") && plotCall.messages[1].content.includes("이미 정한 등장인물 (이 이름을 그대로 써): 꼬마, 낚싯대(소품)") && plotCall.messages[1].content.includes("1. 장면 제목 — 장소, 시간"), "the request carries the idea, the cast names and the plot format");
+  eq(B.plotScenes(plotText).map((t) => t.split("\n")[0]), ["1. 출항 — 부두, 아침", "2. 입질 — 바다 위, 낮", "3. 친구 — 해변, 저녁"], "a plot splits into its scenes");
+  eq([B.plotScenes("자유롭게 쓴 줄거리 한 덩어리").length, B.plotScenes("").length, B.plotScenes("1) 하나\n2) 둘").length], [1, 0, 2], "a plot in another shape is one block; numbering with ) works too");
+  eq(B.plotScenes("제목: 문어 친구\n\n**1. 출항 — 부두**\n내용: 배에 오른다.\n12:30 출발\n\n### 2. 입질\n내용: 3.5배 큰 문어\n\n장면 3: 친구\n내용: 웃는다."),
+     ["제목: 문어 친구\n**1. 출항 — 부두**\n내용: 배에 오른다.\n12:30 출발", "### 2. 입질\n내용: 3.5배 큰 문어", "장면 3: 친구\n내용: 웃는다."], "markdown heads and '장면 3:' split too; a title goes with scene 1; times and numbers inside a scene do not split it");
+  eq(B.writerText("```\n본문만\n```"), "본문만", "a code fence around the answer is removed");
+  // revisions: the current plot and the notes go out; unchanged scenes are to stay word for word
+  calls.length = 0;
+  script = [chat(plotText.replace("거대한 문어가 미끼를 문다.", "문어가 먼저 미끼로 장난친다."))];
+  await assert.rejects(B.revisePlot({ idea: "x", plot: plotText, notes: " " }), /수정사항을 적어/); checks++;
+  await assert.rejects(B.revisePlot({ idea: "x", plot: "", notes: "바꿔 줘" }), /고칠 플롯이 없어/); checks++;
+  r = await B.revisePlot({ idea: "바닷가 꼬마 이야기", plot: plotText, notes: "2번에서 문어가 먼저 장난치게" });
+  const reviseCall = JSON.parse(calls[0].options.body).messages[1].content;
+  ok(r.text.includes("문어가 먼저 미끼로 장난친다.") && reviseCall.includes("지금 플롯:\n1. 출항") && reviseCall.includes("수정사항:\n2번에서 문어가 먼저 장난치게") && reviseCall.includes("상관없는 장면은 글자 그대로"), "a revision sends the plot on screen and the notes, and asks to keep the rest as it is");
+  // the novel, one scene at a time, each knowing the end of the one before
+  calls.length = 0;
+  script = [chat("부두의 아침. 꼬마가 말했다. \"오늘은 큰 거 잡는다!\""), chat("바다 위.", { finish_reason: "length" })];
+  const s1 = await B.writeScene({ idea: "i", plot: plotText, scene: B.plotScenes(plotText)[0], index: 0, total: 3 });
+  const s2 = await B.writeScene({ idea: "i", plot: plotText, scene: B.plotScenes(plotText)[1], index: 1, total: 3, before: s1.text });
+  const sceneCalls = calls.map((c) => JSON.parse(c.options.body).messages[1].content);
+  ok(sceneCalls[0].includes("이번에 쓸 부분 (1/3):\n1. 출항") && !sceneCalls[0].includes("바로 앞에 쓴 글") && sceneCalls[1].includes("바로 앞에 쓴 글의 끝부분:\n부두의 아침.") && sceneCalls[1].includes("이 장면만 소설 문장으로") && sceneCalls[1].includes("전체 플롯:\n1. 출항"), "each scene is written with the whole plot and the end of the previous scene");
+  ok(s2.cut === true && s1.cut === false, "an answer cut at the length limit is reported");
+  calls.length = 0;
+  script = [chat("통째로 쓴 소설")];
+  await B.writeScene({ idea: "i", plot: "자유 줄거리", scene: "자유 줄거리", index: 0, total: 1 });
+  ok(JSON.parse(calls[0].options.body).messages[1].content.includes("이 플롯 전체를 소설 문장으로 써 줘. 1500~2000자"), "a plot without scenes is written in one go, longer");
+  // a model that is gone: the list of models decides, once
+  calls.length = 0;
+  script = [response(404, { statusCode: 404, message: "Model not found" }), response(200, { object: "list", data: [{ id: "glm-4-5" }, { id: "llama-3-erato-v1" }] }), chat("새 모델로 쓴 플롯")];
+  r = await B.writePlot({ idea: "x" });
+  eq([r.model, calls[1].url, JSON.parse(calls[2].options.body).model], ["glm-4-5", "https://text.novelai.net/oa/v1/models", "glm-4-5"], "a retired model is replaced by one the token can use");
+  calls.length = 0;
+  script = [chat("다음 요청")];
+  await B.writePlot({ idea: "x" });
+  eq([calls.length, JSON.parse(calls[0].options.body).model], [1, "glm-4-5"], "and remembered for this visit");
+  for (const [status, words] of [[401, /토큰이 인식되지/], [429, /잠시 뒤/], [500, /서버 오류/]]) {
+    script = [response(status, { statusCode: status, message: "pst-writer-777 rejected" })];
+    const e = await B.writePlot({ idea: "x" }).catch((x) => x);
+    ok(words.test(e.message) && !e.message.includes("pst-writer-777") && e.provider === "NovelAI", `writer HTTP ${status} is explained without the token`);
+  }
+  // 403 = the model is not part of this subscription tier: another model is tried, then it is explained
+  B.configure({ storage: memoryStorage(), reset: true });
+  B.keys.set({ novelai: "pst-writer-777" });
+  calls.length = 0;
+  script = [response(403, { statusCode: 403, message: "Model not allowed" }), response(200, { object: "list", data: [{ id: "glm-4-6" }] })];
+  e = await B.writePlot({ idea: "x" }).catch((x) => x);
+  ok(/구독 등급에서 쓸 수 없는/.test(e.message) && calls.length === 2, "a model outside the tier, with nothing else to try, is explained as a tier question");
+  script = [response(402, { statusCode: 402, message: "no subscription" })];
+  ok(/Anlas가 아니라 NovelAI 구독/.test((await B.writePlot({ idea: "x" }).catch((x) => x)).message), "402 explains that writing needs the subscription, not Anlas");
+  script = [chat("<think>…</think>   ")];
+  ok(/빈 글/.test((await B.writePlot({ idea: "x" }).catch((x) => x)).message), "an empty answer is explained");
+  console.log(`PASS: ${checks} backend assertions (prompts, parsing, NovelAI request, ZIP, keys, errors, Grok, story writer).`);
 })().catch((e) => { console.error(e); process.exit(1); });

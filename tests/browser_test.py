@@ -5,7 +5,7 @@ that also inspect what the page sends them.
 
     python3 tests/browser_test.py            # needs playwright + a Chrome/Chromium binary
 """
-import base64, io, json, os, sys, threading, zipfile, functools, http.server, socketserver, pathlib, shutil
+import base64, io, json, os, re, sys, threading, zipfile, functools, http.server, socketserver, pathlib, shutil
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
@@ -82,11 +82,13 @@ class Mocks:
     def __init__(self):
         self.novelai, self.gemini, self.fail_next, self.fonts, self.placements, self.plan_answers = [], [], [], [], [], []
         self.anlas, self.cast_requests, self.grok = 10234, [], []
+        self.writer, self.writer_script = [], []  # NovelAI text API: requests seen, and per-request answers to force (None = normal)
 
     def attach(self, context):
         context.route("https://generativelanguage.googleapis.com/**", self.on_gemini)
         context.route("https://api.x.ai/**", self.on_grok)
         context.route("https://image.novelai.net/**", self.on_novelai)
+        context.route("https://text.novelai.net/**", self.on_writer)
         # Web fonts are not part of what is tested: answer with an empty stylesheet, note what was asked for.
         context.route("https://fonts.googleapis.com/**", self.on_fonts)
         context.route("https://fonts.gstatic.com/**", lambda route: route.abort())
@@ -172,6 +174,38 @@ class Mocks:
                  "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": json.dumps(answer, ensure_ascii=False), "refusal": None}}],
                  "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}
         route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps(reply))
+
+    PLOT = ("1. 출항 — 부두, 아침\n등장: 피즈\n내용: 피즈가 낚싯대를 메고 배에 오른다.\n대사: \"오늘은 큰 거 잡는다!\"\n\n"
+            "2. 입질 — 바다 위, 낮\n등장: 피즈, 문어\n내용: 문어가 미끼를 문다.\n대사: \"으악!\"\n\n"
+            "3. 친구 — 해변, 저녁\n등장: 피즈, 문어\n내용: 둘이 나란히 앉아 웃는다.\n대사: \"내일 또 와.\"")
+
+    def on_writer(self, route):
+        """NovelAI's OpenAI-style text API (/oa/v1), answering CORS the way the real one does."""
+        req = route.request
+        cors = {"Access-Control-Allow-Origin": "*"}
+        if req.method == "OPTIONS":
+            return route.fulfill(status=204, headers={**cors, "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Allow-Methods": "GET, POST"})
+        body = json.loads(req.post_data) if req.post_data else None
+        self.writer.append({"url": req.url, "method": req.method, "auth": req.headers.get("authorization"), "body": body})
+        if req.headers.get("authorization") != "Bearer " + NOVELAI_TOKEN:
+            return route.fulfill(status=401, headers=cors, content_type="application/json", body='{"statusCode":401,"message":"Unauthorized"}')
+        if req.method == "GET":
+            return route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps({"object": "list", "data": [{"id": "glm-4-6"}, {"id": "glm-4-5"}]}))
+        forced = self.writer_script.pop(0) if self.writer_script else None
+        if forced:
+            return route.fulfill(status=forced, headers=cors, content_type="application/json", body=json.dumps({"statusCode": forced, "message": "simulated"}))
+        prompt = body["messages"][-1]["content"]
+        part = re.search(r"이번에 쓸 부분 \((\d+)/(\d+)\)", prompt)
+        if part:
+            text = f"<think></think>장면 {part.group(1)} 본문. 부두의 아침, 노란 비옷을 입은 피즈가 말했다. \"오늘은 큰 거 잡는다!\""
+        elif "수정사항:" in prompt:
+            text = self.PLOT.replace("문어가 미끼를 문다.", "문어가 먼저 미끼로 장난친다.")
+        else:
+            text = self.PLOT
+        reply = {"id": "w", "object": "chat.completion", "model": body["model"],
+                 "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": text}}],
+                 "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}
+        route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps(reply, ensure_ascii=False))
 
     def on_novelai(self, route):
         req = route.request
@@ -996,6 +1030,106 @@ def run_desktop(browser, url, mocks):
     old_actor = page.locator("#actor-list .actor-item").first
     ok(old_actor.locator("[data-state-field='slot']").input_value() == "other" and old_actor.locator("[data-state-field='tags']").input_value() == "open mouth, holding rod", "the V6.3 state text becomes one state row")
     ok("blue yordle, {{open mouth}}, {{holding rod}}, run" in page.locator("#preview-characters").text_content() and page.locator("#preview-base").text_content() == "anime, medium shot, pier", "and the prompt is what V6.3 sent")
+
+    # --- the story writer: idea → plot → revision → versions → novel scene by scene → the story box, on NovelAI's text API
+    others = (len(mocks.gemini), len(mocks.grok), len(mocks.novelai))
+    page.click("#writer summary")
+    ok(page.inner_text("#plot-version") == "아직 없음" and page.is_disabled("#plot-prev") and page.is_disabled("#plot-next"), "the writer starts empty")
+    page.evaluate("document.querySelector('#toast').textContent = ''")
+    page.click("#gen-plot")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('아이디어를 먼저')")
+    ok(not mocks.writer, "no idea, no request")
+    page.fill("#story-idea", "피즈가 거대한 문어를 낚다가 친구가 되는 이야기. 코믹하게.")
+    page.click("#gen-plot")
+    page.wait_for_function("document.querySelector('#story-plot').value.includes('1. 출항')", timeout=20000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    req = mocks.writer[-1]
+    ok(req["url"] == "https://text.novelai.net/oa/v1/chat/completions" and req["auth"] == "Bearer " + NOVELAI_TOKEN and NOVELAI_TOKEN not in req["url"], "the plot is asked of NovelAI's text API, the token in the header only")
+    ok(req["body"]["model"] == "glm-4-6" and req["body"]["enable_thinking"] is False and req["body"]["max_tokens"] == 2048, "GLM-4.6 without thinking, with the longest answer NovelAI allows")
+    ok("일반 독자용" in req["body"]["messages"][0]["content"] and "피즈가 거대한 문어" in req["body"]["messages"][1]["content"] and "이름을 그대로 써): 피즈, 문어" in req["body"]["messages"][1]["content"], "general-audience rules, the idea and the project's cast go out")
+    ok(page.inner_text("#plot-version") == "1/1번째 버전" and page.inner_text("#writer-status") == "쓰는 모델: glm-4-6", f"version 1 of the plot: {page.inner_text('#plot-version')} / {page.inner_text('#writer-status')}")
+    page.fill("#plot-notes", "2번에서 문어가 먼저 장난치게")
+    page.click("#revise-plot")
+    page.wait_for_function("document.querySelector('#story-plot').value.includes('먼저 미끼로 장난친다')", timeout=20000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    asked = mocks.writer[-1]["body"]["messages"][1]["content"]
+    ok("지금 플롯:\n1. 출항" in asked and "문어가 미끼를 문다." in asked and "수정사항:\n2번에서 문어가 먼저 장난치게" in asked, "a revision sends the plot on screen with the notes")
+    ok(page.inner_text("#plot-version").startswith("2/2번째 버전 · 고친 내용: 2번에서 문어가") and page.input_value("#plot-notes") == "", "it becomes version 2, labelled with its notes; the notes box empties")
+    page.click("#plot-prev")
+    ok("문어가 미끼를 문다." in page.input_value("#story-plot") and page.inner_text("#plot-version") == "1/2번째 버전" and page.is_disabled("#plot-prev"), "◀ shows the first version again")
+    page.click("#plot-next")
+    ok("먼저 미끼로 장난친다" in page.input_value("#story-plot") and page.is_disabled("#plot-next"), "▶ comes back to the newest")
+    page.fill("#story-plot", page.input_value("#story-plot").replace("내일 또 와.", "내일 또 놀자!"))
+    settle(page)
+    w = state(page)["writer"]
+    ok(len(w["plots"]) == 2 and "내일 또 놀자!" in w["plots"][1]["text"] and "내일 또 와." in w["plots"][0]["text"], "typing into the plot edits the version on screen only")
+    # ■ stop while the novel is written: the scene being written is finished, the rest is not asked for
+    page.evaluate("""() => { const real = window.fetch; window.fetch = async (...a) => { const r = await real(...a);
+        if (String(a[0]).endsWith('/chat/completions')) { window.fetch = real; document.getElementById('stop-batch').click(); } return r; }; }""")
+    start = len(mocks.writer)
+    page.evaluate("document.querySelector('#toast').textContent = ''")
+    page.click("#gen-novel")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('장면 1/3개까지 쓰고 멈췄어')", timeout=20000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    ok(len(mocks.writer) == start + 1 and page.input_value("#story-output").startswith("장면 1 본문.") and "<think>" not in page.input_value("#story-output"), "■ 중지 keeps the scene written and asks for no more")
+    dialogs.clear()
+    start = len(mocks.writer)
+    page.evaluate("document.querySelector('#toast').textContent = ''")
+    page.click("#gen-novel")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('소설을 썼어')", timeout=30000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    ok(any("지금 소설을 새로 쓴 소설로 바꿀까" in d for d in dialogs), "writing again asks before replacing the novel")
+    scenes = [r["body"]["messages"][1]["content"] for r in mocks.writer[start:]]
+    ok(len(scenes) == 3 and all("이 장면만 소설 문장으로" in t for t in scenes) and [t.count("이번에 쓸 부분 (") for t in scenes] == [1, 1, 1], "the novel is written one scene at a time")
+    ok("바로 앞에 쓴 글의 끝부분:\n장면 1 본문." in scenes[1] and "바로 앞에 쓴 글" not in scenes[0] and "내일 또 놀자!" in scenes[0], "each scene sees the end of the one before, and the plot as edited by hand")
+    novel = page.input_value("#story-output")
+    ok([novel.count(f"장면 {i} 본문.") for i in (1, 2, 3)] == [1, 1, 1] and novel.count("\n\n") == 2, "the three scenes are joined in order")
+    ok(page.inner_text("#writer-status") == f"소설 {len(novel):,}자 · glm-4-6", f"the status line counts the novel: {page.inner_text('#writer-status')}")
+    page.click("#undo")
+    ok(page.input_value("#story-output").count("본문.") == 1, "one undo takes the whole new novel back")
+    page.click("#redo")
+    ok(page.input_value("#story-output") == novel, "redo brings it again")
+    # a failure halfway keeps what was written; a failure before anything changed leaves no empty undo step
+    mocks.writer_script = [None, 429]
+    page.evaluate("document.querySelector('#toast').textContent = ''")
+    page.click("#gen-novel")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('장면 1/3개까지 쓰고 멈췄어')", timeout=20000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    ok("429" in page.inner_text("#toast") and page.input_value("#story-output").count("본문.") == 1, f"a failure halfway says where it stopped and keeps the scene: {page.inner_text('#toast')}")
+    page.click("#undo")
+    ok(page.input_value("#story-output") == novel, "undo brings back the full novel")
+    mocks.writer_script = [429]
+    page.evaluate("document.querySelector('#toast').textContent = ''")
+    page.click("#gen-plot")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('NovelAI HTTP 429')", timeout=20000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    ok(len(state_now(page)["writer"]["plots"]) == 2 and page.input_value("#story-output") == novel, "a failed plot request changes nothing")
+    page.click("#undo")
+    ok(page.input_value("#story-output").count("본문.") == 1, "and adds no empty undo step")
+    page.click("#redo")
+    ok(page.input_value("#story-output") == novel, "redo after it still works")
+    # ‘이 소설로 만화 만들기’: the story box gets the novel, after asking; undo puts the old story back
+    dialogs.clear()
+    page.click("#use-story")
+    ok(any("스토리 칸의 지금 내용을 이 소설로 바꿀까" in d for d in dialogs) and page.input_value("#story") == novel, "the novel replaces the story after a question")
+    ok("장면이 3개라 2~3페이지쯤이 알맞아" in page.inner_text("#toast"), f"and a page count is suggested: {page.inner_text('#toast')}")
+    page.click("#undo")
+    ok(page.input_value("#story") == "s", "undo puts the old story back")
+    page.click("#redo")
+    settle(page)
+    page.reload()
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    page.click("#writer summary")
+    ok(page.input_value("#story-idea").startswith("피즈가 거대한 문어") and "내일 또 놀자!" in page.input_value("#story-plot") and page.inner_text("#plot-version").startswith("2/2번째 버전")
+       and page.input_value("#story-output") == novel and page.input_value("#story") == novel, "idea, plot versions, novel and story come back after a reload")
+    with page.expect_download() as info:
+        page.click("#export-btn")
+    saved_text = pathlib.Path(info.value.path()).read_text(encoding="utf-8")
+    saved = json.loads(saved_text)["writer"]
+    ok([v["notes"] for v in saved["plots"]] == ["", "2번에서 문어가 먼저 장난치게"] and saved["novel"] == novel and saved["model"] == "glm-4-6", "the project file keeps the writer's work")
+    ok(NOVELAI_TOKEN not in saved_text and GROK_KEY not in saved_text and GEMINI_KEY not in saved_text, "and holds no key")
+    ok((len(mocks.gemini), len(mocks.grok), len(mocks.novelai)) == others, "the writer used only NovelAI's text API: nothing went to Gemini, Grok or the image API")
+    page.screenshot(path=str(SHOTS / "desktop_writer.png"), full_page=False)
 
     # --- old V5.1 projects (row layouts) still open
     legacy = {"schemaVersion": 5, "title": "old", "story": "옛 프로젝트", "pages": [[{"summary": "a"}, {"summary": "b"}, {"summary": "c"}]],

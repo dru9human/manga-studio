@@ -1614,3 +1614,17 @@ body.text-editing .toast {
   width: 52px;
   height: 38px;
 }
+/* V6.8 story writer: the version line sits under the plot heading, the ◀ ▶ buttons stay on one line */
+.plot-steps {
+  flex: none;
+  gap: 6px;
+}
+.plot-steps .btn {
+  white-space: nowrap;
+}
+.plot-version {
+  margin: 4px 0 6px;
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}

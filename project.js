@@ -235,6 +235,21 @@
     const layouts = pages.map((p, i) =>
       L.normalize(obj.layouts?.[i] || (!Array.isArray(obj.pages[i]) && obj.pages[i].layout), p),
     );
+    // The story writer: the idea, every version of the plot (with the notes that made it), and the novel.
+    const w = obj.writer && typeof obj.writer === "object" ? obj.writer : {};
+    const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
+    const plots = (Array.isArray(w.plots) ? w.plots : [])
+      .filter((v) => v && typeof v === "object" && typeof v.text === "string" && v.text.trim())
+      .slice(-20)
+      .map((v) => ({ text: text(v.text, 20000), notes: text(v.notes, 2000) }));
+    const writer = {
+      idea: text(w.idea, 5000),
+      plots,
+      plotIndex: plots.length ? L.clamp(Math.round(Number(w.plotIndex ?? plots.length - 1)), 0, plots.length - 1) : 0,
+      notes: text(w.notes, 2000),
+      novel: text(w.novel, 60000),
+      model: text(w.model, 80),
+    };
     return {
       schemaVersion: 5,
       title: String(obj.title || "Manga Tag Studio 프로젝트"),
@@ -247,6 +262,7 @@
       reference,
       settings,
       planInfo,
+      writer,
       scenes,
       pages,
       layouts,

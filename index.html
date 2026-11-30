@@ -7,17 +7,17 @@
 <meta name="robots" content="noindex">
 <title>Manga Tag Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23bba4ff%22/%3E%3Cpath d=%22M8 7h7v18H8zM17 7h7v8h-7zM17 17h7v8h-7z%22 fill=%22%2322202b%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=6.7">
-<script defer src="vendor/fflate.js?v=6.7"></script>
-<script defer src="layout.js?v=6.7"></script>
-<script defer src="bubbles.js?v=6.7"></script>
-<script defer src="backend.js?v=6.7"></script>
-<script defer src="project.js?v=6.7"></script>
-<script defer src="app.js?v=6.7"></script>
+<link rel="stylesheet" href="styles.css?v=6.8">
+<script defer src="vendor/fflate.js?v=6.8"></script>
+<script defer src="layout.js?v=6.8"></script>
+<script defer src="bubbles.js?v=6.8"></script>
+<script defer src="backend.js?v=6.8"></script>
+<script defer src="project.js?v=6.8"></script>
+<script defer src="app.js?v=6.8"></script>
 </head>
 <body data-pane="story">
 <header class="topbar">
-  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.7</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
+  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.8</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
   <div class="top-actions"><span id="save-state" class="save-state" role="status">준비 중</span><button id="undo" class="icon-btn" title="실행 취소 · Ctrl+Z" aria-label="실행 취소">↶</button><button id="redo" class="icon-btn" title="다시 실행 · Ctrl+Shift+Z" aria-label="다시 실행">↷</button><span class="divider"></span><button id="import-btn" class="btn subtle"><span class="wide-only">프로젝트 </span>열기</button><button id="export-btn" class="btn"><span class="wide-only">프로젝트 </span>저장</button><button id="api-settings" class="btn purple">⚙<span class="wide-only"> API 연결</span></button></div>
 </header>
 <div class="workspace">
@@ -35,12 +35,20 @@
   <p class="hint">AI 컷 나누기는 한 번에 최대 48컷 · 직접 만드는 페이지는 최대 20장 · 채팅 AI 방식은 API 키 없이 Claude·ChatGPT 답변을 붙여넣어.</p>
   <div class="api-pills"><span id="planner-status" title="컷 나누기 AI · ⚙ API 연결에서 바꿀 수 있어">컷 나누기 AI 확인 중</span><span id="novelai-status">NovelAI 확인 중</span><button class="anlas-chip" data-anlas type="button" title="눌러서 다시 확인" hidden></button></div>
   
-  <details class="compact-detail"><summary>✦ 소설 쓰기 (NovelAI)</summary>
+  <details class="compact-detail" id="writer"><summary>✦ 소설 쓰기 · NovelAI</summary>
     <div class="story-writer">
-      <label class="field-label">아이디어<textarea id="story-idea" class="field" placeholder="예: 바닷가 마을 꼬마가 거대한 문어를 낚다가 친구가 되는 이야기"></textarea></label>
-      <div class="row wrap"><button id="gen-plot" class="btn small subtle" type="button">플롯 만들기</button><button id="gen-novel" class="btn small subtle" type="button">소설 쓰기</button></div>
-      <label class="field-label">플롯 / 소설<textarea id="story-output" class="field" rows="6" placeholder="여기에 플롯이나 소설이 나와요"></textarea></label>
-      <button id="use-story" class="btn small primary" type="button">이 소설로 만화 만들기</button>
+      <p class="hint">아이디어 → 플롯 → 수정 → 소설 → 만화 순서야. NovelAI 구독에 들어 있는 텍스트 생성을 써서 Anlas가 들지 않아. ‘⚙ API 연결’의 NovelAI 토큰을 그대로 써.</p>
+      <label class="field-label">1. 아이디어<textarea id="story-idea" class="field" rows="3" placeholder="예: 바닷가 마을 꼬마가 거대한 문어를 낚다가 친구가 되는 이야기. 코믹하게."></textarea></label>
+      <button id="gen-plot" class="btn subtle full" type="button">플롯 만들기</button>
+      <div class="row between space-top"><span class="field-label tight">2. 플롯</span><span class="row plot-steps"><button id="plot-prev" class="btn small subtle" type="button" aria-label="이전 플롯">◀ 이전</button><button id="plot-next" class="btn small subtle" type="button" aria-label="다음 플롯">다음 ▶</button></span></div>
+      <p id="plot-version" class="tiny muted plot-version">아직 없음</p>
+      <textarea id="story-plot" class="field" rows="9" aria-label="플롯" placeholder="플롯이 여기에 나와. 직접 고쳐도 돼."></textarea>
+      <label class="field-label">3. 수정사항<textarea id="plot-notes" class="field" rows="2" placeholder="예: 2번 장면에서 문어가 먼저 장난치게 해 줘"></textarea></label>
+      <button id="revise-plot" class="btn subtle full" type="button">플롯 고치기 · 새 버전으로</button>
+      <button id="gen-novel" class="btn subtle full space-top" type="button">4. 이 플롯으로 소설 쓰기</button>
+      <textarea id="story-output" class="field space-top" rows="9" aria-label="소설" placeholder="소설이 여기에 나와. 장면마다 차례로 써. 직접 고쳐도 돼."></textarea>
+      <p id="writer-status" class="tiny muted" role="status"></p>
+      <button id="use-story" class="btn primary full" type="button">5. 이 소설로 만화 만들기</button>
     </div>
   </details>
 

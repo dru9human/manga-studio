@@ -280,9 +280,13 @@
   function snapshot() {
     return clone(state);
   }
-  function remember() {
+  /* An undo step can be taken before a slow request and kept only if the request brings a change. */
+  function historyEntry() {
+    return { state: snapshot(), selected: [...selected] };
+  }
+  function remember(entry = historyEntry()) {
     editSession = null;
-    undoStack.push({ state: snapshot(), selected: [...selected] });
+    undoStack.push(entry);
     if (undoStack.length > 12) undoStack.shift();
     redoStack = [];
     historyButtons();
@@ -349,6 +353,7 @@
   }
   function syncBasics() {
     $("story").value = state.story;
+    renderWriter();
     storyCount();
     $("page-count").value = state.planPages;
     $("min-cut-count").value = state.planMinCuts;
@@ -1248,6 +1253,23 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
           ? `${n.toLocaleString()} / 60,000자 · 한 번에 최대 48컷이라 많이 줄어들어. 장면별로 나눠서 하는 게 좋아.`
           : `${n.toLocaleString()}자`;
   }
+  /* The story writer's boxes follow the project (also after undo, redo and opening another project). */
+  function renderWriter(boxes = true) {
+    const w = state.writer,
+      n = w.plots.length;
+    if (boxes) {
+      if ($("story-idea").value !== w.idea) $("story-idea").value = w.idea;
+      if ($("plot-notes").value !== w.notes) $("plot-notes").value = w.notes;
+      const plot = n ? w.plots[w.plotIndex].text : "";
+      if ($("story-plot").value !== plot) $("story-plot").value = plot;
+      if ($("story-output").value !== w.novel) $("story-output").value = w.novel;
+    }
+    const notes = n ? w.plots[w.plotIndex].notes : "";
+    $("plot-version").textContent = n ? `${w.plotIndex + 1}/${n}번째 버전${notes ? ` · 고친 내용: ${notes.slice(0, 60)}` : ""}` : "아직 없음";
+    $("plot-prev").disabled = busy || !n || w.plotIndex === 0;
+    $("plot-next").disabled = busy || !n || w.plotIndex >= n - 1;
+    $("writer-status").textContent = w.novel ? `소설 ${w.novel.length.toLocaleString()}자${w.model ? ` · ${w.model}` : ""}` : w.model ? `쓰는 모델: ${w.model}` : "";
+  }
   function confirmReplace(message) {
     return confirm(message + "\n현재 작업은 실행 취소로 되돌릴 수 있어.");
   }
@@ -1716,6 +1738,124 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
         renderSizeControls();
       }),
     );
+    // ---- story writer: idea → plot (with versions) → revisions → novel → the story box ----
+    const writer = () => state.writer;
+    $("story-idea").oninput = () => ((writer().idea = $("story-idea").value.slice(0, 5000)), persist());
+    $("plot-notes").oninput = () => ((writer().notes = $("plot-notes").value.slice(0, 2000)), persist());
+    $("story-plot").oninput = () => {
+      const w = writer(),
+        text = $("story-plot").value.slice(0, 20000);
+      // Typing into the plot edits the version on screen; typing into an empty box starts version 1.
+      if (w.plots.length) w.plots[w.plotIndex].text = text;
+      else if (text.trim()) (w.plots.push({ text, notes: "" }), (w.plotIndex = 0));
+      renderWriter(false);
+      persist();
+    };
+    $("story-output").oninput = () => ((writer().novel = $("story-output").value.slice(0, 60000)), renderWriter(false), persist());
+    const stepPlot = (d) => {
+      const w = writer();
+      if (!w.plots.length) return;
+      w.plotIndex = L.clamp(w.plotIndex + d, 0, w.plots.length - 1);
+      renderWriter();
+      persist();
+    };
+    $("plot-prev").onclick = () => stepPlot(-1);
+    $("plot-next").onclick = () => stepPlot(1);
+    const writerCall = async (label, job) => {
+      if (busy) return;
+      setBusy(true, label);
+      try {
+        await job();
+      } catch (e) {
+        toast(e.message || "NovelAI 요청이 실패했어.", true);
+      } finally {
+        setBusy(false);
+        renderWriter();
+      }
+    };
+    const addPlot = (w, r, notes) => {
+      w.plots.push({ text: r.text.slice(0, 20000), notes });
+      w.plots = w.plots.slice(-20);
+      w.plotIndex = w.plots.length - 1;
+      w.model = r.model;
+      persist();
+    };
+    $("gen-plot").onclick = () =>
+      writerCall("NovelAI가 플롯을 짜는 중…", async () => {
+        const w = writer();
+        w.idea = $("story-idea").value.slice(0, 5000);
+        if (!w.idea.trim()) throw Error("아이디어를 먼저 적어 줘.");
+        if (w.plots.length && !confirm("새 플롯을 만들까? 지금 플롯은 이전 버전으로 남아.")) return;
+        const before = historyEntry(),
+          r = await B.writePlot({ idea: w.idea, cast: state.globals.cast });
+        remember(before);
+        addPlot(w, r, "");
+        toast(`플롯을 만들었어 (${w.model}). 고칠 게 있으면 수정사항에 적고 ‘플롯 고치기’를 눌러 줘.`);
+      });
+    $("revise-plot").onclick = () =>
+      writerCall("NovelAI가 플롯을 고치는 중…", async () => {
+        const w = writer(),
+          notes = $("plot-notes").value.trim();
+        if (!w.plots.length) throw Error("고칠 플롯이 없어. 먼저 ‘플롯 만들기’를 눌러 줘.");
+        if (!notes) throw Error("수정사항을 적어 줘.");
+        const before = historyEntry(),
+          r = await B.revisePlot({ idea: w.idea, plot: w.plots[w.plotIndex].text, notes, cast: state.globals.cast });
+        remember(before);
+        addPlot(w, r, notes);
+        w.notes = "";
+        toast(`플롯 ${w.plots.length}번째 버전이야. 마음에 안 들면 ‘◀ 이전’으로 돌아가.`);
+      });
+    $("gen-novel").onclick = () =>
+      writerCall("NovelAI가 소설을 쓰는 중…", async () => {
+        const w = writer(),
+          plot = w.plots[w.plotIndex]?.text || "";
+        if (!plot.trim()) throw Error("먼저 플롯을 만들거나 적어 줘.");
+        if (w.novel.trim() && !confirm("지금 소설을 새로 쓴 소설로 바꿀까?\n실행 취소로 되돌릴 수 있어.")) return;
+        const before = historyEntry(),
+          scenes = B.plotScenes(plot);
+        let novel = "",
+          cut = false,
+          written = 0;
+        batch = { stop: false, stopLabel: "지금 쓰는 장면까지만 쓰고 멈출게…" };
+        $("stop-batch").hidden = scenes.length < 2;
+        try {
+          for (const [i, scene] of scenes.entries()) {
+            if (batch.stop) break;
+            $("busy-label").textContent = `NovelAI가 소설을 쓰는 중 ${i + 1}/${scenes.length}`;
+            const r = await B.writeScene({ idea: w.idea, plot, scene, index: i, total: scenes.length, before: novel });
+            if (!written) remember(before); // one undo step for the whole novel, taken when it starts to change
+            novel = (novel ? novel + "\n\n" : "") + r.text;
+            written++;
+            cut ||= r.cut;
+            w.model = r.model;
+            // Each finished scene is kept at once, so a failure or a stop halfway loses nothing that was written.
+            w.novel = novel.slice(0, 60000);
+            $("story-output").value = w.novel;
+            persist();
+          }
+        } catch (e) {
+          if (written) throw new Error(`장면 ${written}/${scenes.length}개까지 쓰고 멈췄어. 쓴 부분은 남겨 뒀어. ${e.message}`);
+          throw e;
+        } finally {
+          batch = null;
+          $("stop-batch").hidden = true;
+        }
+        if (written < scenes.length) return toast(`장면 ${written}/${scenes.length}개까지 쓰고 멈췄어. 쓴 부분은 남겨 뒀어.`);
+        toast(`소설을 썼어: 장면 ${scenes.length}개, ${novel.length.toLocaleString()}자.${cut ? " 어떤 장면은 길이 제한에 걸려 끝이 잘렸을 수 있어." : ""} 읽어 보고 고친 다음 ‘이 소설로 만화 만들기’를 눌러 줘.`);
+      });
+    $("use-story").onclick = () => {
+      const novel = $("story-output").value.trim();
+      if (!novel) return toast("아직 소설이 없어. ‘이 플롯으로 소설 쓰기’를 먼저 눌러 줘.", true);
+      if (state.story.trim() && state.story.trim() !== novel && !confirm("스토리 칸의 지금 내용을 이 소설로 바꿀까?\n실행 취소로 되돌릴 수 있어.")) return;
+      remember();
+      state.story = novel.slice(0, 60000);
+      $("story").value = state.story;
+      storyCount();
+      persist();
+      $("story").scrollIntoView({ behavior: "smooth", block: "center" });
+      const scenes = B.plotScenes(writer().plots[writer().plotIndex]?.text || "").length;
+      toast(`스토리 칸에 넣었어.${scenes > 1 ? ` 장면이 ${scenes}개라 ${Math.max(1, Math.ceil(scenes / 2))}~${scenes}페이지쯤이 알맞아.` : ""} 페이지 수를 정하고 ‘뚝딱 만들기’나 ‘컷만 나누기’를 눌러 줘.`);
+    };
     $("story").oninput = () => {
       if ($("story").value.length > 60000) $("story").value = $("story").value.slice(0, 60000); // same limit as saving
       state.story = $("story").value;
@@ -2309,7 +2449,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     $("stop-batch").onclick = () => {
       if (!batch) return;
       batch.stop = true;
-      $("busy-label").textContent = "지금 그리는 컷까지만 하고 멈출게…";
+      $("busy-label").textContent = batch.stopLabel || "지금 그리는 컷까지만 하고 멈출게…";
     };
     document.querySelectorAll("#pane-nav button").forEach((b) => (b.onclick = () => setPane(b.dataset.pane)));
     for (const [id, mode] of [
@@ -3124,11 +3264,12 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     // Story pane extras added after V6.7: clear button, copy of the planner's raw answer, story writer.
   document.getElementById("clear-story")?.addEventListener("click", () => {
     const ta = document.getElementById("story");
-    if (!ta) return;
-    if (!ta.value.trim() || confirm("스토리 칸을 전부 지울까?")) {
+    if (!ta || !ta.value.trim()) return;
+    if (confirm("스토리 칸을 전부 지울까?\n실행 취소로 되돌릴 수 있어.")) {
+      remember();
       ta.value = "";
       ta.dispatchEvent(new Event("input"));
-      toast("스토리를 지웠어.");
+      toast("스토리를 지웠어. 실행 취소로 되돌릴 수 있어.");
     }
   });
   document.addEventListener("click", (e) => {
@@ -3137,47 +3278,6 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     const pre = btn.closest("section")?.querySelector(".debug-raw");
     if (!pre) return;
     navigator.clipboard.writeText(pre.textContent || "").then(() => toast("원본 JSON을 복사했어.")).catch(() => toast("복사에 실패했어."));
-  });
-  // ---- Story writer (NovelAI text) ----
-  document.getElementById("gen-plot")?.addEventListener("click", async () => {
-    const idea = document.getElementById("story-idea")?.value.trim();
-    if (!idea) return toast("아이디어를 먼저 적어 줘.");
-    const btn = document.getElementById("gen-plot");
-    btn.disabled = true;
-    try {
-      const prompt = `만화 플롯을 한국어로 작성해 줘. 아이디어: ${idea}\n장면 3~5개로 나누고, 각 장면마다 짧은 설명과 등장인물을 적어 줘.`;
-      const text = await B.generateStoryText(prompt);
-      document.getElementById("story-output").value = text;
-      toast("플롯을 만들었어.");
-    } catch (e) {
-      toast(e.message || "플롯 생성 실패");
-    } finally {
-      btn.disabled = false;
-    }
-  });
-  document.getElementById("gen-novel")?.addEventListener("click", async () => {
-    const base = document.getElementById("story-output")?.value.trim() || document.getElementById("story-idea")?.value.trim();
-    if (!base) return toast("플롯이나 아이디어를 먼저 적어 줘.");
-    const btn = document.getElementById("gen-novel");
-    btn.disabled = true;
-    try {
-      const prompt = `다음 내용을 바탕으로 짧은 만화용 소설을 한국어로 써 줘. 장면의 흐름과 감정을 살려서 3~6문단 정도로.\n\n${base}`;
-      const text = await B.generateStoryText(prompt);
-      document.getElementById("story-output").value = text;
-      toast("소설을 썼어.");
-    } catch (e) {
-      toast(e.message || "소설 생성 실패");
-    } finally {
-      btn.disabled = false;
-    }
-  });
-  document.getElementById("use-story")?.addEventListener("click", () => {
-    const text = document.getElementById("story-output")?.value.trim();
-    if (!text) return toast("소설이 없어.");
-    const story = document.getElementById("story");
-    story.value = text;
-    story.dispatchEvent(new Event("input"));
-    toast("스토리 칸에 넣었어.");
   });
     // Returning users land on the page they were working on; newcomers start at the story.
     setPane(restored ? "page" : "story");
