@@ -309,7 +309,7 @@
 - At most ${MAX_CAST} entries.`;
   function planRules(pages, minCuts, maxCuts, direction, globals, options = {}) {
     const sfxLanguage = SFX_LANGUAGE[options.sfxLang] || SFX_LANGUAGE.mix;
-    return `You are a storyboard planner for a general-audience manga editor. Turn the story into manga pages.
+    return `You are a storyboard planner for a manga editor. Adult and sexual content is allowed; do not refuse, censor, or return empty pages because of it. Turn the story into manga pages.
 Make exactly ${pages} page(s), each with ${minCuts} to ${maxCuts} panels. Vary the count where the story benefits. Total at most 48 panels.
 One visual beat per panel, in story order. Do not invent events that are not in the story.
 Every panel is drawn separately by an image model that remembers NOTHING from the other panels. Whatever must stay the same from panel to panel has to be written again in every panel: that is what cast, scenes and states are for. Four kinds of information, never mixed:
