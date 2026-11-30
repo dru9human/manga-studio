@@ -3121,7 +3121,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     refresh();
     status();
     refreshAnlas();
-    // Returning users land on the page they were working on; newcomers start 
+    // Story pane extras added after V6.7: clear button, copy of the planner's raw answer, story writer.
   document.getElementById("clear-story")?.addEventListener("click", () => {
     const ta = document.getElementById("story");
     if (!ta) return;
@@ -3138,10 +3138,6 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     if (!pre) return;
     navigator.clipboard.writeText(pre.textContent || "").then(() => toast("원본 JSON을 복사했어.")).catch(() => toast("복사에 실패했어."));
   });
-
-at the story.
-    setPane(restored ? "page" : "story");
-    window.addEventListener("resize", () => 
   // ---- Story writer (NovelAI text) ----
   document.getElementById("gen-plot")?.addEventListener("click", async () => {
     const idea = document.getElementById("story-idea")?.value.trim();
@@ -3183,8 +3179,9 @@ at the story.
     story.dispatchEvent(new Event("input"));
     toast("스토리 칸에 넣었어.");
   });
-
-!drag && renderCanvas());
+    // Returning users land on the page they were working on; newcomers start at the story.
+    setPane(restored ? "page" : "story");
+    window.addEventListener("resize", () => !drag && renderCanvas());
   }
   init().catch((e) => toast("편집기 초기화 오류: " + e.message, true));
 })();
