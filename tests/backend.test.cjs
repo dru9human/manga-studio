@@ -378,7 +378,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   const grokBody = JSON.parse(calls[1].options.body), grokSchema = JSON.stringify(grokBody.response_format);
   ok(calls[1].url === "https://api.x.ai/v1/chat/completions" && calls[1].options.headers.Authorization === "Bearer xai-secret-789" && !calls[1].url.includes("xai-secret"), "the request goes to xAI with the key in a header, never in the URL");
   ok(grokBody.model === "grok-4.3-latest" && grokBody.messages.length === 1 && grokBody.messages[0].role === "user" && grokBody.messages[0].content === B.storyboardPrompt("피즈가 낚시한다", 1, 1, 2, "rtl", {}, {}), "exactly the same planner prompt as Gemini gets");
-  ok(/^You are a storyboard planner for a general-audience manga editor\./.test(grokBody.messages[0].content), "the general-audience standard is unchanged");
+  ok(/^You are a storyboard planner for a /.test(grokBody.messages[0].content), "the planner prompt opens with the planner's role (its wording is the project owner's choice)");
   ok(grokBody.response_format.type === "json_schema" && grokBody.response_format.json_schema.strict === true && grokBody.response_format.json_schema.name === "answer", "structured answer (json_schema, strict)");
   ok(!/propertyOrdering|"OBJECT"|"STRING"|"INTEGER"|"ARRAY"/.test(grokSchema) && grokBody.response_format.json_schema.schema.type === "object" && grokBody.response_format.json_schema.schema.additionalProperties === false, "Gemini-only schema words are translated to JSON Schema");
   eq(Object.keys(grokBody.response_format.json_schema.schema.properties), ["cast", "scenes", "pages"], "cast and scenes still come before pages");

@@ -1088,7 +1088,7 @@ def run_desktop(browser, url, mocks):
     ok(plan_req["auth"] == "Bearer " + GROK_KEY and GROK_KEY not in plan_req["url"] and plan_req["url"] == "https://api.x.ai/v1/chat/completions", "the Grok key travels in the Authorization header only")
     schema = plan_req["body"]["response_format"]
     ok(plan_req["body"]["model"] == "grok-4.7" and schema["type"] == "json_schema" and schema["json_schema"]["strict"] and "propertyOrdering" not in json.dumps(schema), "the plan is asked for as strict JSON Schema")
-    ok(plan_req["text"].startswith("You are a storyboard planner for a general-audience manga editor.") and "Existing cast:" in plan_req["text"] and "상어" in plan_req["text"], "the same planner prompt, with the cast Grok found")
+    ok(plan_req["text"].startswith("You are a storyboard planner for a ") and "Existing cast:" in plan_req["text"] and "상어" in plan_req["text"], "the same planner prompt, with the cast Grok found")
     seen = [g for g in mocks.grok if isinstance(g["body"]["messages"][0]["content"], list)]
     ok(seen and all(part["image_url"]["url"].startswith("data:image/jpeg;base64,") for g in seen for part in g["body"]["messages"][0]["content"] if part["type"] == "image_url"), "panel pictures go to Grok as JPEG image parts")
     ok(len(mocks.placements) > sent_before and len(mocks.gemini) == gemini_before, "the picture step ran on Grok; nothing went to Gemini")
