@@ -1254,7 +1254,8 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
           : `${n.toLocaleString()}자`;
   }
   /* The last NovelAI problem stays under the writer until the next request works, so it can be read in full. */
-  let writerNote = "";
+  let writerNote = "",
+    writerFrom = ""; // where in NovelAI's reply the text was found, when it was not the usual place
   /* The story writer's boxes follow the project (also after undo, redo and opening another project). */
   function renderWriter(boxes = true) {
     const w = state.writer,
@@ -1271,7 +1272,9 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     $("plot-prev").disabled = busy || !n || w.plotIndex === 0;
     $("plot-next").disabled = busy || !n || w.plotIndex >= n - 1;
     $("writer-status").textContent =
-      writerNote || (w.novel ? `소설 ${w.novel.length.toLocaleString()}자${w.model ? ` · ${w.model}` : ""}` : w.model ? `쓰는 모델: ${w.model}` : "");
+      writerNote ||
+      (w.novel ? `소설 ${w.novel.length.toLocaleString()}자${w.model ? ` · ${w.model}` : ""}` : w.model ? `쓰는 모델: ${w.model}` : "") +
+        (writerFrom ? ` · 글을 읽은 곳: ${writerFrom}` : "");
     $("writer-status").classList.toggle("warn", !!writerNote);
   }
   function confirmReplace(message) {
@@ -1780,6 +1783,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       }
     };
     const addPlot = (w, r, notes) => {
+      writerFrom = r.from && r.from !== "content" ? r.from : "";
       w.plots.push({ text: r.text.slice(0, 20000), notes });
       w.plots = w.plots.slice(-20);
       w.plotIndex = w.plots.length - 1;
@@ -1834,6 +1838,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
             written++;
             cut ||= r.cut;
             w.model = r.model;
+            writerFrom = r.from && r.from !== "content" ? r.from : "";
             // Each finished scene is kept at once, so a failure or a stop halfway loses nothing that was written.
             w.novel = novel.slice(0, 60000);
             $("story-output").value = w.novel;

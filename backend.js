@@ -1725,7 +1725,17 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     const raw = await res.text().catch(() => ""),
       out = { content: "", reasoning: "", finish: "", kind: raw.trim() ? "text" : "empty", type: String(res.headers?.get?.("content-type") || "").split(";")[0], size: raw.length };
     const str = (v) =>
-      typeof v === "string" ? v : Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : typeof x?.text === "string" ? x.text : "")).join("") : "";
+      typeof v === "string"
+        ? v
+        : Array.isArray(v)
+          ? v.map(str).join("")
+          : v && typeof v === "object"
+            ? typeof v.text === "string"
+              ? v.text
+              : typeof v.content === "string"
+                ? v.content
+                : ""
+            : "";
     const take = (choice) => {
       if (!choice || typeof choice !== "object") return;
       const m = choice.message || choice.delta || {};
@@ -1741,6 +1751,8 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
       out.kind = "json";
       take(Array.isArray(data.choices) ? data.choices[0] : null);
       if (!out.content && typeof data.output === "string") out.content = data.output;
+      out.strings = stringsIn(data);
+      out.map = shapeOf(data);
     } else if (/^data:/m.test(raw)) {
       out.kind = "stream";
       for (const line of raw.split(/\r?\n/)) {
@@ -1753,7 +1765,50 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
       }
     }
     out.thinking = splitThinking(out.content).thinking; // thinking written into the text itself, between tags
+    out.strings ||= [];
+    out.map ||= "";
     return out;
+  }
+  /* Every piece of text in a reply and where it sits. */
+  function stringsIn(value, path = "", out = [], depth = 0) {
+    if (out.length >= 300 || depth > 8) return out;
+    if (typeof value === "string") out.push({ path, text: value });
+    else if (Array.isArray(value)) value.slice(0, 40).forEach((v, i) => stringsIn(v, `${path}[${i}]`, out, depth + 1));
+    else if (value && typeof value === "object") for (const [k, v] of Object.entries(value)) stringsIn(v, path ? `${path}.${k}` : k, out, depth + 1);
+    return out;
+  }
+  /* The reply's layout without its words: each field, and for text how long it is. For an error message. */
+  function shapeOf(value) {
+    const parts = [];
+    (function walk(v, path, depth) {
+      if (parts.length >= 30 || depth > 8) return;
+      if (typeof v === "string") parts.push(`${path}(${v.length})`);
+      else if (Array.isArray(v)) {
+        if (!v.length) parts.push(`${path}[]`);
+        v.slice(0, 3).forEach((x, i) => walk(x, `${path}[${i}]`, depth + 1));
+        if (v.length > 3) parts.push(`${path}[…${v.length}개]`);
+      } else if (v && typeof v === "object") {
+        const entries = Object.entries(v);
+        if (!entries.length) parts.push(`${path}{}`);
+        for (const [k, x] of entries) walk(x, path ? `${path}.${k}` : k, depth + 1);
+      } else parts.push(v === null ? `${path}(null)` : path);
+    })(value, "", 0);
+    return parts.join(" ").slice(0, 600);
+  }
+  /* The longest piece of writing in a reply that is not the request coming back. Used when the reply
+     carries its text under a name other than the usual ones. Thinking-named fields can be left out. */
+  function findText(strings, messages, { skipThinking = false } = {}) {
+    const flat = (t) => String(t).replace(/\s+/g, " ").trim();
+    const sent = messages.map((m) => flat(m.content));
+    const echo = (t) => sent.some((m) => m.includes(t) || t.includes(m.slice(0, 40)));
+    const meta = /(^|\.)(id|object|model|role|finish_reason|stop_reason|system_fingerprint|created|type|name|status|index)$/,
+      notice = /(^|\.)(error|errors|warning|warnings|detail|details)(\.|\[|$)|^message$/;
+    return (
+      strings
+        .map((x) => ({ ...x, flat: flat(x.text) }))
+        .filter((x) => x.flat.length >= 8 && !meta.test(x.path) && !notice.test(x.path) && !(skipThinking && /reason|think/i.test(x.path)) && !echo(x.flat))
+        .sort((a, b) => b.flat.length - a.flat.length)[0] || null
+    );
   }
   async function novelaiTextModels() {
     const token = keys.get("novelai");
@@ -1802,23 +1857,34 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
       res = await send(writerModel);
     }
     if (!res.ok) throw writerError(res.status, await errorDetail(res));
-    const reply = await readChat(res);
-    let text = writerText(reply.content);
+    const reply = await readChat(res),
+      cut = reply.finish === "length";
+    let text = writerText(reply.content),
+      from = "content";
     // Some servers file the whole answer under the separate thinking field when the model did not think
     // (no tags to tell them apart): then that is the answer.
-    if (!text && reply.reasoning.trim() && reply.finish !== "length") text = writerText(reply.reasoning);
+    if (!text && reply.reasoning.trim() && !cut) (text = writerText(reply.reasoning)), (from = "reasoning");
+    // Text under another name: take the longest piece of writing that is not our request coming back.
+    // When the length ran out, a thinking-named field is thinking, not the answer.
     if (!text) {
-      const thought = reply.reasoning.length + reply.thinking.length;
+      const found = findText(reply.strings, quiet, { skipThinking: cut });
+      if (found) (text = writerText(found.text)), (from = found.path);
+    }
+    if (!text) {
+      const named = reply.strings
+        .filter((x) => /reason|think/i.test(x.path) && !/(^|\.)(reasoning_content|reasoning|finish_reason|stop_reason)$/.test(x.path))
+        .reduce((n, x) => n + x.text.length, 0);
+      const thought = reply.reasoning.length + reply.thinking.length + named;
       const why =
         reply.finish === "length" && thought
           ? "모델이 생각하는 데 한 번에 쓸 수 있는 길이를 다 써서 본문까지 못 갔어."
           : reply.kind === "json" || reply.kind === "stream"
             ? "답은 왔는데 본문 칸이 비어 있었어."
             : "답을 글로 읽지 못했어.";
-      const seen = `확인용: ${reply.kind}${reply.type ? ` · ${reply.type}` : ""} · 끝난 이유 ${reply.finish || "없음"} · 본문 칸 ${reply.content.length}자 · 생각 ${thought}자 · ${reply.size}바이트 · ${writerModel}`;
+      const seen = `확인용: ${reply.kind}${reply.type ? ` · ${reply.type}` : ""} · 끝난 이유 ${reply.finish || "없음"} · 본문 칸 ${reply.content.length}자 · 생각 ${thought}자 · 전체 ${reply.size.toLocaleString("en-US")}자 · ${writerModel}${reply.map ? ` · 구조: ${reply.map}` : ""}`;
       throw new ApiError(`NovelAI가 빈 글을 보냈어. ${why} (${seen})`, { provider: "NovelAI", kind: "empty", retryable: true });
     }
-    return { text, model: writerModel, cut: reply.finish === "length" };
+    return { text, model: writerModel, cut, from };
   }
   const WRITER_RULES = `너는 일반 독자용 만화의 원작을 쓰는 작가야. 한국어로 써.
 만화로 그리기 좋게 써: 장면마다 장소와 시간, 나오는 인물, 옷차림, 눈에 보이는 행동, 짧은 대사가 분명하게 드러나야 해.

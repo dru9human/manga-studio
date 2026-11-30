@@ -532,7 +532,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   eq((await B.writePlot({ idea: "x" })).text, "1. 출항 — 부두\n2. 입질 — 바다", "an answer filed under the separate thinking field (no thinking happened) is used");
   script = [reply({ content: null, reasoning_content: "Let me plan the scenes. First, the boy..." }, "length")];
   e = await B.writePlot({ idea: "x" }).catch((x) => x);
-  ok(/빈 글/.test(e.message) && /생각하는 데 한 번에 쓸 수 있는 길이를 다 써서/.test(e.message) && e.message.includes("확인용: json · application/json · 끝난 이유 length · 본문 칸 0자 · 생각 41자") && e.message.includes("glm-4-6"),
+  ok(/빈 글/.test(e.message) && /생각하는 데 한 번에 쓸 수 있는 길이를 다 써서/.test(e.message) && e.message.includes("확인용: json · application/json · 끝난 이유 length · 본문 칸 0자 · 생각 41자") && e.message.includes("glm-4-6 · 구조: id(1) object(15) model(7) choices[0].index choices[0].finish_reason(6) choices[0].message.role(9) choices[0].message.content(null) choices[0].message.reasoning_content(41)"),
     `thinking that used up the length is named, with what came back: ${e.message}`);
   script = [reply({ content: "<think>먼저 장면을 나누면, 첫째" }, "length")];
   ok(/생각하는 데 한 번에 쓸 수 있는 길이를 다 써서/.test((await B.writePlot({ idea: "x" }).catch((x) => x)).message), "so is thinking written into the text that never closed");
@@ -547,7 +547,24 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   eq((await B.writePlot({ idea: "x" })).text, "1. 출항", "an event stream is put together");
   script = [response(200, "upstream hiccup", "text/plain")];
   e = await B.writePlot({ idea: "x" }).catch((x) => x);
-  ok(/답을 글로 읽지 못했어/.test(e.message) && e.message.includes("확인용: text · text/plain · 끝난 이유 없음 · 본문 칸 0자 · 생각 0자 · 15바이트"), `a reply that is not chat JSON is described: ${e.message}`);
+  ok(/답을 글로 읽지 못했어/.test(e.message) && e.message.includes("확인용: text · text/plain · 끝난 이유 없음 · 본문 칸 0자 · 생각 0자 · 전체 15자 · glm-4-6") && !e.message.includes("구조:"), `a reply that is not chat JSON is described: ${e.message}`);
+  // ---- the second real run: a JSON reply of 3,231 characters, finish "stop", and nothing in content or the
+  // usual thinking fields. The text was under another name: it is found wherever it is, but never our request.
+  script = [reply({ content: "", reasoning_text: "1. 출항 — 부두, 아침\n등장: 피즈\n\n2. 입질 — 바다" })];
+  r = await B.writePlot({ idea: "바닷가 꼬마 이야기" });
+  eq([r.text, r.from], ["1. 출항 — 부두, 아침\n등장: 피즈\n\n2. 입질 — 바다", "choices[0].message.reasoning_text"], "text under an unexpected name is found, and where it was is reported");
+  script = [reply({ content: { type: "text", text: "1. 출항" } })];
+  eq((await B.writePlot({ idea: "x" })).text, "1. 출항", "text sent as one part object is read");
+  script = [response(200, { id: "c", object: "chat.completion", model: "glm-4-6", prompt: "[gMASK]<sop><|system|>\n너는 일반 독자용 만화의 원작을 쓰는 작가야. 한국어로 써.\n만화로 그리기 좋게 써<|user|>\n아이디어:\n바닷가 꼬마 이야기", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "" } }], usage: { prompt_tokens: 120, completion_tokens: 1 } })];
+  e = await B.writePlot({ idea: "바닷가 꼬마 이야기" }).catch((x) => x);
+  ok(/답은 왔는데 본문 칸이 비어 있었어/.test(e.message) && e.message.includes("구조: id(1) object(15) model(7) prompt(") && e.message.includes("choices[0].message.content(0)") && e.message.includes("usage.prompt_tokens"),
+    `our own request coming back is not taken for the answer; the reply's layout is shown: ${e.message}`);
+  script = [reply({ content: "", thinking: "Okay, the user wants a plot. Let me count the scenes..." }, "length")];
+  e = await B.writePlot({ idea: "x" }).catch((x) => x);
+  ok(/생각하는 데 한 번에 쓸 수 있는 길이를 다 써서/.test(e.message) && e.message.includes("생각 55자"), `thinking under another name that used up the length is counted as thinking: ${e.message}`);
+  script = [reply({ content: "", output_text: "1. 출항 — 부두\n2. 입질 — 바다 위에서 문어가" }, "length")];
+  r = await B.writePlot({ idea: "x" });
+  eq([r.text, r.cut, r.from], ["1. 출항 — 부두\n2. 입질 — 바다 위에서 문어가", true, "choices[0].message.output_text"], "an answer under another name that ran out of length is still shown, marked as cut");
   script = [chat("<think>…</think>   ")];
   ok(/빈 글/.test((await B.writePlot({ idea: "x" }).catch((x) => x)).message), "an empty answer is explained");
   console.log(`PASS: ${checks} backend assertions (prompts, parsing, NovelAI request, ZIP, keys, errors, Grok, story writer).`);

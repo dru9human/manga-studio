@@ -1144,6 +1144,13 @@ def run_desktop(browser, url, mocks):
     ok(NOVELAI_TOKEN not in saved_text and GROK_KEY not in saved_text and GEMINI_KEY not in saved_text, "and holds no key")
     ok((len(mocks.gemini), len(mocks.grok), len(mocks.novelai)) == others, "the writer used only NovelAI's text API: nothing went to Gemini, Grok or the image API")
     page.screenshot(path=str(SHOTS / "desktop_writer.png"), full_page=False)
+    # NovelAI's second real reply had its text under another name: it is found, and where is shown
+    mocks.writer_script = [{"content": "", "reasoning_text": Mocks.PLOT.replace("내일 또 와.", "다른 칸에서 온 플롯")}]
+    page.click("#gen-plot")
+    page.wait_for_function("document.querySelector('#story-plot').value.includes('다른 칸에서 온 플롯')", timeout=20000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    ok(page.inner_text("#plot-version") == "3/3번째 버전" and page.inner_text("#writer-status").endswith("· 글을 읽은 곳: choices[0].message.reasoning_text")
+       and "warn" not in (page.get_attribute("#writer-status", "class") or ""), f"text under another name in NovelAI's reply is read, and where it was is shown: {page.inner_text('#writer-status')}")
 
     # --- old V5.1 projects (row layouts) still open
     legacy = {"schemaVersion": 5, "title": "old", "story": "옛 프로젝트", "pages": [[{"summary": "a"}, {"summary": "b"}, {"summary": "c"}]],
