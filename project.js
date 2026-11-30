@@ -58,6 +58,8 @@
     useCoords: true,
     // Leave out look and outfit tags the camera cannot show (shoes in a close-up, eyes from behind).
     cameraFilter: true,
+    // May the planner fill in a cast entry whose look is still empty? What the user wrote is never changed either way.
+    fillBlankCast: true,
   };
   const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
   /* Who is in a brand-new panel: the first two characters of the cast, like the two-character editor did. */
@@ -207,6 +209,7 @@
     settings.sceneSeed = obj.settings?.sceneSeed !== false;
     settings.useCoords = obj.settings?.useCoords !== false;
     settings.cameraFilter = obj.settings?.cameraFilter !== false;
+    settings.fillBlankCast = obj.settings?.fillBlankCast !== false;
     // Notes from the last planning run: which states were corrected and why.
     const info = obj.planInfo && typeof obj.planInfo === "object" ? obj.planInfo : {};
     const planInfo = {

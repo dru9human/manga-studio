@@ -202,9 +202,33 @@
   const SIDES = ["auto", "left", "center", "right"];
   /* A continuing state lives in a slot; a new state in the same slot replaces the old one.
      outfit replaces the cast member's default outfit while it lasts. */
-  const STATE_SLOTS = ["outfit", "held", "body", "face", "posture", "other"];
+  const STATE_SLOTS = ["outfit", "added", "removed", "held", "body", "face", "posture", "other"];
   const STATE_STATUS = ["start", "keep", "change", "end"];
-  const MAX_STATES = 6;
+  const MAX_STATES = 8;
+  /* Planners (and people pasting answers from a chat AI) do not always use the exact words. */
+  const SLOT_ALIASES = {
+    outfit: ["clothes", "clothing", "costume", "attire", "wardrobe", "dress", "garment", "의상", "옷", "차림", "복장", "옷차림"],
+    added: ["add", "extra", "accessory", "accessories", "worn", "wearing", "덧입은 것", "추가", "추가로 입은 것", "걸친 것", "장신구", "액세서리"],
+    removed: ["remove", "taken off", "took off", "off", "벗은 것", "벗음", "제거", "벗은 옷"],
+    held: ["hold", "holding", "hand", "hands", "carry", "carrying", "item", "items", "prop", "props", "손", "손에 든 것", "든 것", "소지품", "소품", "들고 있는 것"],
+    body: ["skin", "physical", "condition", "body state", "몸", "몸 상태", "신체", "신체 상태"],
+    face: ["expression", "facial", "얼굴", "표정"],
+    posture: ["pose", "position", "stance", "자세", "포즈"],
+    other: ["etc", "misc", "기타", "그 외"],
+  };
+  const STATUS_ALIASES = {
+    start: ["begin", "begins", "began", "started", "starts", "new", "on", "add", "added", "시작", "시작됨", "새로"],
+    keep: ["continue", "continues", "continued", "continuing", "same", "ongoing", "maintain", "maintained", "kept", "keeps", "hold", "유지", "계속", "그대로", "지속"],
+    change: ["changed", "changes", "update", "updated", "replace", "replaced", "switch", "switched", "modify", "modified", "변경", "변화", "바뀜", "교체"],
+    end: ["ended", "ends", "ending", "stop", "stopped", "stops", "finish", "finished", "remove", "removed", "off", "done", "over", "none", "clear", "cleared", "gone", "종료", "끝", "끝남", "해제", "제거", "없어짐"],
+  };
+  const aliasLookup = (table) => {
+    const map = new Map();
+    for (const [key, words] of Object.entries(table)) for (const w of [key, ...words]) map.set(w, key);
+    return (value) => map.get(String(value ?? "").trim().toLowerCase().replace(/[_-]+/g, " ")) || null;
+  };
+  const slotOf = aliasLookup(SLOT_ALIASES),
+    statusOf = aliasLookup(STATUS_ALIASES);
   const MAX_CAST = 12,
     MAX_SCENES = 40,
     MAX_ACTORS = 6; // NovelAI takes up to six character prompts per picture
@@ -270,11 +294,12 @@ Fields of each panel:
 - actors: the cast members visible in this panel, each {id, tags, states, side}. Use cast ids only. At most 3 actors of kind character in one panel; when more are present, name the most important three and put the others in common as a crowd (e.g. "crowd in background"). Use [] for a panel with nobody in it.
   - tags: what is true for THIS panel only: pose, action and facial expression of that actor, as compact English tags (no permanent appearance, no art style). Never swap who acts and who is acted upon. Anything the story says is visible in this panel must be here or in states: do not drop it to save tags.
   - states: the actor's CONTINUING conditions, things that stay true over several panels. Each is {slot, tags, status}.
-    slot: outfit = a change of clothes: the FULL outfit worn now, it replaces the cast outfit (e.g. "white swimsuit", "blue pajamas", "black jacket removed, white shirt"). held = things in the hands or carried. body = condition of the body: wet, injured, bandaged, dirty, transformed. face = a lasting facial condition: mouth held open, eyes closed, tears, blush. posture = a lasting position: sitting, lying, tied up, riding. other = anything else.
+    slot: outfit = a COMPLETE change of clothes: the full outfit worn now; it replaces the cast outfit (e.g. "white swimsuit", "blue pajamas"). added = something put on in addition to the current clothes (a hat, a scarf, a backpack, glasses): the rest of the clothes stay as they are. removed = pieces of the current clothes that were taken off (jacket, shoes): name the piece, the rest stays. held = things in the hands or carried. body = condition of the body: wet, injured, bandaged, dirty, transformed, a changed colour or shape. face = a lasting facial condition: mouth held open, eyes closed, tears, blush. posture = a lasting position: sitting, lying, tied up, riding. other = anything else.
+    When only part of something changes, change only that part: a hat put on is "added", not a new outfit; someone who picks up a second thing holds both ("fishing rod, bucket").
     status: start = begins in this panel. keep = began earlier and is still true; copy the tags exactly as they were. change = the same slot gets new tags (holding a fish instead of a rod). end = it stops being true in THIS panel: write the row once with status end, and never list that state again.
     In every panel where the actor appears, list ALL of that actor's active states: one row per slot, with status keep for the ones that continue. Go through the previous panel's rows one by one and decide for each: keep, change or end. Do not let a state continue after the story has ended it (a mouth closes, a held thing is put down, wet clothes dry, a costume is taken off), and do not lose a state the story has not ended.
     A feature that belongs to one scene only (a costume, a wound, something carried) is a state that starts and ends, never part of the cast look.
-    When the scene changes, nothing is carried over by itself: in the actor's first panel of the new scene list again, with status keep, every state that is still true there. What you do not list has ended.
+    When the scene changes: what someone wears (outfit, added, removed) and the condition of their body go with them and continue until you end them, so write an end row when they are over (changed back, dried, healed, the next day). Things held, facial conditions and postures belong to the moment: they do not continue into a new scene unless you list them again with status keep.
     Use [] when the actor has no continuing condition.
   - side: left | center | right | auto, where the actor stands in the picture. Within one scene keep each actor on the same side unless the story moves them (two people talking: one left, one right, every panel). Use auto for a lone actor or when it does not matter.
 - lines: what is said in this panel, in speaking order, at most 3. Each is {speaker, text, tone}. speaker: the cast id of who speaks, 0 for a caption with no speaker. text: natural spoken Korean, at most about 20 characters; split a longer speech into two lines with the same speaker. tone: speech | shout | thought | narration. Use [] when nobody speaks. Lines become speech balloons added by the editor; they are NOT drawn by the image model.
@@ -374,12 +399,17 @@ ${story}
       if (withStatus) return [{ slot: "other", tags, status: "full" }];
       return tags ? [{ slot: "other", tags }] : [];
     }
+    // Looser shapes an answer may come in: { held: "rod", body: "wet" } or ["wet", "holding rod"].
+    let rows = [];
+    if (Array.isArray(value)) rows = value.map((r) => (typeof r === "string" ? { slot: "other", tags: r } : r));
+    else if (value && typeof value === "object")
+      rows = Object.entries(value).map(([slot, v]) => (v && typeof v === "object" && !Array.isArray(v) ? { slot, ...v } : { slot, tags: Array.isArray(v) ? v.join(", ") : v }));
     const out = [];
-    for (const r of Array.isArray(value) ? value : []) {
+    for (const r of rows) {
       if (!r || typeof r !== "object") continue;
-      const slot = STATE_SLOTS.includes(r.slot) ? r.slot : "other",
-        tags = cleanText(r.tags, 300);
-      if (withStatus) out.push({ slot, tags, status: STATE_STATUS.includes(r.status) ? r.status : "keep" });
+      const slot = slotOf(r.slot ?? r.type ?? r.kind) || "other",
+        tags = cleanText(r.tags ?? r.tag ?? r.value ?? r.text, 300);
+      if (withStatus) out.push({ slot, tags, status: statusOf(r.status ?? r.state) || "keep" });
       else if (tags) {
         const same = out.find((o) => o.slot === slot);
         if (same) same.tags += ", " + tags;
@@ -402,13 +432,31 @@ ${story}
   /* Turns the planner's start/keep/change/end rows into the states that are active in each panel.
      The ledger decides, not the wording of a single panel:
      - keep uses the tags the state started with, so the wording cannot drift (unless the new tags
-       are plainly a part of the old ones or add to them: that is a change under the wrong label);
+       plainly describe the same thing in a new condition: that is a change under the wrong label);
      - end removes the state from this panel on;
-     - a state that is neither listed nor ended is carried on inside its scene, but not into the next
-       scene: there the planner has to list it again, so nothing leaks from one scene into another;
+     - a state that is neither listed nor ended is carried on inside its scene; into the next scene
+       only clothes and body conditions follow the character, the rest has to be listed again;
      - an old-style free-text state ("full") replaces everything, as it did in V6.3.
      Returns notes about every correction, for the prompt inspector. */
-  const SLOT_NAMES = { outfit: "차림", held: "손에 든 것", body: "몸 상태", face: "얼굴", posture: "자세", other: "기타" };
+  const SLOT_NAMES = { outfit: "차림", added: "덧입은 것", removed: "벗은 것", held: "손에 든 것", body: "몸 상태", face: "얼굴", posture: "자세", other: "기타" };
+  /* What outlasts a change of scene without being listed again: what someone wears and the condition
+     of their body go with them; what they hold, a facial condition and a posture belong to the moment. */
+  const CARRIED_ACROSS_SCENES = ["outfit", "added", "removed", "body"];
+  const wordsOf = (tag) => tagKey(tag).split(" ").filter(Boolean);
+  /* A "keep" whose tags differ from what the state started with is either a real change under the
+     wrong label or just other words for the same thing:
+       part of the old tags, or the old tags plus more          → change ("wet, wet hair" → "wet hair")
+       an old tag with words added ("broken fishing rod")       → change: the same thing in a new condition
+       an old tag cut short ("grey pajamas" → "pajamas"),
+       or different words altogether ("mouth agape")            → rewording: keep the first wording */
+  function keepMeans(before, now) {
+    const old = tagKeys(before),
+      fresh = tagKeys(now),
+      words = (k) => k.split(" ");
+    if (fresh.every((k) => old.includes(k)) || old.every((k) => fresh.includes(k))) return "change";
+    const elaborates = (n) => old.some((o) => o !== n && words(o).every((w) => words(n).includes(w)));
+    return fresh.every((n) => old.includes(n) || elaborates(n)) ? "change" : "reword";
+  }
   const sameTags = (a, b) => tagKeys(a).join("|") === tagKeys(b).join("|");
   function resolveStates(pages, cast) {
     const active = new Map(),
@@ -426,7 +474,8 @@ ${story}
             say = (text) => notes.length < 200 && notes.push(`${pi + 1}-${ci + 1} ${nameOf(a.id)}: ${text}`);
           for (const r of a.states) {
             const label = SLOT_NAMES[r.slot];
-            if (r.status === "end") {
+            // "Changed" to nothing is an end.
+            if (r.status === "end" || (r.status === "change" && !r.tags)) {
               ended.add(r.slot);
               if (!prev.has(r.slot)) say(`끝낸다고 한 ‘${label}’ 상태가 앞 컷에 없었어.`);
               continue;
@@ -434,14 +483,14 @@ ${story}
             let tags = r.tags;
             if (r.status === "keep") {
               if (prev.has(r.slot)) {
-                const before = tagKeys(prev.get(r.slot)),
-                  now = tagKeys(tags);
                 if (!tags || sameTags(tags, prev.get(r.slot))) tags = prev.get(r.slot);
-                else if (now.every((k) => before.includes(k)) || before.every((k) => now.includes(k)))
-                  // Part of it remains, or something was added: that is a real change under the wrong label.
-                  say(`‘${label}’ 유지라고 했지만 태그가 ${now.length < before.length ? "일부만 남아서" : "늘어서"} 변경으로 봤어: ${prev.get(r.slot)} → ${tags}`);
+                else if (keepMeans(prev.get(r.slot), tags) === "change")
+                  // The same thing in a new condition (a rod that is now broken, part of it gone, something added):
+                  // a real change under the wrong label.
+                  say(`‘${label}’ 유지라고 했지만 내용이 달라져서 변경으로 봤어: ${prev.get(r.slot)} → ${tags}`);
                 else {
-                  say(`‘${label}’ 유지인데 태그가 달라져서 처음 태그로 맞췄어: ${tags} → ${prev.get(r.slot)}`);
+                  // Other words for the same state: go back to the first wording so it does not drift.
+                  say(`‘${label}’ 유지인데 표현만 달라져서 처음 태그로 맞췄어: ${tags} → ${prev.get(r.slot)}`);
                   tags = prev.get(r.slot);
                 }
               } else if (tags) say(`‘${label}’ 유지라고 했지만 앞 컷에 없어서 여기서 시작한 걸로 봤어: ${tags}`);
@@ -449,15 +498,25 @@ ${story}
             if (!tags) continue;
             next.set(r.slot, next.has(r.slot) && !sameTags(next.get(r.slot), tags) ? `${next.get(r.slot)}, ${tags}` : tags);
           }
+          // Things put on or taken off belong to the outfit they were added to: a new outfit starts clean.
+          const newOutfit = ended.has("outfit") || (next.has("outfit") && prev.has("outfit") && !sameTags(next.get("outfit"), prev.get("outfit"))) || (next.has("outfit") && !prev.has("outfit"));
           if (!full)
             for (const [slot, tags] of prev) {
               if (next.has(slot) || ended.has(slot)) continue;
-              if (sceneChanged) {
+              if (newOutfit && ["added", "removed"].includes(slot)) {
+                say(`옷을 갈아입어서 ‘${SLOT_NAMES[slot]}’ 상태(${tags})는 끝난 걸로 봤어.`);
+                continue;
+              }
+              if (sceneChanged && !CARRIED_ACROSS_SCENES.includes(slot)) {
                 say(`장면이 바뀌었고 다시 적지 않아서 ‘${SLOT_NAMES[slot]}’ 상태(${tags})는 끝난 걸로 봤어.`);
                 continue;
               }
               next.set(slot, tags);
-              say(`‘${SLOT_NAMES[slot]}’ 상태(${tags})가 목록에서 빠졌는데 끝났다는 표시가 없어서 이어 갔어.`);
+              say(
+                sceneChanged
+                  ? `장면이 바뀌었지만 ‘${SLOT_NAMES[slot]}’ 상태(${tags})는 끝났다는 표시가 없어서 이어 갔어. 옷과 몸 상태는 장면이 바뀌어도 이어져.`
+                  : `‘${SLOT_NAMES[slot]}’ 상태(${tags})가 목록에서 빠졌는데 끝났다는 표시가 없어서 이어 갔어.`,
+              );
             }
           a.states = STATE_SLOTS.filter((slot) => next.has(slot)).map((slot) => ({ slot, tags: next.get(slot) }));
           active.set(a.id, next);
@@ -466,6 +525,94 @@ ${story}
       }),
     );
     return notes;
+  }
+  /* ---- matching the planner's cast with the cast the editor already has ----
+     The user's entries are theirs: name, kind, look and outfit are never overwritten, and they stay
+     in the cast and in the panels even when the planner's answer leaves them out. Entries are matched
+     by name first; a matching number only counts when the entry is plainly the same one (same look,
+     or a blank entry being filled in). Everything else is a new member with a number of its own.
+     Returns the cast to use, a map from the planner's ids to the editor's ids, and notes. */
+  const nameKey = (name) => String(name ?? "").toLowerCase().replace(/\s+/g, "");
+  const PLACEHOLDER_NAME = /^(등장인물|캐릭터|character|actor)\s*\d+$/i;
+  const HANGUL = /[\uac00-\ud7a3]/;
+  function lookOverlap(a, b) {
+    const x = tagKeys(a),
+      y = tagKeys(b);
+    if (!x.length || !y.length) return 0;
+    return x.filter((k) => y.includes(k)).length / Math.min(x.length, y.length);
+  }
+  function reconcileCast(existing, proposed, options = {}) {
+    const mine = normalizeCast(existing),
+      theirs = normalizeCast(proposed),
+      map = new Map(),
+      notes = [],
+      claimed = new Set(),
+      fill = options.fillBlank !== false;
+    const adopt = (c, e, how) => {
+      map.set(c.id, e.id);
+      claimed.add(e.id);
+      if (how) notes.push(how);
+      // A name nobody chose ("캐릭터 1" from an old project) may take the real name.
+      if (PLACEHOLDER_NAME.test(e.name) && c.name && !PLACEHOLDER_NAME.test(c.name) && !mine.some((m) => m !== e && nameKey(m.name) === nameKey(c.name))) e.name = c.name;
+      if (!e.look && c.look && fill) {
+        // A blank entry may be filled in. Whatever the user wrote, including an empty outfit next to a look, stays.
+        e.look = c.look;
+        if (!e.outfit && e.kind === "character") e.outfit = c.outfit;
+        notes.push(`등장인물 ‘${e.name}’: 비어 있던 생김새를 컷 나누기 AI가 채웠어 (${e.look}).`);
+      }
+    };
+    const pending = [];
+    // 1. the same name is the same cast member, whatever number the answer gives it
+    for (const c of theirs) {
+      const e = mine.find((m) => !claimed.has(m.id) && nameKey(m.name) === nameKey(c.name));
+      if (e) adopt(c, e, e.id !== c.id ? `등장인물 ‘${e.name}’: 답이 번호를 ${c.id}번으로 바꿔 적었지만 이름으로 찾아서 원래 번호(${e.id}번)에 맞췄어.` : "");
+      else pending.push(c);
+    }
+    // 2. the same number counts when it is plainly the same entry; 3. a very similar look under another name and number
+    const fresh = [];
+    for (const c of pending) {
+      const byId = mine.find((m) => !claimed.has(m.id) && m.id === c.id),
+        // Same number, another name: the same entry, unless both carry real names in the same script with
+        // different looks (then the answer has reused the number for somebody else). "피즈" and "Fizz" are
+        // one name written two ways; "하람" and "상어" are two characters.
+        sameEntry =
+          byId &&
+          byId.kind === c.kind &&
+          (!byId.look ||
+            PLACEHOLDER_NAME.test(byId.name) ||
+            PLACEHOLDER_NAME.test(c.name) ||
+            lookOverlap(byId.look, c.look) >= 0.5 ||
+            HANGUL.test(byId.name) !== HANGUL.test(c.name) ||
+            // a longer or shorter form of the same name ("민우" and "김민우")
+            nameKey(byId.name).includes(nameKey(c.name)) ||
+            nameKey(c.name).includes(nameKey(byId.name)));
+      if (sameEntry) {
+        const renamed = nameKey(byId.name) !== nameKey(c.name) && !PLACEHOLDER_NAME.test(byId.name) && !PLACEHOLDER_NAME.test(c.name);
+        adopt(c, byId, renamed ? `등장인물 ‘${byId.name}’: 답이 이름을 ‘${c.name}’(으)로 바꿔 적었지만 네가 적은 이름과 생김새를 그대로 뒀어.` : "");
+        continue;
+      }
+      const twin = mine.find((m) => !claimed.has(m.id) && m.kind === c.kind && lookOverlap(m.look, c.look) >= 0.75 && tagKeys(m.look).length >= 2);
+      if (twin) adopt(c, twin, `등장인물 ‘${twin.name}’: 답이 ‘${c.name}’(${c.id}번)(으)로 다시 적었지만 생김새가 같아서 같은 등장인물로 봤어.`);
+      else fresh.push(c);
+    }
+    // 4. everything else is new, with a number nobody has
+    for (const c of fresh) {
+      if (mine.length >= MAX_CAST) {
+        notes.push(`등장인물 ‘${c.name}’: 목록이 ${MAX_CAST}개로 꽉 차서 더하지 못했어. 이 등장인물은 컷에서 빠졌어.`);
+        continue;
+      }
+      const taken = mine.some((m) => m.id === c.id),
+        id = taken ? Math.max(0, ...mine.map((m) => m.id)) + 1 : c.id,
+        owner = taken ? mine.find((m) => m.id === c.id) : null;
+      mine.push({ ...c, id });
+      map.set(c.id, id);
+      claimed.add(id);
+      // A plain newcomer is not a correction; a newcomer that reused somebody's number is.
+      if (owner) notes.push(`등장인물 ‘${c.name}’: 답이 ${c.id}번을 썼지만 그 번호는 ‘${owner.name}’ 거라서 새 번호(${id}번)로 등록했어. ‘${owner.name}’와(과) 같은 인물이면 이야기 화면에서 합쳐 줘.`);
+    }
+    // Numbers the answer uses without listing them still mean the editor's own entries.
+    for (const e of mine) if (!map.has(e.id) && !theirs.some((c) => c.id === e.id)) map.set(e.id, e.id);
+    return { cast: mine, map, notes, added: fresh.map((c) => map.get(c.id)).filter(Boolean) };
   }
   /* Chat AIs do not always keep the exact answer shape, so a few common variations are accepted:
      other names for the page and panel lists, a bare list of panels, and panels given as plain sentences. */
@@ -500,12 +647,26 @@ ${story}
     const list = pageList(plan);
     if (!list.length) throw planError("답에서 페이지 목록을 찾지 못했어. 답이 {\"pages\":[{\"panels\":[...]}]} 모양인지 확인해 줘.", "empty");
     if (list.length > 20) throw Error("페이지가 20장을 넘어. 페이지 수를 줄여 다시 시도해 줘.");
-    const cast = isObject(plan) && Array.isArray(plan.cast) ? normalizeCast(plan.cast) : null,
+    const answered = isObject(plan) && Array.isArray(plan.cast),
+      // With the editor's cast given, the answer is matched against it (see reconcileCast); otherwise it is taken as it is.
+      matched = expected.cast ? reconcileCast(expected.cast, answered ? plan.cast : [], { fillBlank: expected.fillBlank }) : null,
+      cast = matched ? matched.cast : answered ? normalizeCast(plan.cast) : null,
+      toId = (id) => (matched ? matched.map.get(Number(id)) || 0 : Number(id)),
       scenes = isObject(plan) ? normalizeScenes(plan.scenes).map(({ seed, ...s }) => s) : [],
       warnings = [],
       pages = [],
-      skipped = [];
-    let crowded = 0;
+      skipped = [],
+      castNotes = matched ? matched.notes : [];
+    // A panel may name a scene the answer forgot to list: the scene still exists, or its states would never end.
+    if (isObject(plan))
+      for (const page of list)
+        for (const p of panelList(page)) {
+          const id = positiveInt(p?.scene);
+          if (id && !scenes.some((v) => v.id === id) && scenes.length < MAX_SCENES) scenes.push({ id, name: `장면 ${id}`, tags: "" });
+        }
+    scenes.sort((x, y) => x.id - y.id);
+    let crowded = 0,
+      strangers = 0;
     list.forEach((page, pi) => {
       let panels = panelList(page)
         .map((p) => (typeof p === "string" ? { summary: p } : p))
@@ -522,7 +683,16 @@ ${story}
           const scene = positiveInt(p.scene);
           c.scene = scenes.some((s) => s.id === scene) ? scene : 0;
           if (Array.isArray(p.actors)) {
-            c.actors = normalizeActors(p.actors, true).filter((a) => !cast || cast.some((m) => m.id === a.id));
+            const listed = normalizeActors(p.actors, true),
+              known = [];
+            for (const actor of listed) {
+              const id = toId(actor.id);
+              if (!id || (cast && !cast.some((m) => m.id === id))) strangers++;
+              else if (!known.some((k) => k.id === id)) known.push({ ...actor, id });
+            }
+            // Always in cast order, like the editor keeps them: NovelAI reads character prompts in order.
+            if (cast) known.sort((x, y) => cast.findIndex((m) => m.id === x.id) - cast.findIndex((m) => m.id === y.id));
+            c.actors = known;
             if (cast && c.actors.filter((a) => cast.find((m) => m.id === a.id).kind === "character").length > MAX_ACTORS) crowded++;
           } else {
             // Older answers: two fixed characters, present unless said otherwise.
@@ -533,7 +703,7 @@ ${story}
           c.lines = rawLines
             .filter((l) => l && typeof l === "object" && cleanText(l.text))
             .slice(0, 4)
-            .map((l) => ({ speaker: (cast ? cast.some((m) => m.id === Number(l.speaker)) : [1, 2].includes(Number(l.speaker))) ? Number(l.speaker) : 0, text: cleanText(l.text, 120), tone: LINE_TONES.includes(l.tone) ? l.tone : "speech" }));
+            .map((l) => ({ speaker: (cast ? cast.some((m) => m.id === toId(l.speaker)) : [1, 2].includes(Number(l.speaker))) ? toId(l.speaker) : 0, text: cleanText(l.text, 120), tone: LINE_TONES.includes(l.tone) ? l.tone : "speech" }));
           c.sfx = (Array.isArray(p.sfx) ? p.sfx : [])
             .map((v) => cleanText(v, 16))
             .filter(Boolean)
@@ -550,8 +720,19 @@ ${story}
     });
     if (!pages.length)
       throw planError("답에 컷이 하나도 없어. 답이 {\"pages\":[{\"panels\":[{\"summary\":...}]}]} 모양인지, 컷 목록이 비어 있지 않은지 확인해 줘.", "empty");
-    // Notes name the cast the way the editor will show it: the user's own names win over the planner's.
-    const notes = resolveStates(pages, expected.cast ? mergeCast(expected.cast, cast || []) : cast);
+    const notes = [...castNotes, ...resolveStates(pages, cast)];
+    if (strangers) warnings.push(`목록에 없는 번호의 등장인물이 ${strangers}번 나와서 그 컷에서는 뺐어.`);
+    // A character the user had set up never appears, while a new one was registered: possibly the same one
+    // under another name (피즈 / Fizz). That cannot be told apart safely, so it is only pointed out.
+    if (matched?.added.length) {
+      const seen = new Set(pages.flatMap((pg) => pg.panels.flatMap((p) => p.actors.map((a) => a.id)))),
+        idle = normalizeCast(expected.cast).filter((c) => c.kind === "character" && c.look && !seen.has(c.id)),
+        newcomers = cast.filter((c) => matched.added.includes(c.id) && c.kind === "character" && seen.has(c.id));
+      // Only where it really cannot be told: one name in Hangul, the other in Latin letters.
+      const pairs = idle.flatMap((old) => newcomers.filter((c) => HANGUL.test(old.name) !== HANGUL.test(c.name)).map((c) => `‘${old.name}’와(과) ‘${c.name}’`));
+      if (pairs.length)
+        warnings.push(`${pairs.slice(0, 3).join(", ")}: 앞의 등장인물은 어느 컷에도 안 나오고 뒤의 등장인물이 새로 등록됐어. 같은 인물을 다른 글자로 적은 거라면 이야기 화면의 등장인물에서 ‘합치기’를 눌러 줘.`);
+    }
     if (skipped.length) warnings.push(`${skipped.join(", ")}페이지는 컷이 비어 있어서 뺐어.`);
     if (crowded) warnings.push(`인물이 ${MAX_ACTORS}명을 넘는 컷이 ${crowded}개 있어. NovelAI가 받는 ${MAX_ACTORS}명까지만 따로 그려.`);
     if (expected.pages && pages.length !== expected.pages)
@@ -669,13 +850,13 @@ ${story}
      a schema, with the answer shape written into the prompt instead. */
   const RETRY_KINDS = ["empty", "broken", "stopped", "recitation"];
   let planSchemaRefused = false;
-  async function planWithGemini({ story, pages, minCuts, maxCuts, direction, globals, sfxLang }) {
+  async function planWithGemini({ story, pages, minCuts, maxCuts, direction, globals, sfxLang, fillBlank }) {
     const withSchema = storyboardPrompt(story, pages, minCuts, maxCuts, direction, globals, { sfxLang }),
       withoutSchema = chatPlanPrompt(story, pages, minCuts, maxCuts, direction, globals, { sfxLang });
     for (let attempt = 1; ; attempt++) {
       try {
         const { data, model } = planSchemaRefused ? await geminiJson(withoutSchema, null, "스토리") : await geminiJson(withSchema, PLAN_SCHEMA, "스토리");
-        return { ...validatePlan(data, { pages, cast: globals?.cast }), model };
+        return { ...validatePlan(data, { pages, cast: globals?.cast, fillBlank }), model };
       } catch (e) {
         if (e.status === 400 && !planSchemaRefused && !/API key/i.test(e.message)) {
           planSchemaRefused = true;
@@ -692,26 +873,17 @@ ${story}
       }
     }
   }
-  /* Reads the story and proposes the cast with fixed looks. Existing entries keep their id, name and look. */
-  function mergeCast(existing, proposed) {
-    const out = normalizeCast(existing);
-    for (const c of normalizeCast(proposed)) {
-      const mine = out.find((o) => o.id === c.id);
-      if (mine) {
-        // Only a blank entry is filled in: what the user wrote, including an empty outfit, is theirs.
-        if (!mine.look) {
-          mine.look = c.look;
-          if (!mine.outfit && mine.kind === "character") mine.outfit = c.outfit;
-        }
-      } else if (out.length < MAX_CAST && !out.some((o) => o.name === c.name)) out.push(c);
-    }
-    return out;
+  /* The editor's cast plus what a planner proposes; see reconcileCast for the rules. */
+  function mergeCast(existing, proposed, options) {
+    return reconcileCast(existing, proposed, options).cast;
   }
-  async function castWithGemini({ story, globals }) {
+  /* Reads the story and proposes the cast with fixed looks. Existing entries keep their id, name and look. */
+  async function castWithGemini({ story, globals, fillBlank }) {
     const { data, model } = await geminiJson(castPrompt(story, globals), null, "스토리");
     const proposed = normalizeCast(Array.isArray(data) ? data : data?.cast);
     if (!proposed.length) throw new ApiError("Gemini가 등장인물을 하나도 적지 않았어. 스토리 내용 때문에 거절했을 수 있어. 직접 추가하거나 다시 시도해 줘.", { provider: "Gemini", kind: "empty" });
-    return { cast: mergeCast(globals?.cast, proposed), model };
+    const result = reconcileCast(globals?.cast, proposed, { fillBlank });
+    return { cast: result.cast, notes: result.notes, model };
   }
   /* Lettering placement by looking at the finished pictures. One request per page:
      panels = [{ panel, jpeg (base64), items: [{ item, kind, text, speaker, w, h }] }]. */
@@ -827,7 +999,24 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
   };
   const REGION_NAMES = { feet: "발", legs: "다리", face: "얼굴" };
   const CLOTHING_WORDS =
-    /\b(jacket|coat|shirt|t-shirt|blouse|dress|uniform|hoodie|sweater|cardigan|vest|suit|tie|necktie|pants|trousers|jeans|shorts|skirt|hat|cap|hood|scarf|gloves?|armor|swimsuit|kimono|yukata|robe|cloak|cape|apron|overalls|pajamas|boots?|shoes?|sandals?|sneakers?|socks?|belt|costume|outfit|clothes|clothing|shirtless|barefoot)\b/;
+    /\b(jacket|coat|shirt|t-shirt|blouse|dress|uniform|hoodie|sweater|cardigan|vest|suit|tie|necktie|pants|trousers|jeans|shorts|skirt|hat|cap|hood|scarf|gloves?|armor|swimsuit|kimono|yukata|robe|cloak|cape|apron|overalls|pajamas|boots?|shoes?|sandals?|sneakers?|socks?|belt|costume|outfit|clothes|clothing|shirtless)\b/;
+  /* Words that make a clothing word part of the body instead: fur markings called socks or gloves,
+     a cobra's hood, a mushroom's cap, armour plates that grow on a creature. */
+  const BODY_FEATURE_WORDS =
+    /\(|\bmarkings?\b|\bpattern(ed)?\b|\bfur(red|ry)?\b|\bskin\b|\bscales?\b|\bscaly\b|\bshell\b|\bcarapace\b|\bexoskeleton\b|\bfeathers?\b|\bmane\b|\bplates?\b|\bplating\b|\bnatural\b|\b(cobra|snake|frill(ed)?|neck) hood\b|\bmushroom cap\b|\bkneecaps?\b|\bbody\b|\bears?\b|\btail\b|\bhorns?\b|\bfins?\b|\bwings?\b|\bcolou?red\b/;
+  const isClothing = (key) => CLOTHING_WORDS.test(key) && !BODY_FEATURE_WORDS.test(key);
+  /* Things worn on top of an outfit. An outfit state made only of these adds to the clothes instead of replacing them. */
+  const ACCESSORY_WORDS =
+    /\b(hat|cap|beanie|helmet|crown|tiara|headband|hairband|ribbon|bow|hairpin|scarf|gloves?|mittens|glasses|sunglasses|goggles|mask|eyepatch|earrings?|necklace|pendant|choker|bracelet|ring|watch|backpack|bag|satchel|belt|cape|cloak|apron|badge|bandana|headphones|towel|life jacket|armband|wristbands?|collar)\b/;
+  /* "jacket removed", "no shoes", "without hat": the item that is gone, or null. */
+  const removedItem = (key) => (key.match(/^(?:no|without) (.+)$/) || key.match(/^(.+?) (?:removed|off|taken off|undone)$/) || [])[1] || null;
+  const singular = (word) => (word.length > 3 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word);
+  /* Does this clothing tag name the removed item? "black jacket" is hit by "jacket"; "blue jeans" by "jeans". */
+  function namesItem(key, item) {
+    const words = key.split(" ").map(singular),
+      wanted = item.split(" ").map(singular);
+    return wanted.every((w) => words.includes(w)) || words.at(-1) === wanted.at(-1);
+  }
   const PASSING_WORDS =
     /\b(holding|carrying|smil(e|ing)|grin(ning)?|frown(ing)?|crying|tears|open mouth|closed eyes|blush(ing)?|angry|sad|happy|surprised|scared|sitting|standing|lying|kneeling|running|walking|jumping|sleeping|wet|soaked|injured|wounded|bandaged?|dirty|bloody|sweat(ing)?|looking at|pointing|waving)\b/;
   const CONFLICT_GROUPS = [
@@ -839,17 +1028,44 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     ["장소", [/\bindoors?\b/, /\boutdoors?\b/]],
     ["신발", [/\bbarefoot\b/, /\b(shoes?|boots?|sandals?|sneakers?)\b/]],
   ];
-  /* What the camera can see, read from the panel's own camera tags. */
+  /* The same body part described two ways: "blue skin" in the fixed look and "red skin" as a state.
+     A tag is read as modifiers + the thing they describe; colours, lengths and sizes can contradict. */
+  const ATTRIBUTE_WORDS = {
+    색: /^(red|blue|green|yellow|orange|purple|pink|black|white|grey|gray|brown|blonde|silver|gold|golden|teal|cyan|aqua|violet|crimson|tan|pale|dark|light|turquoise|magenta|beige|navy)$/,
+    길이: /^(short|medium|long|bald)$/,
+    크기: /^(small|tiny|big|large|huge|giant)$/,
+  };
+  function attributeOf(key) {
+    const words = key.split(" ");
+    if (words.length < 2) return null;
+    const thing = singular(words.at(-1)),
+      modifiers = words.slice(0, -1);
+    for (const [kind, re] of Object.entries(ATTRIBUTE_WORDS)) {
+      const value = modifiers.filter((w) => re.test(w)).join(" ");
+      if (value) return { thing, kind, value };
+    }
+    return null;
+  }
+  /* What the camera can see, read from the panel's own camera tags.
+     A close-up of something other than the face ("close-up of feet", "hand focus") hides nothing:
+     the named part is the subject. When in doubt nothing is hidden. */
+  const FACE_SUBJECT = /\b(face|eyes?|head|mouth|expression|lips?)\b/;
+  const PART_SUBJECT = /\b(feet|foot|shoes?|boots?|legs?|hands?|tail|back|chest|torso|belly|arms?|paws?|fins?|ears?|fingers?|toes?)\b/;
+  const LOOKING_BACK = /\blooking (back|at viewer|at another|over (?:his |her |their |the )?shoulder)\b|\bturn(?:ing|ed)? (?:head|around)\b|\bhead turned\b|\bprofile\b|\bface visible\b|\bglancing back\b/;
   function framingOf(p) {
     const text = [p.camera, p.composition, p.common].join(", ").toLowerCase();
+    const subject = (text.match(/\b(?:close[- ]?up|focus|zoom(?:ed)? in|shot)\s+(?:of|on|at)\s+(?:the\s+|his\s+|her\s+|their\s+)?([a-z' -]+?)(?:,|$)/) || [])[1] || (text.match(new RegExp(`${PART_SUBJECT.source}\\s+(?:focus|close[- ]?up|shot)`)) || [])[0] || "";
+    const part = subject && !FACE_SUBJECT.test(subject) && (PART_SUBJECT.test(subject) || /\b(?:of|on|at)\b/.test(text));
     const level = /\b(full[- ]body|wide shot|long shot|very wide|establishing|full shot)\b/.test(text)
       ? "full"
-      : /\b(extreme close[- ]?up|close[- ]?up|portrait|face focus|headshot)\b/.test(text)
-        ? "face"
-        : /\b(upper body|bust|waist[- ]up|medium shot|mid shot|cowboy shot)\b/.test(text)
-          ? "upper"
-          : "any";
-    const behind = /\b(from behind|back view|facing away|view from behind|back turned)\b/.test(text) && !/\blooking back\b/.test(text);
+      : part
+        ? "part"
+        : /\b(extreme close[- ]?up|close[- ]?up|portrait|face focus|headshot)\b/.test(text)
+          ? "face"
+          : /\b(upper body|bust|waist[- ]up|medium shot|mid shot|cowboy shot)\b/.test(text)
+            ? "upper"
+            : "any";
+    const behind = /\b(from behind|back view|facing away|view from behind|back turned)\b/.test(text) && !LOOKING_BACK.test(text);
     return { level, behind, hidden: [...(level === "face" ? ["legs", "feet"] : level === "upper" ? ["feet"] : []), ...(behind ? ["face"] : [])] };
   }
   const SIDE_X = { left: [0.3, 0.1], center: [0.5, 0.5], right: [0.7, 0.9] }; // NovelAI's 5×5 position grid
@@ -881,15 +1097,16 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
       for (const raw of splitTags(text)) {
         const key = tagKey(raw);
         if (!key) continue;
-        if (options.visible) {
-          const region = hidden.find((r) => REGION_WORDS[r].test(key));
+        if (options.hidden) {
+          const region = options.hidden.find((r) => REGION_WORDS[r].test(key));
           if (region) {
             dropped.push({ tag: raw, source, owner, reason: `카메라(${cleanText(p.camera) || "뒷모습"})에 ${REGION_NAMES[region]}이(가) 안 보여서 뺐어` });
             continue;
           }
         }
-        if (options.skip?.(key)) {
-          dropped.push({ tag: raw, source, owner, reason: options.skipReason });
+        const why = options.skip?.(key, raw);
+        if (why) {
+          dropped.push({ tag: raw, source, owner, reason: why });
           continue;
         }
         const twin = list.find((t) => t.key === key);
@@ -909,32 +1126,68 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
       if (!member) continue;
       const owner = member.name,
         parts = [],
-        change = a.states.find((v) => v.slot === "outfit");
-      // 1. permanent body. When the clothes are changed in this panel, clothing words left in the look would fight the change.
+        state = (slot) => a.states.find((v) => v.slot === slot),
+        // A character who looks back over the shoulder shows the face even in a view from behind.
+        hiddenHere = LOOKING_BACK.test(tagKey(`${a.tags}, ${a.states.map((v) => v.tags).join(", ")}`)) ? hidden.filter((r) => r !== "face") : hidden;
+      // ---- what is worn in this panel ----
+      // An outfit state replaces the default outfit, unless it only lists things put on (a hat) or taken
+      // off ("jacket removed"): then the rest of the clothes stay. "added" and "removed" states do the same.
+      const outfitTokens = splitTags(state("outfit")?.tags),
+        gone = [...splitTags(state("removed")?.tags).map((t) => removedItem(tagKey(t)) || tagKey(t)), ...outfitTokens.map((t) => removedItem(tagKey(t))).filter(Boolean)],
+        worn = outfitTokens.filter((t) => !removedItem(tagKey(t))),
+        replaced = worn.length > 0 && !worn.every((t) => ACCESSORY_WORDS.test(tagKey(t))),
+        extras = [...(replaced ? [] : worn), ...splitTags(state("added")?.tags)];
+      const stillWorn = (key) => !gone.some((item) => namesItem(key, item));
+      // What is true only in this panel or for a while, to check the fixed look against.
+      const passing = [...a.states.filter((v) => v.slot !== "removed").flatMap((v) => splitTags(v.tags).map((t) => ({ raw: t, key: tagKey(t), source: `이어지는 상태 · ${SLOT_NAMES[v.slot]}` }))), ...splitTags(a.tags).map((t) => ({ raw: t, key: tagKey(t), source: "이 컷 동작" }))];
+      // 1. permanent body
       put(parts, member.look, "고정 외형", owner, {
-        visible: true,
-        skip: change ? (key) => CLOTHING_WORDS.test(key) : null,
-        skipReason: "차림이 바뀐 컷이라 고정 외형에 섞여 있던 옷 태그를 뺐어",
+        hidden: hiddenHere,
+        skip: (key, raw) => {
+          // Clothes that were written into the look would fight a change of clothes.
+          if (replaced && isClothing(key)) return "차림이 바뀐 컷이라 고정 외형에 섞여 있던 옷 태그를 뺐어";
+          if (isClothing(key) && !stillWorn(key)) return "이 컷에서 벗은 옷이라 뺐어";
+          // The same body part described differently for this panel: the panel wins, and it is pointed out.
+          const mine = attributeOf(key),
+            rival = mine && passing.find((t) => ((o) => o && o.thing === mine.thing && o.kind === mine.kind && o.value !== mine.value)(attributeOf(t.key)));
+          if (rival) {
+            warnings.push(`${owner}: 고정 외형 ‘${raw}’와(과) 이 컷의 ‘${rival.raw}’ (${rival.source})가 서로 달라 (${mine.thing}의 ${mine.kind}). 이 컷에는 ‘${rival.raw}’만 보냈어. 계속 그래야 하면 고정 외형을 고쳐 줘.`);
+            return `이 컷의 ‘${rival.raw}’ (${rival.source})와 부딪혀서 뺐어`;
+          }
+          return "";
+        },
       });
-      // 2. clothes: the default outfit, unless an outfit state replaces it.
-      if (change) {
-        put(parts, change.tags, "이어지는 상태 · 차림", owner, { visible: true, emphasis: true });
-        for (const raw of splitTags(member.outfit)) dropped.push({ tag: raw, source: "기본 차림", owner, reason: `차림이 바뀌어서 기본 차림을 뺐어 (지금: ${change.tags})` });
-      } else put(parts, member.outfit, "기본 차림", owner, { visible: true });
-      // 3. continuing states.
-      for (const v of a.states) if (v.slot !== "outfit") put(parts, v.tags, `이어지는 상태 · ${SLOT_NAMES[v.slot]}`, owner, { emphasis: true });
-      // 4. this panel only.
+      // 2. clothes
+      if (replaced) {
+        put(parts, worn.join(", "), "이어지는 상태 · 차림", owner, { hidden: hiddenHere, emphasis: true });
+        for (const raw of splitTags(member.outfit)) dropped.push({ tag: raw, source: "기본 차림", owner, reason: `차림이 바뀌어서 기본 차림을 뺐어 (지금: ${worn.join(", ")})` });
+      } else
+        put(parts, member.outfit, "기본 차림", owner, { hidden: hiddenHere, skip: (key) => (stillWorn(key) ? "" : "이 컷에서 벗은 옷이라 뺐어") });
+      if (extras.length) put(parts, extras.join(", "), `이어지는 상태 · ${SLOT_NAMES.added}`, owner, { hidden: hiddenHere, emphasis: true });
+      // 3. the other continuing states
+      for (const v of a.states) if (!["outfit", "added", "removed"].includes(v.slot)) put(parts, v.tags, `이어지는 상태 · ${SLOT_NAMES[v.slot]}`, owner, { emphasis: true });
+      // 4. this panel only
       put(parts, a.tags, "이 컷 동작", owner);
       if (!parts.length) continue;
-      const passing = tagKeys(member.look).filter((key) => PASSING_WORDS.test(key));
-      if (passing.length) warnings.push(`‘${owner}’의 고정 외형에 한때만 맞는 태그가 있어: ${passing.join(", ")}. 모든 컷에 들어가니까 상태나 컷 동작으로 옮겨 줘.`);
+      const lasting = tagKeys(member.look).filter((key) => PASSING_WORDS.test(key));
+      if (lasting.length) warnings.push(`‘${owner}’의 고정 외형에 한때만 맞는 태그가 있어: ${lasting.join(", ")}. 모든 컷에 들어가니까 상태나 컷 동작으로 옮겨 줘.`);
       if (member.kind === "prop" || characters.length >= MAX_ACTORS) {
         for (const t of parts) {
           const twin = sceneParts.find((v) => v.key === t.key);
           if (twin) dropped.push({ tag: t.tag, source: t.source, owner, reason: `같은 태그가 이미 있어 (${twin.source})` });
           else sceneParts.push({ ...t, source: `${member.kind === "prop" ? "소품" : "일곱 번째부터는 장면 프롬프트로"} · ${owner} · ${t.source}` });
         }
-      } else characters.push({ id: member.id, name: owner, parts, caption: parts.map((t) => t.tag).join(", "), side: a.side, center: { x: 0.5, y: 0.5 } });
+      } else
+        characters.push({
+          id: member.id,
+          name: owner,
+          parts,
+          caption: parts.map((t) => t.tag).join(", "),
+          // Things taken off go to this character's own "do not draw" prompt.
+          negative: [...new Set(gone)].join(", "),
+          side: a.side,
+          center: { x: 0.5, y: 0.5 },
+        });
     }
     // Tags that contradict each other inside one prompt.
     const check = (owner, parts) => {
@@ -1027,7 +1280,7 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
             deliberate_euler_ancestral_bug: false,
             prefer_brownian: true,
             image_format: "webp",
-            characterPrompts: characters.map((c) => ({ prompt: c.caption, uc: "", center: c.center, enabled: true })),
+            characterPrompts: characters.map((c) => ({ prompt: c.caption, uc: c.negative || "", center: c.center, enabled: true })),
           }
         : { ucPreset: preset.index, qualityToggle: g.quality !== false }),
       v4_prompt: {
@@ -1036,7 +1289,7 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
         use_order: true,
       },
       v4_negative_prompt: {
-        caption: { base_caption: negative, char_captions: characters.map((c) => ({ char_caption: "", centers: [c.center] })) },
+        caption: { base_caption: negative, char_captions: characters.map((c) => ({ char_caption: c.negative || "", centers: [c.center] })) },
         legacy_uc: false,
       },
       negative_prompt: negative,
@@ -1212,6 +1465,7 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     normalizeActors,
     normalizeStates,
     resolveStates,
+    reconcileCast,
     composePrompt,
     inspectPrompt,
     splitTags,

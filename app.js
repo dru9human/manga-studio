@@ -357,6 +357,7 @@
     $("sfx-lang").value = state.settings.sfxLang;
     $("scene-seed").checked = state.settings.sceneSeed;
     $("use-coords").checked = state.settings.useCoords;
+    $("fill-blank-cast").checked = state.settings.fillBlankCast;
     $("camera-filter").checked = state.settings.cameraFilter;
     renderCast();
     $("smart-auto").checked = state.settings.smartPlace;
@@ -643,7 +644,7 @@ ${story}`;
       ? parts.characters
           .map(
             (c, i) =>
-              `<div class="prompt-item"><div class="row between"><strong>Character ${i + 1} · ${esc(c.name)}</strong><button data-copy-character="${i}" class="btn small subtle" type="button">복사</button></div><pre class="prompt-preview" tabindex="0">${esc(c.caption)}</pre></div>`,
+              `<div class="prompt-item"><div class="row between"><strong>Character ${i + 1} · ${esc(c.name)}</strong><button data-copy-character="${i}" class="btn small subtle" type="button">복사</button></div><pre class="prompt-preview" tabindex="0">${esc(c.caption)}</pre>${c.negative ? `<p class="hint">이 인물의 Undesired Content: ${esc(c.negative)}</p>` : ""}</div>`,
           )
           .join("")
       : `<p class="hint">이 컷에는 따로 그릴 인물이 없어.</p>`;
@@ -722,6 +723,14 @@ ${story}`;
   <label class="mini-label">${c.kind === "prop" ? "생김새" : "고정 외형 · 안 바뀌는 몸과 색"}<textarea data-cast-field="look" class="field" spellcheck="false" placeholder="${c.kind === "prop" ? "old silver camera" : "octopus monster, red skin, yellow eyes"}">${esc(c.look)}</textarea></label>${
     c.kind === "character" ? `
   <label class="mini-label">기본 차림 · 평소 입는 옷<input data-cast-field="outfit" value="${esc(c.outfit)}" spellcheck="false" placeholder="dark jacket, blue jeans (없으면 비워 둬)"></label>` : ""
+  }${
+    cast.length > 1
+      ? `
+  <select data-cast-merge class="cast-merge" aria-label="${esc(c.name)}을(를) 다른 등장인물과 합치기"><option value="">같은 인물이 또 있으면 합치기…</option>${cast
+    .filter((m) => m.id !== c.id)
+    .map((m) => `<option value="${m.id}">‘${esc(m.name)}’(으)로 합치기</option>`)
+    .join("")}</select>`
+      : ""
   }
 </div>`,
           )
@@ -785,7 +794,7 @@ ${story}`;
             .map((slot) => `<option value="${slot}"${slot === v.slot ? " selected" : ""}>${B.SLOT_NAMES[slot]}</option>`)
             .join(
               "",
-            )}</select><input data-state-field="tags" value="${esc(v.tags)}" spellcheck="false" aria-label="${B.SLOT_NAMES[v.slot]} 상태 태그" placeholder="${{ outfit: "white swimsuit", held: "red umbrella", body: "wet, wet hair", face: "open mouth", posture: "sitting", other: "…" }[v.slot]}"><span class="state-badge ${flow.rows[i]}" data-state-badge>${FLOW_NAMES[flow.rows[i]]}</span><button class="icon-btn delete" data-state-remove type="button" title="이 컷에서 빼기" aria-label="${B.SLOT_NAMES[v.slot]} 상태 빼기">×</button></div>`,
+            )}</select><input data-state-field="tags" value="${esc(v.tags)}" spellcheck="false" aria-label="${B.SLOT_NAMES[v.slot]} 상태 태그" placeholder="${{ outfit: "옷 전체: white swimsuit", added: "덧입은 것: straw hat", removed: "벗은 것: jacket", held: "red umbrella", body: "wet, wet hair", face: "open mouth", posture: "sitting", other: "…" }[v.slot]}"><span class="state-badge ${flow.rows[i]}" data-state-badge>${FLOW_NAMES[flow.rows[i]]}</span><button class="icon-btn delete" data-state-remove type="button" title="이 컷에서 빼기" aria-label="${B.SLOT_NAMES[v.slot]} 상태 빼기">×</button></div>`,
         )
         .join("") +
       `<div class="state-ended" data-state-ended>${endedMarkup(flow.ended)}</div>` +
@@ -875,7 +884,9 @@ ${table(["태그", "어디서 왔나"], [...info.sceneParts.map((t) => [esc(t.ta
 ${info.characters
   .map(
     (c, i) => `<h4>인물 ${i + 1} · ${esc(c.name)}${info.useCoords ? ` <span class="muted">위치 ${c.center.x < 0.5 ? "왼쪽" : c.center.x > 0.5 ? "오른쪽" : "가운데"}</span>` : ""}</h4><pre class="prompt-preview" data-debug-text="character">${esc(c.caption)}</pre>
-${table(["태그", "어디서 왔나"], c.parts.map((t) => [esc(t.tag), esc(t.source)]))}`,
+${table(["태그", "어디서 왔나"], c.parts.map((t) => [esc(t.tag), esc(t.source)]))}${
+      c.negative ? `<p class="hint">이 인물에게만 보내는 네거티브 (벗은 것): <code data-debug-text="negative">${esc(c.negative)}</code></p>` : ""
+    }`,
   )
   .join("")}
 ${info.characters.length ? "" : `<p class="hint">이 컷에는 따로 그릴 인물이 없어.</p>`}
@@ -1221,23 +1232,14 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
   }
   /* Replaces the pages with a freshly planned storyboard and lays every page out. */
   function applyPlan(result, doneMessage) {
-    // The planner may add cast members; entries that were already there keep their id, name and look.
-    // An entry it re-listed under a new number is matched by name.
+    // The plan arrives matched against the editor's cast (B.reconcileCast): entries that were already
+    // there keep their number, name, look and outfit, and newcomers have numbers of their own.
     const before = state.globals.cast,
-      cast = result.cast ? B.mergeCast(before, result.cast) : before,
-      ids = new Map();
-    for (const c of result.cast || []) ids.set(c.id, (cast.find((m) => m.id === c.id) || cast.find((m) => m.name === c.name))?.id || 0);
-    const mapId = (id) => (result.cast ? ids.get(id) || 0 : id);
-    const pages = result.pages.map((pg) => ({
-      panels: pg.panels.map((p) => ({
-        ...p,
-        actors: (p.actors || []).map((a) => ({ ...a, id: mapId(a.id) })).filter((a) => a.id),
-        lines: (p.lines || []).map((l) => ({ ...l, speaker: mapId(l.speaker) })),
-      })),
-    }));
+      cast = result.cast || before,
+      pages = result.pages;
     const planInfo = { model: result.model || "", at: new Date().toISOString(), notes: result.notes || [] };
     const next = normalizeProject({ ...state, globals: { ...state.globals, cast }, scenes: result.scenes || [], planInfo, pages, layouts: [] });
-    if (planInfo.notes.length) doneMessage += ` 상태 흐름 ${planInfo.notes.length}곳을 바로잡았어. ‘🔍 프롬프트 살펴보기’에서 볼 수 있어.`;
+    if (planInfo.notes.length) doneMessage += ` 등장인물과 상태 흐름 ${planInfo.notes.length}곳을 바로잡았어. ‘🔍 프롬프트 살펴보기’에서 볼 수 있어.`;
     const added = cast.length - before.length;
     if (added > 0) doneMessage += ` 등장인물 ${added}개를 목록에 더했어. 이야기 화면에서 생김새를 확인해 줘.`;
     layoutAll(next);
@@ -1247,7 +1249,8 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     selected = [0, 0];
     refresh();
     persist();
-    toast(result.warnings?.length ? result.warnings.join(" ") : doneMessage, !!result.warnings?.length);
+    // Warnings come with the summary, not instead of it: the plan was applied either way.
+    toast([doneMessage, ...(result.warnings || [])].join(" "), !!result.warnings?.length);
   }
   async function aiPlan(options = {}) {
     if (busy) return false;
@@ -1267,6 +1270,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
         direction: state.settings.direction,
         globals: state.globals,
         sfxLang: state.settings.sfxLang,
+        fillBlank: state.settings.fillBlankCast,
       });
       applyPlan(r, `컷 나누기와 배치가 끝났어. 컷을 눌러 고칠 수 있어. (${r.model})`);
       status();
@@ -1285,7 +1289,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
   }
   function applyPastedPlan() {
     try {
-      const result = B.validatePlan(B.parsePlanText($("plan-paste").value), { cast: state.globals.cast });
+      const result = B.validatePlan(B.parsePlanText($("plan-paste").value), { cast: state.globals.cast, fillBlank: state.settings.fillBlankCast });
       if (!confirmReplace(`${result.pages.length}페이지 · ${result.pages.reduce((n, p) => n + p.panels.length, 0)}컷 구성으로 교체할까?`))
         return;
       applyPlan(result, "붙여넣은 컷 구성을 적용하고 배치했어.");
@@ -1758,6 +1762,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     const castOf = (el) => state.globals.cast.find((c) => c.id === Number(el.closest("[data-cast]")?.dataset.cast));
     $("cast-list").addEventListener("focusin", () => busy || remember());
     $("cast-list").addEventListener("input", (e) => {
+      if (e.target.matches("[data-cast-merge]")) return;
       const c = castOf(e.target),
         field = e.target.dataset.castField;
       if (!c || !field) return;
@@ -1765,6 +1770,33 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       if (field === "kind") renderCast(); // a prop has no outfit
       if (field === "name" || field === "kind") renderActors();
       changed();
+    });
+    // Two entries for one character (the planner listed it again under another name): fold one into the other.
+    $("cast-list").addEventListener("change", (e) => {
+      if (!e.target.matches("[data-cast-merge]")) return;
+      const from = castOf(e.target),
+        into = state.globals.cast.find((c) => c.id === Number(e.target.value));
+      e.target.value = "";
+      if (!from || !into || busy) return;
+      if (!confirm(`‘${from.name}’을(를) ‘${into.name}’(으)로 합칠까?\n‘${from.name}’이(가) 나오던 컷은 ‘${into.name}’이(가) 나오는 컷이 되고, ‘${from.name}’은(는) 목록에서 사라져. 이름과 생김새는 ‘${into.name}’ 것을 써.`)) return;
+      remember();
+      if (!into.look) ((into.look = from.look), (into.outfit ||= from.outfit));
+      const order = state.globals.cast.map((c) => c.id);
+      for (const p of state.pages.flat()) {
+        const mine = p.actors.find((a) => a.id === from.id);
+        if (mine) {
+          // When both were in a panel, the one that stays keeps its own tags.
+          if (p.actors.some((a) => a.id === into.id)) p.actors = p.actors.filter((a) => a !== mine);
+          else mine.id = into.id;
+          p.actors.sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id));
+        }
+        for (const t of p.texts) if (t.speaker === from.id) t.speaker = into.id;
+      }
+      state.globals.cast = state.globals.cast.filter((c) => c.id !== from.id);
+      renderCast();
+      renderActors();
+      changed();
+      toast(`‘${from.name}’을(를) ‘${into.name}’(으)로 합쳤어.`);
     });
     $("cast-list").addEventListener("click", (e) => {
       const c = e.target.closest("[data-cast-remove]") && castOf(e.target);
@@ -1800,7 +1832,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       setBusy(true, "Gemini가 소설에서 등장인물을 찾는 중…");
       try {
         const before = state.globals.cast.length,
-          r = await B.castWithGemini({ story: state.story, globals: state.globals });
+          r = await B.castWithGemini({ story: state.story, globals: state.globals, fillBlank: state.settings.fillBlankCast });
         remember();
         state.globals.cast = r.cast;
         renderCast();
@@ -1968,6 +2000,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       ["scene-seed", "sceneSeed"],
       ["use-coords", "useCoords"],
       ["camera-filter", "cameraFilter"],
+      ["fill-blank-cast", "fillBlankCast"],
     ])
       $(id).onchange = () => {
         state.settings[key] = $(id).checked;

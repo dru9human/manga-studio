@@ -7,17 +7,17 @@
 <meta name="robots" content="noindex">
 <title>Manga Tag Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23bba4ff%22/%3E%3Cpath d=%22M8 7h7v18H8zM17 7h7v8h-7zM17 17h7v8h-7z%22 fill=%22%2322202b%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=6.4">
-<script defer src="vendor/fflate.js?v=6.4"></script>
-<script defer src="layout.js?v=6.4"></script>
-<script defer src="bubbles.js?v=6.4"></script>
-<script defer src="backend.js?v=6.4"></script>
-<script defer src="project.js?v=6.4"></script>
-<script defer src="app.js?v=6.4"></script>
+<link rel="stylesheet" href="styles.css?v=6.5">
+<script defer src="vendor/fflate.js?v=6.5"></script>
+<script defer src="layout.js?v=6.5"></script>
+<script defer src="bubbles.js?v=6.5"></script>
+<script defer src="backend.js?v=6.5"></script>
+<script defer src="project.js?v=6.5"></script>
+<script defer src="app.js?v=6.5"></script>
 </head>
 <body data-pane="story">
 <header class="topbar">
-  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.4</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
+  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.5</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
   <div class="top-actions"><span id="save-state" class="save-state" role="status">준비 중</span><button id="undo" class="icon-btn" title="실행 취소 · Ctrl+Z" aria-label="실행 취소">↶</button><button id="redo" class="icon-btn" title="다시 실행 · Ctrl+Shift+Z" aria-label="다시 실행">↷</button><span class="divider"></span><button id="import-btn" class="btn subtle"><span class="wide-only">프로젝트 </span>열기</button><button id="export-btn" class="btn"><span class="wide-only">프로젝트 </span>저장</button><button id="api-settings" class="btn purple">⚙<span class="wide-only"> API 연결</span></button></div>
 </header>
 <div class="workspace">
@@ -41,6 +41,8 @@
     <div class="cast-head"><h3>등장인물 <span class="muted" id="cast-count"></span></h3><button id="cast-extract" class="btn small purple" type="button">✦ 소설에서 뽑기</button></div>
     <div id="cast-list" class="cast-list"></div>
     <button id="cast-add" class="btn small subtle full" type="button">＋ 등장인물 추가</button>
+    <label class="check space-top"><input type="checkbox" id="fill-blank-cast"> 비어 있는 생김새는 AI가 채우게 두기</label>
+    <p class="hint">네가 적은 이름·고정 외형·기본 차림은 AI가 바꾸지 못해. 이 스위치는 아직 비어 있는 칸만 채워도 되는지 정해. AI가 같은 인물을 다른 이름으로 한 번 더 등록했으면 그 등장인물의 ‘합치기’로 하나로 합쳐.</p>
     <p class="hint"><b>고정 외형</b>에는 이야기 내내 안 바뀌는 몸·털·머리·눈 <b>색</b>만 적어. 모든 컷에 들어가. <b>기본 차림</b>에는 평소 입는 옷을 적어. 옷을 갈아입는 컷에서는 자동으로 빠져. 들고 있는 물건, 젖은 몸, 표정처럼 한때만 맞는 건 여기 말고 컷의 ‘이어지는 상태’나 ‘동작’에 적어야 다른 장면에 새지 않아. 컷 나누기 AI가 소설에 나오는 등장인물을 알아서 더하고, 이미 적어 둔 건 건드리지 않아. 한 컷에 따로 그릴 수 있는 인물은 6명까지야.</p>
     <label class="field-label">네거티브 <span class="muted">아래 프리셋 뒤에 붙어</span><textarea data-global="negative" class="field" spellcheck="false" placeholder="white background, text…"></textarea></label>
     <label class="field-label">네거티브 프리셋<select data-global="ucPreset"><option value="heavy">기본 (Heavy)</option><option value="light">가볍게 (Light)</option><option value="furry">퍼리 (Furry Focus)</option><option value="none">없음</option></select></label>

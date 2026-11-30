@@ -50,7 +50,9 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   ok(/1\. permanent body \(cast look\)[\s\S]*2\. normal clothes \(cast outfit\)[\s\S]*3\. continuing states[\s\S]*4\. this panel only/.test(castPromptText), "the four kinds of information are named and kept apart");
   ok(/look: the PERMANENT body only/.test(castPromptText) && /No clothing, no pose, no expression/.test(castPromptText) && /NEVER put into look or outfit anything that is true only in part of the story/.test(castPromptText), "the fixed look may not hold clothes or passing features");
   ok(/status: start = begins in this panel\. keep = began earlier[\s\S]*change = the same slot gets new tags[\s\S]*end = it stops being true in THIS panel/.test(castPromptText) && /decide for each: keep, change or end/.test(castPromptText), "states have a start, a keep, a change and an end");
-  ok(/slot: outfit = a change of clothes: the FULL outfit worn now, it replaces the cast outfit/.test(castPromptText), "a change of clothes replaces the default outfit");
+  ok(/slot: outfit = a COMPLETE change of clothes: the full outfit worn now; it replaces the cast outfit/.test(castPromptText), "a change of clothes replaces the default outfit");
+  ok(/added = something put on in addition to the current clothes[^.]*: the rest of the clothes stay as they are\. removed = pieces of the current clothes that were taken off/.test(castPromptText) && /When only part of something changes, change only that part/.test(castPromptText), "putting on or taking off one piece keeps the rest");
+  ok(/what someone wears \(outfit, added, removed\) and the condition of their body go with them and continue until you end them/.test(castPromptText) && /Things held, facial conditions and postures belong to the moment/.test(castPromptText), "a change of scene does not reset clothes and body conditions");
   ok(/KEEP TAGS SHORT, BUT COMPLETE/.test(castPromptText) && /Short never means leaving out something the story shows/.test(castPromptText) && !/at most 2 tags per field/.test(castPromptText) && !/one action and one expression/.test(castPromptText), "the tag limit that made V6 drop clothes and objects is gone");
   ok(/The camera decides what can be seen/.test(castPromptText), "the planner is told about visibility");
   ok(JSON.stringify(B.PLAN_SCHEMA.propertyOrdering) === '["cast","scenes","pages"]' && JSON.stringify(B.PLAN_SCHEMA).includes('"actors"') && !JSON.stringify(B.PLAN_SCHEMA).includes("character1"), "schema: cast and scenes come before pages; actors replace the two fixed characters");
@@ -75,11 +77,46 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
       lines: [{ speaker: 3, text: "크르르" }, { speaker: 42, text: "누구" }] }, { summary: "빈 컷", scene: 9, actors: [] }] }],
   });
   eq(modern.cast.map(({ outfit, ...c }) => c), [{ id: 1, name: "피즈", kind: "character", look: "blue yordle" }, { id: 3, name: "문어", kind: "character", look: "octopus, red skin" }, { id: 4, name: "중복", kind: "character", look: "" }, { id: 5, name: "낚싯대", kind: "prop", look: "fishing rod" }], "cast ids are unique positive numbers, kinds are checked");
-  eq(modern.scenes, [{ id: 2, name: "부두", tags: "harbor, sunset" }, { id: 3, name: "장면 3", tags: "" }, { id: 4, name: "장면 4", tags: "x" }], "scenes are cleaned; the planner cannot set seeds");
+  eq(modern.scenes, [{ id: 2, name: "부두", tags: "harbor, sunset" }, { id: 3, name: "장면 3", tags: "" }, { id: 4, name: "장면 4", tags: "x" }, { id: 9, name: "장면 9", tags: "" }], "scenes are cleaned; the planner cannot set seeds; a scene a panel names but the list forgot is added");
   eq([modern.pages[0].panels[0].actors, modern.pages[0].panels[0].scene, modern.pages[0].panels[0].lines.map((l) => l.speaker), modern.pages[0].panels[1].actors, modern.pages[0].panels[1].scene],
-     [[{ id: 3, tags: "looming", states: [{ slot: "other", tags: "open mouth" }], side: "right" }, { id: 1, tags: "run", states: [], side: "auto" }, { id: 5, tags: "", states: [], side: "auto" }], 2, [3, 0], [], 0], "actors and speakers must be cast members; unknown scenes fall back to none");
+     [[{ id: 1, tags: "run", states: [], side: "auto" }, { id: 3, tags: "looming", states: [{ slot: "other", tags: "open mouth" }], side: "right" }, { id: 5, tags: "", states: [], side: "auto" }], 2, [3, 0], [], 9], "actors and speakers must be cast members; actors come out in cast order");
   eq(B.mergeCast([{ id: 1, name: "피즈", look: "" }, { id: 2, name: "하람", look: "mine" }], [{ id: 1, name: "Fizz", look: "blue" }, { id: 2, name: "x", look: "theirs" }, { id: 7, name: "문어", look: "red" }, { id: 8, name: "하람", look: "again" }]),
-     [{ id: 1, name: "피즈", kind: "character", look: "blue", outfit: "" }, { id: 2, name: "하람", kind: "character", look: "mine", outfit: "" }, { id: 7, name: "문어", kind: "character", look: "red", outfit: "" }], "merging keeps the user's names and looks, fills empty looks, adds new members, skips repeats");
+     [{ id: 1, name: "피즈", kind: "character", look: "blue", outfit: "" }, { id: 2, name: "하람", kind: "character", look: "mine", outfit: "" }, { id: 3, name: "x", kind: "character", look: "theirs", outfit: "" }, { id: 7, name: "문어", kind: "character", look: "red", outfit: "" }],
+     "merging keeps the user's names and looks, fills empty looks, finds a renumbered member by name, and gives a newcomer that reused a number a number of its own");
+  // ---- matching the planner's cast with the editor's: by name first, and the user's entries are never lost or rewritten
+  const mine = [{ id: 1, name: "민우", look: "boy, white hair, blue eyes", outfit: "dark jacket" }, { id: 2, name: "하람", look: "boy, black hair, green eyes", outfit: "" }, { id: 3, name: "카메라", kind: "prop", look: "old camera" }];
+  let rc = B.reconcileCast(mine, []);
+  eq([rc.cast.map((c) => c.id), [...rc.map]], [[1, 2, 3], [[1, 1], [2, 2], [3, 3]]], "an answer without a cast leaves the editor's cast as it is, and its numbers keep their meaning");
+  rc = B.reconcileCast(mine, [{ id: 4, name: "상어", look: "grey shark" }]);
+  eq([rc.cast.map((c) => c.name), rc.map.get(1), rc.map.get(2), rc.map.get(4)], [["민우", "하람", "카메라", "상어"], 1, 2, 4], "an answer that lists only the newcomer does not remove anyone");
+  rc = B.reconcileCast(mine, [{ id: 1, name: "민우" }, { id: 2, name: "상어", kind: "character", look: "grey shark" }, { id: 3, name: "하람" }]);
+  eq([rc.cast.map((c) => `${c.id}:${c.name}:${c.kind}`), rc.map.get(2), rc.map.get(3)], [["1:민우:character", "2:하람:character", "3:카메라:prop", "4:상어:character"], 4, 2],
+     "a renumbering answer: the old member is found by name, the newcomer gets a free number, and nobody turns into a prop");
+  ok(rc.notes.some((n) => /‘하람’: 답이 번호를 3번으로 바꿔 적었지만 이름으로 찾아서 원래 번호\(2번\)에 맞췄어/.test(n)) && rc.notes.some((n) => /‘상어’: 답이 2번을 썼지만 그 번호는 ‘하람’ 거라서 새 번호\(4번\)로 등록했어/.test(n)), "and both corrections are written down");
+  rc = B.reconcileCast(mine, [{ id: 1, name: "Minwoo", kind: "character", look: "boy, white hair, blue eyes, scar", outfit: "red coat" }, { id: 9, name: "Haram", kind: "character", look: "boy, black hair, green eyes" }, { id: 8, name: " 민 우 ", look: "x" }]);
+  eq(rc.cast.map((c) => [c.id, c.name, c.look, c.outfit]), [[1, "민우", "boy, white hair, blue eyes", "dark jacket"], [2, "하람", "boy, black hair, green eyes", ""], [3, "카메라", "old camera", ""], [4, "Minwoo", "boy, white hair, blue eyes, scar", "red coat"]],
+     "names, looks and outfits the user wrote are never overwritten (민우 listed twice: the second listing becomes its own entry to merge by hand)");
+  eq([rc.map.get(8), rc.map.get(9)], [1, 2], "the same name with other spacing, or the same look under another name and number, is the same member");
+  rc = B.reconcileCast([{ id: 1, name: "캐릭터 1", look: "" }, { id: 2, name: "피즈", look: "" }], [{ id: 1, name: "문어", look: "red octopus", outfit: "" }, { id: 2, name: "Fizz", look: "blue yordle", outfit: "brown shorts" }]);
+  eq(rc.cast.map((c) => [c.name, c.look, c.outfit]), [["문어", "red octopus", ""], ["피즈", "blue yordle", "brown shorts"]], "a blank entry may be filled in; a placeholder name takes the real name, a name the user chose stays");
+  ok(rc.notes.filter((n) => /비어 있던 생김새를 컷 나누기 AI가 채웠어/.test(n)).length === 2, "filling in is reported");
+  rc = B.reconcileCast([{ id: 1, name: "피즈", look: "" }], [{ id: 1, name: "피즈", look: "blue yordle", outfit: "shorts" }], { fillBlank: false });
+  eq([rc.cast[0].look, rc.cast[0].outfit], ["", ""], "and filling in can be switched off");
+  rc = B.reconcileCast(Array.from({ length: 12 }, (_, i) => ({ id: i + 1, name: "n" + i, look: "l" + i })), [{ id: 20, name: "넘침", look: "z" }]);
+  ok(rc.cast.length === 12 && !rc.map.get(20) && rc.notes.some((n) => /꽉 차서 더하지 못했어/.test(n)), "a full cast does not grow, and says so");
+  // the whole way through validatePlan: actors and speakers follow the matched numbers
+  const renumbered = B.validatePlan({ cast: [{ id: 1, name: "민우" }, { id: 2, name: "상어", kind: "character", look: "grey shark" }, { id: 3, name: "하람" }], scenes: [],
+    pages: [{ panels: [{ summary: "a", actors: [{ id: 2, tags: "biting", states: [] }, { id: 3, tags: "smiling", states: [] }, { id: 3, tags: "dup" }, { id: 77, tags: "ghost" }], lines: [{ speaker: 3, text: "안녕" }, { speaker: 2, text: "크앙" }, { speaker: 77, text: "?" }] }] }] }, { cast: mine });
+  eq([renumbered.pages[0].panels[0].actors.map((a) => `${a.id}:${a.tags}`), renumbered.pages[0].panels[0].lines.map((l) => l.speaker), renumbered.cast.map((c) => c.name)], [["2:smiling", "4:biting"], [2, 4, 0], ["민우", "하람", "카메라", "상어"]],
+     "in the plan, 'smiling' stays with 하람 and 'biting' goes to the shark");
+  ok(renumbered.warnings.some((w) => /목록에 없는 번호의 등장인물이 1번 나와서/.test(w)) && renumbered.notes.some((n) => n.startsWith("등장인물 ‘상어’")), "unknown numbers are dropped with a warning; the cast notes come with the plan");
+  const twice = B.validatePlan({ cast: [{ id: 5, name: "Fizz", kind: "character", look: "blue fish boy" }], scenes: [], pages: [{ panels: [{ summary: "a", actors: [{ id: 5, tags: "grinning", states: [] }] }] }] },
+    { cast: [{ id: 1, name: "피즈", look: "small yordle, blue skin" }, { id: 2, name: "카메라", kind: "prop", look: "old camera" }] });
+  ok(twice.cast.length === 3 && twice.warnings.some((w) => /^‘피즈’와\(과\) ‘Fizz’: 앞의 등장인물은 어느 컷에도 안 나오고 뒤의 등장인물이 새로 등록됐어/.test(w)), `a possible double under another name is pointed out, not guessed: ${twice.warnings}`);
+  ok(!B.validatePlan({ cast: [{ id: 5, name: "상어", look: "grey shark" }], scenes: [], pages: [{ panels: [{ summary: "a", actors: [{ id: 1, tags: "x", states: [] }, { id: 5, tags: "y", states: [] }] }] }] }, { cast: [{ id: 1, name: "피즈", look: "small yordle" }] }).warnings.length, "a newcomer next to the existing cast is no reason for a warning");
+  ok(!B.validatePlan({ cast: [{ id: 5, name: "상어", look: "grey shark" }], scenes: [], pages: [{ panels: [{ summary: "a", actors: [{ id: 5, tags: "y", states: [] }] }] }] }, { cast: [{ id: 1, name: "피즈", look: "small yordle" }] }).warnings.length, "nor is a newcomer with a clearly different name, even when the old cast sits this story out");
+  const untouched = B.validatePlan({ cast: [], scenes: [], pages: [{ panels: [{ summary: "a", actors: [{ id: 1, tags: "run", states: [] }, { id: 2, tags: "wave", states: [] }] }] }] }, { cast: mine });
+  eq([untouched.pages[0].panels[0].actors.map((a) => a.id), untouched.cast.length], [[1, 2], 3], "an empty cast in the answer does not empty the panels");
   eq(B.mergeCast([{ id: 1, name: "피즈", look: "male, solo male" }, { id: 2, name: "빈칸" }], [{ id: 1, look: "x", outfit: "blue scarf" }, { id: 2, look: "shark", outfit: "sailor hat" }]).map((c) => [c.look, c.outfit]),
      [["male, solo male", ""], ["shark", "sailor hat"]], "an outfit is only suggested for a blank entry; a look the user wrote keeps its empty outfit");
   eq(B.normalizeCast(Array.from({ length: 30 }, (_, i) => ({ id: i + 1 }))).length, 12, "the cast is capped");

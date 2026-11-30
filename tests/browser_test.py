@@ -49,6 +49,8 @@ def fake_plan(pages=2, cuts=5):
             # in panel 5 the character has changed clothes. Nothing is re-listed on the next page, a new scene.
             states = [[], [], [{"slot": "face", "tags": "open mouth", "status": "start"}], [{"slot": "face", "tags": "mouth agape", "status": "keep"}],
                       [{"slot": "outfit", "tags": "white swimsuit", "status": "start"}]][min(c, 4)]
+            if p and c == 0:
+                states = [{"slot": "outfit", "tags": "", "status": "end"}]  # back in the usual clothes on the next page
             actors = [{"id": 1, "tags": "standing, smile", "states": states, "side": "left"}]
             if c % 2:
                 actors.append({"id": 7, "tags": "looming", "states": [], "side": "right"})
@@ -62,7 +64,8 @@ def fake_plan(pages=2, cuts=5):
             })
         out.append({"panels": panels})
     return {
-        "cast": [{"id": 1, "name": "다른 이름", "kind": "character", "look": "should be ignored", "outfit": "ignored too"}, {"id": 7, "name": "문어 괴물", "kind": "character", "look": "octopus monster, red skin", "outfit": ""}],
+        # The planner rewrites the look and outfit of an existing member (must be ignored) and adds one.
+        "cast": [{"id": 1, "name": "민우", "kind": "character", "look": "should be ignored", "outfit": "ignored too"}, {"id": 7, "name": "문어 괴물", "kind": "character", "look": "octopus monster, red skin", "outfit": ""}],
         "scenes": [{"id": n + 1, "name": f"장면 {n + 1}", "tags": "beach, ocean"} for n in range(pages)],
         "pages": out,
     }
@@ -231,7 +234,7 @@ def check_consistency_after_quick_make(page, s, mocks):
     ok(flow[:5] == [[], [], [("face", "open mouth")], [("face", "open mouth")], [("outfit", "white swimsuit"), ("face", "open mouth")]] and flow[5:7] == [[], []],
        f"states follow start, keep and end; a silently dropped state is carried inside the scene and nothing leaks into the next scene: {flow}")
     notes = s["planInfo"]["notes"]
-    ok(len(notes) == 6 and any("1-4 민우: ‘얼굴’ 유지인데 태그가 달라져서 처음 태그로 맞췄어: mouth agape → open mouth" in n for n in notes)
+    ok(len(notes) == 5 and any("1-4 민우: ‘얼굴’ 유지인데 표현만 달라져서 처음 태그로 맞췄어: mouth agape → open mouth" in n for n in notes)
        and any(n.startswith("1-5 민우: ‘얼굴’ 상태(open mouth)가 목록에서 빠졌는데") for n in notes) and any(n.startswith("2-1 민우: 장면이 바뀌었고") for n in notes), f"every repair is written down: {notes}")
     ok('"mouth agape"' in s["pages"][0][3]["raw"] and '"status":"keep"' in s["pages"][0][3]["raw"], "the planner's own words are kept with the panel")
     ok(s["pages"][0][1]["texts"][1]["speaker"] == 7, "balloons remember which cast member speaks")
@@ -338,6 +341,56 @@ def run_desktop(browser, url, mocks):
     settle(page)
     ok(len(state(page)["pages"]) == 1 and len(state(page)["pages"][0]) == 4, "a plan whose first page is empty keeps the other pages")
     page.click("#undo")
+
+    # --- the planner's cast against the editor's cast: nobody is lost, renumbered or overwritten
+    def answer(cast, actors, lines=None):
+        return {"cast": cast, "scenes": [{"id": 1, "name": "부두", "tags": "pier"}], "pages": [{"panels": [
+            {"summary": f"컷 {i + 1}", "scene": 1, "actors": actors, "lines": lines or [], "sfx": [], "camera": "medium shot", "importance": 2, "beat": "dialogue", "aspect": "square"} for i in range(4)]}]}
+
+    def plan_with(reply):
+        mocks.plan_answers[:] = [reply]
+        page.evaluate("document.querySelector('#toast').textContent = ''")
+        page.click("#ai-plan")
+        page.wait_for_function("document.querySelector('#toast').textContent.includes('컷 나누기와 배치가 끝났어')", timeout=20000)
+        return state_now(page), page.inner_text("#toast")
+    both = [{"id": 1, "tags": "grinning", "states": [], "side": "left"}, {"id": 2, "tags": "smiling", "states": [], "side": "right"}]
+    names = lambda st: [(c["id"], c["name"]) for c in st["globals"]["cast"]]
+    who = lambda st: [(a["id"], a["tags"]) for a in st["pages"][0][0]["actors"]]
+    st, _ = plan_with(answer([], both))
+    ok(names(st) == [(1, "민우"), (2, "하람"), (3, "낡은 카메라")] and who(st) == [(1, "grinning"), (2, "smiling")], f"an answer with an empty cast list keeps the cast and the actors: {who(st)}")
+    page.click("#undo")
+    st, _ = plan_with(answer([{"id": 4, "name": "상어", "kind": "character", "look": "grey shark", "outfit": ""}], both + [{"id": 4, "tags": "biting", "states": [], "side": "auto"}]))
+    ok(names(st)[-1] == (4, "상어") and who(st) == [(1, "grinning"), (2, "smiling"), (4, "biting")], f"an answer that lists only the newcomer does not drop the others: {who(st)}")
+    page.click("#undo")
+    renumbered = [{"id": 1, "name": "민우", "kind": "character", "look": "rewritten by the planner", "outfit": "rewritten too"},
+                  {"id": 2, "name": "상어", "kind": "character", "look": "grey shark", "outfit": ""}, {"id": 3, "name": "하람", "kind": "character", "look": "", "outfit": ""}]
+    st, told = plan_with(answer(renumbered, [{"id": 2, "tags": "biting", "states": [], "side": "left"}, {"id": 3, "tags": "smiling", "states": [], "side": "right"}], [{"speaker": 3, "text": "안녕", "tone": "speech"}]))
+    ok(names(st) == [(1, "민우"), (2, "하람"), (3, "낡은 카메라"), (4, "상어")] and who(st) == [(2, "smiling"), (4, "biting")],
+       f"a renumbering answer: 하람 keeps 'smiling', the shark gets its own number, the prop is left alone: {names(st)} {who(st)}")
+    ok(st["pages"][0][0]["texts"][0]["speaker"] == 2, "the balloon still belongs to 하람")
+    ok([(c["look"], c["outfit"]) for c in st["globals"]["cast"][:2]] == [("boy, short white hair, blue eyes", "dark jacket"), ("boy, short black hair, green eyes", "light jacket")], "the looks and outfits the user wrote are not overwritten")
+    ok("등장인물 1개를 목록에 더했어" in told and "바로잡았어" in told and any("‘하람’: 답이 번호를 3번으로 바꿔 적었지만" in n for n in st["planInfo"]["notes"])
+       and any("‘상어’: 답이 2번을 썼지만 그 번호는 ‘하람’ 거라서 새 번호(4번)" in n for n in st["planInfo"]["notes"]), f"the corrections are reported: {told}")
+    # the same character listed twice can be folded into one
+    ok(page.locator("#cast-list [data-cast-merge]").count() == 4, "every cast member can be merged into another")
+    page.locator("#cast-list .cast-item").nth(3).locator("[data-cast-merge]").select_option("2")
+    st = state_now(page)
+    ok(names(st) == [(1, "민우"), (2, "하람"), (3, "낡은 카메라")] and who(st) == [(2, "smiling")] and "‘상어’을(를) ‘하람’(으)로 합쳤어" in page.inner_text("#toast"), f"merging moves the panels over and removes the extra entry: {who(st)}")
+    page.click("#undo"); page.click("#undo")
+    # blank looks may be filled in, unless the switch is off
+    haram = page.locator("#cast-list .cast-item").nth(1)
+    haram.locator("[data-cast-field='look']").fill("")
+    blank = [{"id": 2, "name": "하람", "kind": "character", "look": "tall boy, red hair", "outfit": "blue coat"}]
+    page.uncheck("#fill-blank-cast")
+    st, _ = plan_with(answer(blank, both))
+    ok((st["globals"]["cast"][1]["look"], st["globals"]["cast"][1]["outfit"]) == ("", "light jacket"), "with the switch off an empty look stays empty")
+    page.click("#undo")
+    page.check("#fill-blank-cast")
+    st, _ = plan_with(answer(blank, both))
+    ok((st["globals"]["cast"][1]["look"], st["globals"]["cast"][1]["outfit"]) == ("tall boy, red hair", "light jacket") and any("‘하람’: 비어 있던 생김새를 컷 나누기 AI가 채웠어" in n for n in st["planInfo"]["notes"]),
+       "with it on the empty look is filled in and reported; the outfit the user wrote stays")
+    page.click("#undo"); page.click("#undo")
+    ok(state_now(page)["globals"]["cast"][1]["look"] == "boy, short black hair, green eyes", "undo brings the cast back")
 
     # --- one-click: story → panels → layout → pictures (with one simulated busy answer)
     page.evaluate("window.MangaStudioTest = { retryWait: 0.2 }")
@@ -511,6 +564,37 @@ def run_desktop(browser, url, mocks):
     page.click("#page-svg .panel-group[data-cut='4']")
     ok("{{white swimsuit}}" in shown() and "dark jacket" not in shown() and "white sneakers" not in shown(), f"in the panel with a change of clothes the default outfit is not sent: {shown()}")
 
+    # --- taking one piece off keeps the rest; a look that contradicts a state is pointed out
+    page.click("#page-svg .panel-group[data-cut='2']")  # a wide shot, so the shoes are in the picture
+    me = lambda: page.locator("#actor-list .actor-item").first
+
+    def state_row(slot):
+        index = me().evaluate("(el, slot) => [...el.querySelectorAll('[data-state-field=slot]')].findIndex(v => v.value === slot)", slot)
+        return me().locator(f"[data-state='{index}']")
+    ok("dark jacket, white sneakers" in shown(), f"the whole default outfit is in a wide shot: {shown()}")
+    me().locator("[data-state-add]").click()
+    state_row("outfit").locator("[data-state-field='slot']").select_option("removed")
+    state_row("removed").locator("[data-state-field='tags']").fill("sneakers")
+    ok("dark jacket" in shown() and "white sneakers" not in shown() and "이 인물의 Undesired Content: sneakers" in shown(), f"a removed piece leaves the rest of the outfit and goes to the character's negative: {shown()}")
+    mocks.novelai.clear()
+    page.click("#generate")
+    page.wait_for_function("document.querySelector('#generate-status').textContent.includes('완료')", timeout=30000)
+    sent = mocks.novelai[-1]["parameters"]
+    ok(sent["v4_negative_prompt"]["caption"]["char_captions"][0]["char_caption"] == "sneakers" and "dark jacket" in sent["v4_prompt"]["caption"]["char_captions"][0]["char_caption"], "the request carries it")
+    state_row("removed").locator("[data-state-field='slot']").select_option("added")
+    state_row("added").locator("[data-state-field='tags']").fill("straw hat")
+    ok("dark jacket, white sneakers, {{straw hat}}" in shown(), f"something put on is added to the outfit: {shown()}")
+    state_row("added").locator("[data-state-field='slot']").select_option("body")
+    state_row("body").locator("[data-state-field='tags']").fill("red eyes")
+    ok(page.inner_text("#debug-count") == "알림 1" and "{{red eyes}}" in shown() and "blue eyes" not in shown(), f"a state that contradicts the fixed look wins in that panel: {shown()}")
+    page.click("#open-debug")
+    alert = page.locator("[data-debug='warnings']").inner_text()
+    ok("민우: 고정 외형 ‘blue eyes’와(과) 이 컷의 ‘red eyes’ (이어지는 상태 · 몸 상태)가 서로 달라 (eye의 색)" in alert, f"and the inspector warns about it: {alert[:160]}")
+    page.click("#close-debug")
+    state_row("body").locator("[data-state-remove]").click()
+    ok(not page.locator("#debug-count").is_visible() and "blue eyes" in shown(), "taking the state out clears the warning")
+    page.click("#page-svg .panel-group[data-cut='4']")
+
     # --- prompt inspector: final prompt, where each tag came from, what was left out, the planner's own words
     ok(not page.locator("#debug-count").is_visible(), "no alert badge on a clean panel")
     page.click("#open-debug")
@@ -525,7 +609,7 @@ def run_desktop(browser, url, mocks):
     flow = page.locator("[data-debug='states']").inner_text()
     ok("시작" in flow and "유지" in flow and "끝" in flow and "차림: white swimsuit" in flow and "손에 든 것: fishing rod" in flow, f"the state flow of the cast member is shown panel by panel: {flow[:200]}")
     raw = page.locator("[data-debug='raw']").inner_text()
-    ok('"tags": "white swimsuit"' in raw and '"status": "start"' in raw and "1-5 민우: ‘얼굴’ 상태(open mouth)가 목록에서 빠졌는데" in raw and "지난 컷 나누기에서 바로잡은 상태 전체 · 6곳" in raw, "the planner's own answer and the repairs are shown")
+    ok('"tags": "white swimsuit"' in raw and '"status": "start"' in raw and "1-5 민우: ‘얼굴’ 상태(open mouth)가 목록에서 빠졌는데" in raw and "지난 컷 나누기에서 바로잡은 상태 전체 · 5곳" in raw, "the planner's own answer and the repairs are shown")
     ok("서로 부딪히는 태그는 못 찾았어" in page.locator("[data-debug='warnings']").inner_text(), "no warnings for this panel")
     page.click("#close-debug")
     page.locator("#actor-list .actor-item").first.locator("[data-actor-field='tags']").fill("closed mouth, standing")

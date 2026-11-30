@@ -20,13 +20,13 @@ const answer = {
   pages: [{ panels: [
     { summary: "지호가 걷는다", scene: 1, camera: "wide shot, full body", actors: [jiho("walking", [])] },
     { summary: "비에 젖는다", scene: 1, camera: "medium shot", actors: [jiho("shivering", [row("body", "wet, wet hair", "start")])] },
-    { summary: "미나가 우산을 건넨다", scene: 1, camera: "close-up", actors: [jiho("surprised", [row("body", "soaking wet", "keep"), row("held", "red umbrella", "start")], "left"), { id: 2, tags: "handing over", states: [], side: "right" }] },
+    { summary: "미나가 우산을 건넨다", scene: 1, camera: "close-up", actors: [jiho("surprised", [row("body", "drenched", "keep"), row("held", "red umbrella", "start")], "left"), { id: 2, tags: "handing over", states: [], side: "right" }] },
     { summary: "둘이 걷는다", scene: 1, camera: "medium shot", actors: [jiho("walking", [row("held", "red umbrella", "keep")], "left"), { id: 2, tags: "walking", states: [], side: "right" }] },
   ] }, { panels: [
     { summary: "집에서 옷을 갈아입었다", scene: 2, camera: "full body", actors: [jiho("standing", [row("outfit", "grey pajamas, white towel around neck", "start"), row("held", "", "end"), row("body", "wet hair", "keep")])] },
     { summary: "웃는다", scene: 2, camera: "close-up", actors: [jiho("smiling, open mouth", [row("outfit", "pajamas", "keep"), row("body", "", "end"), row("face", "open mouth", "start")])] },
     { summary: "창밖을 본다", scene: 2, camera: "medium shot, from behind", actors: [jiho("looking out the window", [row("outfit", "", "keep"), row("face", "", "end"), row("posture", "sitting", "keep"), row("held", "", "end")])] },
-    { summary: "다음 날 등교", scene: 3, camera: "wide shot", actors: [jiho("walking", [])] },
+    { summary: "다음 날 등교", scene: 3, camera: "wide shot", actors: [jiho("walking", [row("outfit", "", "end")])] },
   ] }],
 };
 const plan = B.validatePlan(JSON.parse(JSON.stringify(answer)));
@@ -42,13 +42,14 @@ eq(states, [
   [],
 ], "start, keep, change and end give the states that are active in each panel");
 const note = (re) => plan.notes.some((n) => re.test(n));
-ok(note(/^1-3 지호: ‘몸 상태’ 유지인데 태그가 달라져서 처음 태그로 맞췄어: soaking wet → wet, wet hair/), "a reworded keep goes back to the tags the state started with");
+ok(note(/^1-3 지호: ‘몸 상태’ 유지인데 표현만 달라져서 처음 태그로 맞췄어: drenched → wet, wet hair/), "a reworded keep goes back to the tags the state started with");
+ok(note(/^2-2 지호: ‘차림’ 유지인데 표현만 달라져서 처음 태그로 맞췄어: pajamas → grey pajamas, white towel around neck/), "so does a keep that was cut short");
 ok(note(/^1-4 지호: ‘몸 상태’ 상태\(wet, wet hair\)가 목록에서 빠졌는데 끝났다는 표시가 없어서 이어 갔어/), "a state that silently disappears inside a scene is carried on, and reported");
-ok(note(/^2-1 지호: ‘몸 상태’ 유지라고 했지만 태그가 일부만 남아서 변경으로 봤어: wet, wet hair → wet hair/), "a keep that only repeats part of the state is taken as a change");
+ok(note(/^2-1 지호: ‘몸 상태’ 유지라고 했지만 내용이 달라져서 변경으로 봤어: wet, wet hair → wet hair/), "a keep that only repeats part of the state is taken as a change");
 ok(!states[4].some((v) => v.startsWith("held")), "an explicit end removes the umbrella in the new scene");
 ok(note(/^2-3 지호: ‘자세’ 유지라고 했지만 앞 컷에 없어서/) && note(/^2-3 지호: 끝낸다고 한 ‘손에 든 것’ 상태가 앞 컷에 없었어/), "keeps and ends without a start are reported");
-ok(note(/^2-4 지호: 장면이 바뀌었고 다시 적지 않아서 ‘차림’ 상태\(grey pajamas, white towel around neck\)는 끝난 걸로 봤어/), "a costume does not leak into the next scene");
-ok(plan.pages[0].panels[2].raw.includes('"soaking wet"') && plan.pages[0].panels[2].raw.includes('"status":"keep"'), "what the planner really wrote is kept next to the result");
+ok(note(/^2-4 지호: 장면이 바뀌었고 다시 적지 않아서 ‘자세’ 상태\(sitting\)는 끝난 걸로 봤어/) && !note(/^2-4 지호:.*차림/), "the next day the planner ends the pajamas; the sitting posture ends with its scene");
+ok(plan.pages[0].panels[2].raw.includes('"drenched"') && plan.pages[0].panels[2].raw.includes('"status":"keep"'), "what the planner really wrote is kept next to the result");
 
 // ---- the prompts that reach NovelAI, panel by panel
 const globals = { base: "anime", cast, model: "nai-diffusion-5-full", width: 832, height: 1216, steps: 23, scale: 7, seed: 1, quality: false, ucPreset: "none" };
@@ -107,4 +108,79 @@ eq([project.pages[0][0].actors, project.pages[0][1].actors[0].states, project.gl
    [[{ id: 1, tags: "run", states: [{ slot: "other", tags: "open mouth" }], side: "left" }], [{ slot: "held", tags: "rod, fish" }, { slot: "other", tags: "x" }], "", true], "a V6.3 project opens: its free-text state becomes one state, the cast gets an empty outfit");
 eq(P.normalizeProject(JSON.parse(JSON.stringify(project))), project, "and saving and opening again changes nothing");
 eq(B.composePrompt({ globals: project.globals, panel: project.pages[0][0] }).characters[0].caption, "blue yordle, {{open mouth}}, run", "it draws the same prompt as before");
-console.log(`PASS: ${checks} continuity assertions (state ledger, four prompt layers, camera visibility, conflicts, V6.3 compatibility).`);
+// ================= V6.5: the cases found by the audit =================
+const fizz = { id: 1, name: "피즈", kind: "character", look: "small yordle, blue skin, short hair, fin ears, webbed hands", outfit: "brown shorts, black jacket" };
+const one = (states, extra = {}, member = fizz) => B.composePrompt({ globals: { ...globals, cast: [member] }, panel: { camera: "full body", actors: [{ id: 1, tags: "standing", states }], ...extra } });
+const text = (c) => c.characters[0].caption;
+
+// ---- putting on or taking off one piece keeps the rest of the clothes
+c = one([{ slot: "added", tags: "straw hat" }]);
+eq(text(c), "small yordle, blue skin, short hair, fin ears, webbed hands, brown shorts, black jacket, {{straw hat}}, standing", "something put on is added to the default outfit");
+c = one([{ slot: "outfit", tags: "straw hat, red scarf" }]);
+eq(text(c), "small yordle, blue skin, short hair, fin ears, webbed hands, brown shorts, black jacket, {{straw hat}}, {{red scarf}}, standing", "an outfit state that only lists accessories does not strip the clothes");
+c = one([{ slot: "removed", tags: "jacket" }]);
+eq([text(c), c.characters[0].negative], ["small yordle, blue skin, short hair, fin ears, webbed hands, brown shorts, standing", "jacket"], "something taken off leaves the rest, and goes to the character's own negative prompt");
+ok(c.dropped.some((d) => d.tag === "black jacket" && d.reason === "이 컷에서 벗은 옷이라 뺐어"), "with the reason listed");
+c = one([{ slot: "outfit", tags: "jacket removed" }]);
+eq([text(c), c.characters[0].negative], ["small yordle, blue skin, short hair, fin ears, webbed hands, brown shorts, standing", "jacket"], "'jacket removed' written as an outfit means the same");
+c = one([{ slot: "outfit", tags: "black wetsuit, no shoes" }, { slot: "added", tags: "goggles" }]);
+eq([text(c), c.characters[0].negative], ["small yordle, blue skin, short hair, fin ears, webbed hands, {{black wetsuit}}, {{goggles}}, standing", "shoes"], "a full change of clothes still replaces everything, with extras on top");
+const sent = B.buildNovelAIPayload({ globals: { ...globals, cast: [fizz] }, panel: { actors: [{ id: 1, tags: "standing", states: [{ slot: "removed", tags: "jacket" }] }] } }).parameters;
+eq([sent.v4_negative_prompt.caption.char_captions[0].char_caption, sent.characterPrompts[0].uc], ["jacket", "jacket"], "the request carries the per-character negative");
+eq(B.buildNovelAIPayload({ globals: { ...globals, cast: [fizz] }, panel: { actors: [{ id: 1, tags: "standing", states: [] }] } }).parameters.v4_negative_prompt.caption.char_captions[0].char_caption, "", "and it is empty when nothing was taken off");
+
+// ---- the fixed look against a passing change of the same body part: the panel wins, and it is pointed out
+c = one([{ slot: "body", tags: "red skin" }]);
+eq(text(c), "small yordle, short hair, fin ears, webbed hands, brown shorts, black jacket, {{red skin}}, standing", "a changed skin colour replaces the fixed one in that panel");
+ok(c.warnings.some((w) => /^피즈: 고정 외형 ‘blue skin’와\(과\) 이 컷의 ‘red skin’ \(이어지는 상태 · 몸 상태\)가 서로 달라 \(skin의 색\)\. 이 컷에는 ‘red skin’만 보냈어/.test(w)), `the conflict is shown as a warning: ${c.warnings}`);
+ok(c.dropped.some((d) => d.tag === "blue skin" && /^이 컷의 ‘red skin’ \(이어지는 상태 · 몸 상태\)와 부딪혀서 뺐어/.test(d.reason)), "and in the left-out list");
+c = one([{ slot: "body", tags: "long hair" }]);
+ok(text(c).includes("{{long hair}}") && !text(c).includes("short hair") && c.warnings.some((w) => /hair의 길이/.test(w)), "hair length works the same way");
+c = one([], { actors: [{ id: 1, tags: "giant yordle, standing", states: [] }] });
+ok(!text(c).includes("small yordle") && c.warnings.some((w) => /yordle의 크기/.test(w)), "a change written in the panel's own tags counts too");
+c = one([{ slot: "face", tags: "glowing eyes" }, { slot: "body", tags: "blue skin, wet skin" }], {}, { ...fizz, look: "small yordle, blue skin, yellow eyes" });
+eq([text(c).includes("yellow eyes"), c.warnings], [true, []], "different kinds of description do not fight: glowing eyes keep their colour, the same colour is no conflict");
+
+// ---- what the camera shows
+const seen = (camera, look, tags = "standing") => B.composePrompt({ globals: { ...globals, cast: [{ ...fizz, look, outfit: "red sneakers" }] }, panel: { camera, actors: [{ id: 1, tags, states: [] }] } }).characters[0].caption;
+ok(seen("close-up of feet", "small yordle, webbed feet").includes("webbed feet") && seen("close-up on shoes", "small yordle").includes("red sneakers") && seen("foot focus", "small yordle, webbed feet").includes("red sneakers"), "a close-up of the feet keeps feet and shoes");
+ok(!seen("close-up", "small yordle, webbed feet").includes("webbed feet") && !seen("close-up of face", "small yordle").includes("red sneakers"), "a face close-up still leaves them out");
+ok(seen("from behind, looking at viewer", "small yordle, yellow eyes").includes("yellow eyes") && seen("from behind", "small yordle, yellow eyes", "looking back").includes("yellow eyes"), "looking back over the shoulder shows the eyes, whether the camera or the action says so");
+ok(!seen("from behind", "small yordle, yellow eyes").includes("yellow eyes"), "a plain view from behind does not");
+
+// ---- body features that are named like clothes survive a change of clothes
+for (const feature of ["white socks (marking)", "gloves (marking)", "cobra hood", "mushroom cap", "armor plates", "barefoot", "scarf-like fur"]) {
+  c = one([{ slot: "outfit", tags: "black wetsuit" }], {}, { ...fizz, look: `small yordle, blue skin, ${feature}` });
+  ok(text(c).includes(feature), `'${feature}' stays in the look when the outfit changes`);
+}
+c = one([{ slot: "outfit", tags: "black wetsuit" }], {}, { ...fizz, look: "small yordle, blue skin, red scarf, white shirt" });
+ok(!/red scarf|white shirt/.test(text(c)), "real clothes written into the look are still left out");
+
+// ---- other words for the same things
+const lone = (states, scene = 1) => ({ summary: "x", scene, actors: [{ id: 1, tags: "standing", states }] });
+const ledger = (...panelsIn) => B.validatePlan({ cast: [fizz], scenes: [{ id: 1, name: "a", tags: "" }, { id: 2, name: "b", tags: "" }], pages: [{ panels: panelsIn }] }, { cast: [fizz] });
+const slots = (plan2) => plan2.pages[0].panels.map((p) => p.actors[0].states.map((v) => `${v.slot}=${v.tags}`).join(";") || "-");
+for (const word of ["ended", "stop", "removed", "off", "done", "종료", "끝", "해제", "END"])
+  eq(slots(ledger(lone([row("held", "rod", "start")]), lone([row("held", "", word)]), lone([]))), ["held=rod", "-", "-"], `status '${word}' ends a state`);
+for (const [word, slot] of [["clothes", "outfit"], ["costume", "outfit"], ["의상", "outfit"], ["옷", "outfit"], ["accessory", "added"], ["추가", "added"], ["taken off", "removed"], ["벗은 것", "removed"], ["holding", "held"], ["손에 든 것", "held"], ["몸 상태", "body"], ["표정", "face"], ["자세", "posture"], ["whatever", "other"]])
+  eq(slots(ledger(lone([{ slot: word, tags: "x", status: "시작" }]))), [`${slot}=x`], `slot '${word}' is read as ${slot}`);
+eq(slots(ledger(lone([row("held", "rod", "시작")]), lone([row("held", "rod", "유지")]), lone([row("held", "net", "변경")]), lone([row("held", "", "끝")]))), ["held=rod", "held=rod", "held=net", "-"], "Korean status words work");
+eq(slots(ledger(lone({ held: "fishing rod", body: "wet" }))), ["held=fishing rod;body=wet"], "states written as an object are read");
+eq(slots(ledger(lone({ held: { tags: "rod", status: "start" }, 의상: ["wetsuit", "goggles"] }))), ["outfit=wetsuit, goggles;held=rod"], "also with nested rows or lists");
+eq(slots(ledger(lone(["wet", "holding rod"]))), ["other=wet, holding rod"], "states written as plain strings are kept as one state");
+eq(B.normalizeStates([{ type: "held", value: "rod" }, { kind: "얼굴", text: "tears" }]), [{ slot: "held", tags: "rod" }, { slot: "face", tags: "tears" }], "other field names for slot and tags are understood");
+
+// ---- the ledger: real changes, endings, and what a change of scene does
+let l = ledger(lone([row("held", "fishing rod", "start")]), lone([row("held", "broken fishing rod", "keep")]), lone([row("held", "rod", "keep")]), lone([row("held", "fishing pole thing", "keep")]));
+eq(slots(l), ["held=fishing rod", "held=broken fishing rod", "held=broken fishing rod", "held=broken fishing rod"], "a kept state with words added is a change; cut short or reworded it keeps its wording");
+ok(l.notes.some((n) => /^1-2 피즈: ‘손에 든 것’ 유지라고 했지만 내용이 달라져서 변경으로 봤어: fishing rod → broken fishing rod/.test(n)), "the change is written down");
+eq(slots(ledger(lone([row("held", "fishing rod", "start")]), lone([row("held", "fishing rod, bucket", "keep")]), lone([row("held", "bucket", "keep")]))), ["held=fishing rod", "held=fishing rod, bucket", "held=bucket"], "picking up a second thing keeps the first; putting one down keeps the other");
+eq(slots(ledger(lone([row("held", "rod", "start")]), lone([row("held", "", "change")]))), ["held=rod", "-"], "a change to nothing is an end");
+l = ledger(lone([row("outfit", "black wetsuit", "start"), row("body", "bandaged arm", "start"), row("held", "rod", "start"), row("face", "tears", "start"), row("posture", "sitting", "start"), row("added", "goggles", "start")]), lone([], 2));
+eq(slots(l), ["outfit=black wetsuit;added=goggles;held=rod;body=bandaged arm;face=tears;posture=sitting", "outfit=black wetsuit;added=goggles;body=bandaged arm"], "a new scene does not reset clothes or body conditions; things held, faces and postures end with the scene");
+ok(l.notes.some((n) => /^1-2 피즈: 장면이 바뀌었지만 ‘몸 상태’ 상태\(bandaged arm\)는 끝났다는 표시가 없어서 이어 갔어/.test(n)) && l.notes.some((n) => /^1-2 피즈: 장면이 바뀌었고 다시 적지 않아서 ‘손에 든 것’ 상태\(rod\)는 끝난 걸로 봤어/.test(n)), "both are written down");
+eq(slots(ledger(lone([row("outfit", "black wetsuit", "start"), row("body", "bandaged arm", "start")]), lone([row("outfit", "", "end"), row("body", "", "end")], 2))), ["outfit=black wetsuit;body=bandaged arm", "-"], "an explicit end still ends them");
+eq(slots(ledger(lone([row("removed", "jacket", "start"), row("added", "hat", "start")]), lone([row("outfit", "pajamas", "start")]), lone([row("outfit", "", "end")]))), ["added=hat;removed=jacket", "outfit=pajamas", "-"], "things put on or taken off end with the outfit they belonged to");
+const unlisted = B.validatePlan({ cast: [fizz], scenes: [], pages: [{ panels: [lone([row("held", "rod", "start")], 4), lone([], 7)] }] }, { cast: [fizz] });
+eq([unlisted.scenes.map((v) => v.id), slots(unlisted)], [[4, 7], ["held=rod", "-"]], "scenes the answer names but does not list still mark where a scene ends");
+console.log(`PASS: ${checks} continuity assertions (state ledger, four prompt layers, camera visibility, conflicts, V6.3 compatibility, V6.5 audit cases).`);
