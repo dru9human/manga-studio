@@ -25,7 +25,7 @@
   <div class="section-heading"><span class="eyebrow">01 · STORY</span><span class="tiny muted">전체 프로젝트</span></div>
   <h2>어떤 이야기를 그릴까?</h2>
   <textarea id="story" class="field story" aria-label="스토리 입력" placeholder="소설이나 줄거리를 붙여 넣어 줘.&#10;장면과 감정의 흐름을 읽고 페이지와 컷으로 나눌게." maxlength="60000" aria-describedby="story-count"></textarea>
-  <p id="story-count" class="story-count tiny muted" aria-live="polite"></p>
+  <div class="row between"><p id="story-count" class="story-count tiny muted" aria-live="polite"></p><button id="clear-story" class="btn small subtle" type="button">전체 지우기</button></div>
   <div class="grid3"><label>페이지 수<input id="page-count" type="number" min="1" max="20" value="2" inputmode="numeric"></label><label>최소 컷<input id="min-cut-count" type="number" min="1" max="8" value="4" inputmode="numeric"></label><label>최대 컷<input id="max-cut-count" type="number" min="1" max="8" value="6" inputmode="numeric"></label></div>
   <div class="grid2"><label>읽기 방향<select id="direction"><option value="rtl">← 우 → 좌 · 일본식</option><option value="ltr">→ 좌 → 우 · 한국식</option></select></label><label>효과음 글자<select id="sfx-lang"><option value="mix">일본어 + 한국어 섞기</option><option value="ja">일본어 (ざっ · ビクッ)</option><option value="ko">한국어 (저벅 · 움찔)</option></select></label></div>
   <button id="quick-make" class="btn primary full big">✦ 뚝딱 만들기</button>
