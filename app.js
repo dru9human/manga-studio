@@ -321,7 +321,7 @@
       r.onerror = () => reject(r.error);
     });
   }
-  function persist() {
+  function persist(wait = 400) {
     $("save-state").textContent = "저장 대기";
     clearTimeout(autosaveTimer);
     const revision = ++saveRevision;
@@ -350,7 +350,42 @@
           $("save-state").textContent = "수동 저장 필요";
           toast("브라우저 저장 공간이 부족해. 프로젝트 저장 버튼으로 JSON을 내려받아 줘.", true);
         });
-    }, 400);
+    }, wait);
+  }
+  /* The version running here, when it was released (set by tools/release.py), and whether the site has a
+     newer one: the site's own index.html, fetched fresh, says which version is up now. */
+  const BUILD = { version: document.documentElement.dataset.version || "", updated: document.documentElement.dataset.updated || "" };
+  const releasedAt = (iso) => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? "" : new Intl.DateTimeFormat("ko-KR", { year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }).format(d);
+  };
+  const newerThan = (a, b) => {
+    const x = String(a).split(".").map(Number),
+      y = String(b).split(".").map(Number);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+    return false;
+  };
+  let versionTicket = 0;
+  async function checkVersion() {
+    const ticket = ++versionTicket;
+    $("version-now").textContent = `V${BUILD.version}`;
+    $("version-date").textContent = BUILD.updated ? `${releasedAt(BUILD.updated)} 업데이트` : "";
+    $("version-status").textContent = "사이트에 더 새 버전이 있는지 보는 중…";
+    $("version-reload").hidden = true;
+    try {
+      const res = await fetch(`index.html?check=${Date.now()}`, { cache: "no-store" }),
+        html = res.ok ? await res.text() : "",
+        live = html.match(/data-version="([^"]+)"/)?.[1],
+        liveAt = html.match(/data-updated="([^"]+)"/)?.[1];
+      if (ticket !== versionTicket) return;
+      if (!live) throw Error("no version");
+      if (newerThan(live, BUILD.version)) {
+        $("version-status").textContent = `사이트에 새 버전 V${live}${liveAt ? ` (${releasedAt(liveAt)})` : ""}이 올라와 있어. 아래 버튼을 누르면 받아.`;
+        $("version-reload").hidden = false;
+      } else $("version-status").textContent = "최신 버전이야.";
+    } catch {
+      if (ticket === versionTicket) $("version-status").textContent = "새 버전이 있는지는 확인하지 못했어. 인터넷 연결을 확인해 줘.";
+    }
   }
   function syncBasics() {
     $("story").value = state.story;
@@ -1322,6 +1357,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
   }
   function openKeys(message = "") {
     status();
+    checkVersion();
     $("diagnose-log").replaceChildren();
     if (message) logLine($("diagnose-log"), message, "warn");
     $("keys-dialog").showModal();
@@ -2189,6 +2225,16 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
         e.target.value = "";
         sheetFor = 0;
       }
+    };
+    $("version-reload").onclick = async () => {
+      $("version-reload").disabled = true;
+      persist(0);
+      await new Promise((r) => setTimeout(r, 30));
+      if (!(await saveQueue.then(() => true, () => false))) {
+        $("version-reload").disabled = false;
+        return toast("지금 작업이 저장되지 않아서 새로고침을 멈췄어. 프로젝트 저장으로 먼저 내려받아 줘.", true);
+      }
+      location.replace(`${location.pathname}?v=${Date.now()}`);
     };
     $("cast-add").onclick = () => {
       const cast = state.globals.cast;

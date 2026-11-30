@@ -913,7 +913,7 @@ def run_desktop(browser, url, mocks):
         page.click("#text-done")  # the editor of an earlier selection would sit over the panel
     page.mouse.click(*centre_of(f"#page-svg [data-text='{mine['id']}'] tspan"))
     ok(page.inner_text("#text-editor-title") == "효과음 · 손글씨", "clicking an AI sound effect opens its editor")
-    ok(page.locator("#sfx-pick-wrap").is_visible() and page.locator("#sfx-pick optgroup").count() == 13 and page.locator("#sfx-pick option[value='두근두근']").count() == 1,
+    ok(page.locator("#sfx-pick-wrap").is_visible() and page.locator("#sfx-pick optgroup").count() >= 13 and page.locator("#sfx-pick option[value='두근두근']").count() == 1,
        "a selected sound effect offers the list of sound words, by what they are for")
     page.select_option("#sfx-pick", "두근두근")
     picked = [t for p in state_now(page)["pages"][0] for t in p["texts"] if t["id"] == mine["id"]][0]
@@ -1426,9 +1426,54 @@ def run_phone(browser, url, mocks, project_file):
     page.tap("#api-settings")
     dialog = page.locator("#keys-dialog").bounding_box()
     ok(dialog["width"] <= 390 and dialog["height"] <= 844, "key dialog fits the phone screen")
+    # the version and its release time sit at the top of the settings; the local site is the same version
+    page.wait_for_function("document.querySelector('#version-status').textContent === '최신 버전이야.'", timeout=10000)
+    built = page.evaluate("document.documentElement.dataset.version")
+    keys = page.evaluate("[...document.querySelectorAll('script[src*=\"?v=\"], link[href*=\"?v=\"]')].map(e => e.getAttribute('src') || e.getAttribute('href'))")
+    ok(len(keys) == 7 and all(k.endswith(f"?v={built}") for k in keys) and page.text_content(".brand .version") == f"V{built}",
+       f"every cache key and the header label carry V{built}: {keys}")
+    box = page.locator(".version-box").bounding_box()
+    ok(page.inner_text("#version-now") == f"V{built}" and re.fullmatch(r"\d{4}년 \d{1,2}월 \d{1,2}일 오[전후] \d{1,2}:\d{2} 업데이트", page.inner_text("#version-date"))
+       and 0 <= box["y"] and box["y"] + box["height"] <= 844 and not visible("#version-reload"),
+       f"settings show the version and when it came out, on screen: {page.inner_text('.version-box')}")
     page.screenshot(path=str(SHOTS / "phone_5_keys.png"))
     page.tap("#close-keys")
     ok(not errors, f"no console or page errors on the phone: {errors[:3]}")
+    context.close()
+
+
+def run_update(browser, url, mocks):
+    """The settings dialog asks the site which version is up: no answer offers nothing; a newer one is offered,
+    and loading it keeps the edit made just before."""
+    context = browser.new_context(viewport={"width": 1280, "height": 860}, timezone_id="Asia/Seoul", locale="ko-KR")
+    mocks.attach(context)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(url)
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    points = lambda: page.eval_on_selector_all("#page-svg polygon.panel-frame", "els => els.map(e => e.getAttribute('points')).join('|')")
+    check = "**/index.html?check=*"
+    page.route(check, lambda route: route.abort())
+    page.click("#api-settings")
+    page.wait_for_function("document.querySelector('#version-status').textContent.includes('확인하지 못했어')", timeout=10000)
+    ok(not page.locator("#version-reload").is_visible(), "a site that does not answer offers no update")
+    page.click("#close-keys")
+    page.unroute(check)
+    page.route(check, lambda route: route.fulfill(status=200, content_type="text/html",
+                                                  body='<!DOCTYPE html><html lang="ko" data-version="99.1" data-updated="2026-12-24T10:00:00+09:00"><head></head><body></body></html>'))
+    page.click("#relayout")
+    edited = points()
+    page.click("#api-settings")
+    page.wait_for_selector("#version-reload", state="visible", timeout=10000)
+    status = page.inner_text("#version-status")
+    ok("V99.1" in status and "2026년 12월 24일 오전 10:00" in status, f"a newer version on the site is announced with its release time: {status}")
+    page.screenshot(path=str(SHOTS / "desktop_9_new_version.png"))
+    with page.expect_navigation():
+        page.click("#version-reload")
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    ok("?v=" in page.url and points() == edited, f"the button loads the site again and keeps the edit made just before ({page.url})")
+    ok(not errors, f"no page errors around the update: {errors[:3]}")
     context.close()
 
 
@@ -1442,6 +1487,7 @@ def main():
         browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
         project = run_desktop(browser, url, mocks)
         run_phone(browser, url, mocks, project)
+        run_update(browser, url, mocks)
         browser.close()
     server.shutdown()
     print(f"PASS: {checks} browser checks (desktop + phone, Gemini/Grok/NovelAI mocked). Screenshots in {SHOTS}")

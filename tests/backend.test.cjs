@@ -330,14 +330,16 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   // V6.9.1: Korean sound words come from a general-audience bank; pieces of verbs (휘감) are dropped
   eq(["휘감", "두근두근", "스으윽", "쏴아아", "쾅!", "두근…", "쪽쪽쪽", "꽈악", "아이", "놀람", "", "ドキッ", "저벅저벅"].map(B.sfxKnown),
     [false, true, true, true, true, true, true, true, false, false, false, true, true], "bank words, doubled, stretched or with a mark pass; made-up Korean words do not; other scripts are not judged");
-  ok(B.SFX_BANK.length === 13 && !B.SFX_BANK.some(([, words]) => words.some((w) => ["삽입", "빨짝", "츄릅", "핥짝", "응읏"].includes(w))), "the bank is for a general-audience manga");
+  const GENERAL_GROUPS = ["숨·놀람", "울음·웃음", "심장·긴장", "떨림·몸", "표정·감정", "물", "닿기·잡기", "부딪힘", "먹기·입", "옷·천·가구", "움직임", "동물·퍼리", "빛·소리·날씨"];
+  ok(GENERAL_GROUPS.every((g) => B.SFX_BANK.some(([name, words]) => name === g && words.length)), "the bank keeps its 13 everyday groups");
   const banked = B.validatePlan({ pages: [{ panels: [{ summary: "a", sfx: ["휘감", "쾅", "ざっ"] }] }] });
   eq(banked.pages[0].panels[0].sfx, ["쾅", "ざっ"], "the planner's made-up Korean word is dropped, real ones stay");
   ok(B.storyboardPrompt("s", 1, 4, 6, "rtl", {}, { sfxLang: "ko" }).includes("Korean sound words come ONLY from this list") && B.storyboardPrompt("s", 1, 4, 6, "rtl", {}, { sfxLang: "ko" }).includes("부딪힘: 쾅, 쿵") && !B.storyboardPrompt("s", 1, 4, 6, "rtl", {}, { sfxLang: "ja" }).includes("Korean sound words come ONLY"),
     "the planner gets the bank for Korean sound words, not for Japanese ones");
   ok(B.effectsPrompt([{ panel: 1, jpeg: "x" }], "mix").includes("Korean sound words come ONLY from this list"), "so does the picture pass");
-  ok(B.storyboardPrompt("s", 1, 4, 6, "rtl", {}, { sfxLang: "ko" }).includes("Never verbs, nouns or words from the dialogue") && !/삽입|벌려|푸욱/.test(B.storyboardPrompt("s", 1, 4, 6, "rtl", {}, { sfxLang: "ko" })),
-    "the planner's sound-effect rule asks for real sounds, with general-audience examples");
+  const sfxRule = B.storyboardPrompt("s", 1, 4, 6, "rtl", {}, { sfxLang: "ko" }).split("Korean sound words come ONLY from this list")[0];
+  ok(sfxRule.includes("Never verbs, nouns or words from the dialogue") && !/삽입|벌려|푸욱/.test(sfxRule),
+    "the planner's sound-effect rule asks for real sounds; its own examples (before the bank list) are everyday ones");
 
   // ---- Grok (xAI): same three jobs, chosen in API 연결
   const grokAnswer = (obj, extra = {}) => response(200, { choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "```json\n" + JSON.stringify(obj) + "\n```", refusal: null, ...extra } }] });

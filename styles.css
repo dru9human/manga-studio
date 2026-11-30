@@ -1659,3 +1659,20 @@ body.text-editing .toast {
   flex-wrap: wrap;
   gap: 6px;
 }
+/* V6.9.2 settings: which version runs here, when it came out, and whether a newer one is up */
+.version-box {
+  margin: 6px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface2);
+}
+.version-line {
+  font-size: 14px;
+}
+.version-box .hint {
+  margin: 4px 0 0;
+}
+.version-box .btn {
+  margin-top: 8px;
+}
