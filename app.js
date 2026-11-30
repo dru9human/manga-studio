@@ -1783,7 +1783,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       }
     };
     const addPlot = (w, r, notes) => {
-      writerFrom = r.from && r.from !== "content" ? r.from : "";
+      writerFrom = /^(content|token_ids)$/.test(r.from || "content") ? "" : r.from;
       w.plots.push({ text: r.text.slice(0, 20000), notes });
       w.plots = w.plots.slice(-20);
       w.plotIndex = w.plots.length - 1;
@@ -1838,7 +1838,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
             written++;
             cut ||= r.cut;
             w.model = r.model;
-            writerFrom = r.from && r.from !== "content" ? r.from : "";
+            writerFrom = /^(content|token_ids)$/.test(r.from || "content") ? "" : r.from;
             // Each finished scene is kept at once, so a failure or a stop halfway loses nothing that was written.
             w.novel = novel.slice(0, 60000);
             $("story-output").value = w.novel;

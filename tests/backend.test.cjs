@@ -565,6 +565,32 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   script = [reply({ content: "", output_text: "1. 출항 — 부두\n2. 입질 — 바다 위에서 문어가" }, "length")];
   r = await B.writePlot({ idea: "x" });
   eq([r.text, r.cut, r.from], ["1. 출항 — 부두\n2. 입질 — 바다 위에서 문어가", true, "choices[0].message.output_text"], "an answer under another name that ran out of length is still shown, marked as cut");
+  // ---- the third real run showed the cause: NovelAI answers with GLM's token numbers (choices[0].token_ids,
+  // 568 of them) and an empty text. They are turned back into text with GLM-4.6's own token table.
+  const glmTable = require("fs").readFileSync(require("path").join(__dirname, "../vendor/glm4-tokens.txt"), "utf8").split("\n");
+  ok(glmTable.length === 151365 && glmTable[151350] === "<think>" && glmTable[151336] === "<|user|>" && glmTable[220] === "Ġ", "the token table has every GLM-4.6 token in order");
+  // token numbers made with the real GLM-4.6 tokenizer (tokenizers library, zai-org/GLM-4.6 tokenizer.json)
+  const PLOT_IDS = [151350, 151351, 198, 16, 13, 142630, 147226, 1959, 84698, 142457, 11, 48104, 47670, 101, 198, 150877, 40626, 25, 147231, 148009, 198, 66358, 54685, 25, 330, 56881, 15115, 246, 33542, 45045, 108, 136014, 16221, 94, 16544, 13138, 8955, 11157, 236, 96];
+  const PLOT_TEXT = '1. 출항 — 부두, 아침\n등장: 피즈\n대사: "오늘은 큰 거 잡는다!" 🎣';
+  eq(B.glmDecode([...PLOT_IDS, 151336], glmTable), "<think></think>\n" + PLOT_TEXT, "token numbers become the same text the tokenizer made them from; turn tokens are dropped, <think> tags kept");
+  const naiReply = (ids, finish = "stop", answerTokens = ids.length) => response(200, { id: "cmpl-0123456789abcdef01234", object: "chat.completion.chunk", created: 1, model: "glm-4-6",
+    choices: [{ index: 0, text: "", token_ids: ids, logprobs: null, finish_reason: finish, matched_stop: null }], usage: { prompt_tokens: 120, completion_tokens: answerTokens, total_tokens: 120 + answerTokens, prompt_tokens_details: null, reasoning_tokens: 0 } });
+  calls.length = 0;
+  script = [naiReply([...PLOT_IDS, 151336]), response(404, "not found", "text/plain")];
+  e = await B.writePlot({ idea: "x" }).catch((x) => x);
+  ok(/글자표를 불러오지 못했어/.test(e.message) && calls[1].url === "vendor/glm4-tokens.txt?v=1", `the table is fetched from the site only when NovelAI sends numbers; a failed fetch is explained: ${e.message}`);
+  B.configure({ glmTokens: glmTable });
+  script = [naiReply([...PLOT_IDS, 151336])];
+  r = await B.writePlot({ idea: "x" });
+  eq([r.text, r.from, r.cut], [PLOT_TEXT, "token_ids", false], "NovelAI's answer in token numbers is read as text");
+  const PROMPT_IDS = [151331, 151333, 151336, 198, 52609, 12796, 88495, 30953, 151337];
+  script = [naiReply([...PROMPT_IDS, ...PLOT_IDS], "stop", PLOT_IDS.length)];
+  eq((await B.writePlot({ idea: "x" })).text, PLOT_TEXT, "if the request's tokens come back in front, only the answer's own tokens are read");
+  script = [naiReply([151350, 16729, 100, 57406, 144071, 151351, 198, 16, 13, 142630, 147226])];
+  eq((await B.writePlot({ idea: "x" })).text, "1. 출항", "thinking in token numbers is left out of the answer");
+  script = [naiReply([151350, 146595, 120, 142320, 137380, 32146, 17851, 72947, 148741, 226, 32146, 11, 48061, 104, 82976], "length")];
+  e = await B.writePlot({ idea: "x" }).catch((x) => x);
+  ok(/생각하는 데 한 번에 쓸 수 있는 길이를 다 써서/.test(e.message) && e.message.includes("토큰 15개") && e.message.includes("생각 14자"), `thinking in token numbers that used up the length is explained: ${e.message}`);
   script = [chat("<think>…</think>   ")];
   ok(/빈 글/.test((await B.writePlot({ idea: "x" }).catch((x) => x)).message), "an empty answer is explained");
   console.log(`PASS: ${checks} backend assertions (prompts, parsing, NovelAI request, ZIP, keys, errors, Grok, story writer).`);

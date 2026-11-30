@@ -76,6 +76,7 @@
   }
   function configure(options = {}) {
     if (options.fetch) fetchImpl = options.fetch;
+    if (Array.isArray(options.glmTokens)) glmTokens = options.glmTokens;
     if ("storage" in options) storage = options.storage;
     if (options.reset) {
       memory = {};
@@ -1699,7 +1700,8 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
      which NovelAI's classic storytelling models, made to continue a text, do not do reliably. */
   const NOVELAI_TEXT_BASE = "https://text.novelai.net/oa/v1";
   const WRITER_MODEL = "glm-4-6";
-  let writerModel = WRITER_MODEL;
+  let writerModel = WRITER_MODEL,
+    glmTokens = null;
   /* Separate GLM's thinking from its answer: closed <think> blocks, a closing tag whose opening tag was
      in the prompt, and an opening tag that never closed (the length ran out while it was thinking). */
   function splitThinking(raw) {
@@ -1723,7 +1725,7 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
      (reasoning_content), or an event stream. Also notes its shape, for an error message that can be acted on. */
   async function readChat(res) {
     const raw = await res.text().catch(() => ""),
-      out = { content: "", reasoning: "", finish: "", kind: raw.trim() ? "text" : "empty", type: String(res.headers?.get?.("content-type") || "").split(";")[0], size: raw.length };
+      out = { content: "", reasoning: "", finish: "", tokenIds: [], answerTokens: 0, kind: raw.trim() ? "text" : "empty", type: String(res.headers?.get?.("content-type") || "").split(";")[0], size: raw.length };
     const str = (v) =>
       typeof v === "string"
         ? v
@@ -1741,6 +1743,8 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
       const m = choice.message || choice.delta || {};
       out.content += str(m.content) || str(choice.text);
       out.reasoning += str(m.reasoning_content) || str(m.reasoning);
+      const ids = choice.token_ids ?? m.token_ids ?? choice.output_ids;
+      if (Array.isArray(ids)) out.tokenIds.push(...ids.filter(Number.isInteger));
       if (choice.finish_reason) out.finish = String(choice.finish_reason);
     };
     let data = null;
@@ -1753,6 +1757,7 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
       if (!out.content && typeof data.output === "string") out.content = data.output;
       out.strings = stringsIn(data);
       out.map = shapeOf(data);
+      if (Number.isInteger(data.usage?.completion_tokens)) out.answerTokens = data.usage.completion_tokens;
     } else if (/^data:/m.test(raw)) {
       out.kind = "stream";
       for (const line of raw.split(/\r?\n/)) {
@@ -1768,6 +1773,46 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     out.strings ||= [];
     out.map ||= "";
     return out;
+  }
+  /* NovelAI's text API sends GLM's answer as token numbers and leaves the text empty (its servers do not turn
+     tokens back into text). The site does that with GLM-4.6's own token table: vendor/glm4-tokens.txt, built from
+     zai-org/GLM-4.6 tokenizer.json (MIT), where line N is token N in byte-level form. Loaded only when needed. */
+  const GLM_TOKENS_URL = "vendor/glm4-tokens.txt?v=1";
+  async function loadGlmTokens() {
+    if (glmTokens) return glmTokens;
+    let res = null;
+    try {
+      res = await fetchImpl(GLM_TOKENS_URL);
+    } catch {}
+    if (!res?.ok) throw new ApiError("NovelAI가 보낸 토큰 번호를 글로 바꿀 글자표를 불러오지 못했어. 인터넷 연결을 확인하고 다시 해 줘.", { provider: "NovelAI", retryable: true });
+    const lines = (await res.text()).split("\n");
+    if (lines.length < 151000) throw new ApiError("글자표 파일이 깨졌어. 새로고침하고 다시 해 줘.", { provider: "NovelAI" });
+    return (glmTokens = lines);
+  }
+  /* Byte-level BPE: each of the 256 bytes is written as one printable character (the GPT-2 table). */
+  const BYTE_OF = (() => {
+    const bs = [];
+    for (let b = 33; b <= 126; b++) bs.push(b);
+    for (let b = 161; b <= 172; b++) bs.push(b);
+    for (let b = 174; b <= 255; b++) bs.push(b);
+    const cs = bs.slice();
+    let n = 0;
+    for (let b = 0; b < 256; b++) if (!bs.includes(b)) (bs.push(b), cs.push(256 + n++));
+    return new Map(bs.map((b, i) => [String.fromCharCode(cs[i]), b]));
+  })();
+  /* Token numbers → text. GLM's turn and control tokens (<|user|>, [gMASK]…) are dropped; <think> tags stay
+     so the thinking can be told apart. */
+  function glmDecode(ids, table) {
+    const bytes = [];
+    for (const id of ids) {
+      const token = table[id];
+      if (typeof token !== "string") continue;
+      for (const ch of token) {
+        const b = BYTE_OF.get(ch);
+        if (b !== undefined) bytes.push(b);
+      }
+    }
+    return new TextDecoder("utf-8").decode(new Uint8Array(bytes)).replace(/<\|[a-z_]+\|>|\[[gs]?MASK\]|<sop>|<eop>/g, "");
   }
   /* Every piece of text in a reply and where it sits. */
   function stringsIn(value, path = "", out = [], depth = 0) {
@@ -1864,6 +1909,16 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     // Some servers file the whole answer under the separate thinking field when the model did not think
     // (no tags to tell them apart): then that is the answer.
     if (!text && reply.reasoning.trim() && !cut) (text = writerText(reply.reasoning)), (from = "reasoning");
+    // NovelAI sends the answer as token numbers with the text left empty: turn them into text.
+    if (!text && reply.tokenIds.length) {
+      const table = await loadGlmTokens(),
+        // only the answer's own tokens, should the request's tokens come back in front of them
+        own = reply.answerTokens > 0 && reply.answerTokens < reply.tokenIds.length ? reply.tokenIds.slice(-reply.answerTokens) : reply.tokenIds,
+        decoded = glmDecode(own, table);
+      reply.thinking += splitThinking(decoded).thinking;
+      text = writerText(decoded);
+      from = "token_ids";
+    }
     // Text under another name: take the longest piece of writing that is not our request coming back.
     // When the length ran out, a thinking-named field is thinking, not the answer.
     if (!text) {
@@ -1881,7 +1936,7 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
           : reply.kind === "json" || reply.kind === "stream"
             ? "답은 왔는데 본문 칸이 비어 있었어."
             : "답을 글로 읽지 못했어.";
-      const seen = `확인용: ${reply.kind}${reply.type ? ` · ${reply.type}` : ""} · 끝난 이유 ${reply.finish || "없음"} · 본문 칸 ${reply.content.length}자 · 생각 ${thought}자 · 전체 ${reply.size.toLocaleString("en-US")}자 · ${writerModel}${reply.map ? ` · 구조: ${reply.map}` : ""}`;
+      const seen = `확인용: ${reply.kind}${reply.type ? ` · ${reply.type}` : ""} · 끝난 이유 ${reply.finish || "없음"} · 본문 칸 ${reply.content.length}자 · 생각 ${thought}자${reply.tokenIds.length ? ` · 토큰 ${reply.tokenIds.length}개` : ""} · 전체 ${reply.size.toLocaleString("en-US")}자 · ${writerModel}${reply.map ? ` · 구조: ${reply.map}` : ""}`;
       throw new ApiError(`NovelAI가 빈 글을 보냈어. ${why} (${seen})`, { provider: "NovelAI", kind: "empty", retryable: true });
     }
     return { text, model: writerModel, cut, from };
@@ -2015,6 +2070,7 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     writeScene,
     plotScenes,
     writerText,
+    glmDecode,
     checkNovelAI,
     checkGemini,
     checkGrok,

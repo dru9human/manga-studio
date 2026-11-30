@@ -194,6 +194,10 @@ class Mocks:
         forced = self.writer_script.pop(0) if self.writer_script else None
         if isinstance(forced, int):
             return route.fulfill(status=forced, headers=cors, content_type="application/json", body=json.dumps({"statusCode": forced, "message": "simulated"}))
+        if isinstance(forced, dict) and "choice" in forced:  # NovelAI's real shape: token numbers, empty text
+            reply = {"id": "cmpl-test", "object": "chat.completion.chunk", "created": 1, "model": body["model"], "choices": [forced["choice"]],
+                     "usage": {"prompt_tokens": 120, "completion_tokens": len(forced["choice"].get("token_ids", [])), "total_tokens": 0, "prompt_tokens_details": None}}
+            return route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps(reply))
         if isinstance(forced, dict):  # a reply of a given shape, e.g. thinking that used up the length
             message = {k: v for k, v in forced.items() if k != "finish"}
             reply = {"id": "w", "object": "chat.completion", "model": body["model"], "choices": [{"index": 0, "finish_reason": forced.get("finish", "stop"), "message": {"role": "assistant", **message}}]}
@@ -1151,6 +1155,17 @@ def run_desktop(browser, url, mocks):
     page.wait_for_selector("#busy-status", state="hidden")
     ok(page.inner_text("#plot-version") == "3/3번째 버전" and page.inner_text("#writer-status").endswith("· 글을 읽은 곳: choices[0].message.reasoning_text")
        and "warn" not in (page.get_attribute("#writer-status", "class") or ""), f"text under another name in NovelAI's reply is read, and where it was is shown: {page.inner_text('#writer-status')}")
+    # what NovelAI really sends: GLM token numbers and an empty text (numbers made with the real GLM-4.6 tokenizer)
+    ids = [151350, 151351, 198, 16, 13, 142630, 147226, 1959, 84698, 142457, 11, 48104, 47670, 101, 198, 150877, 40626, 25, 147231, 148009, 198, 94420, 26613, 25, 68682, 91413, 17358, 38315, 101,
+           133166, 234, 14930, 107, 271, 17, 13, 89960, 250, 87528, 1959, 60291, 27904, 222, 11, 140035, 73588, 223, 198, 150877, 40626, 25, 147231, 148009, 11, 53079, 30953, 198, 94420, 26613, 25,
+           5140, 239, 62177, 84708, 225, 16544, 13138, 13, 151336]
+    mocks.writer_script = [{"choice": {"index": 0, "text": "", "token_ids": ids, "logprobs": None, "finish_reason": "stop", "matched_stop": None}}]
+    page.click("#gen-plot")
+    page.wait_for_function("document.querySelector('#story-plot').value.includes('숫자로 온 플롯')", timeout=20000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    ok(page.input_value("#story-plot") == "1. 출항 — 부두, 아침\n등장: 피즈\n내용: 숫자로 온 플롯\n\n2. 친구 — 해변, 저녁\n등장: 피즈, 문어\n내용: 둘이 웃는다."
+       and page.inner_text("#plot-version") == "4/4번째 버전" and page.inner_text("#writer-status") == "소설 " + f"{len(novel):,}자 · glm-4-6", f"NovelAI's token numbers are turned into the plot: {page.input_value('#story-plot')!r} / {page.inner_text('#writer-status')}")
+    ok(page.evaluate("performance.getEntriesByType('resource').filter(e => e.name.includes('vendor/glm4-tokens.txt')).length") == 1, "the token table is loaded once, when NovelAI first sends numbers")
 
     # --- old V5.1 projects (row layouts) still open
     legacy = {"schemaVersion": 5, "title": "old", "story": "옛 프로젝트", "pages": [[{"summary": "a"}, {"summary": "b"}, {"summary": "c"}]],
