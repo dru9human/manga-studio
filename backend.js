@@ -1690,6 +1690,39 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     return { ok: data?.ok === true || !!data, model, models: models.slice(0, 8).map((m) => m.id), image: entry.image, imageModel: entry.image === false ? seeing?.id || "" : model };
   }
 
+
+  const NOVELAI_TEXT_URL = "https://text.novelai.net/ai/generate";
+  async function generateStoryText(prompt, model = "kayra-v1") {
+    const token = keys.get("novelai");
+    if (!token) throw new ApiError("NovelAI 토큰이 없어.", { provider: "NovelAI" });
+    const body = {
+      input: prompt,
+      model,
+      parameters: {
+        temperature: 0.9,
+        max_length: 300,
+        min_length: 50,
+        top_k: 50,
+        top_p: 0.95,
+        tail_free_sampling: 0.95,
+        repetition_penalty: 1.1,
+        repetition_penalty_range: 1024,
+        repetition_penalty_slope: 0.0,
+        repetition_penalty_frequency: 0.0,
+        repetition_penalty_presence: 0.0,
+        order: [2, 3, 0, 4, 1],
+      },
+    };
+    const res = await request(NOVELAI_TEXT_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }, 120000, "NovelAI");
+    if (!res.ok) throw novelaiError(res.status, await errorDetail(res));
+    const data = await res.json();
+    return data.output || data.text || "";
+  }
+
   return {
     MODELS,
     DEFAULT_MODEL,
@@ -1741,6 +1774,7 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
     buildNovelAIPayload,
     decodeImageResponse,
     generateImage,
+    generateStoryText,
     checkNovelAI,
     checkGemini,
     checkGrok,
