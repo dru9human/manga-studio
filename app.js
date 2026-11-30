@@ -1,0 +1,1916 @@
+(() => {
+  "use strict";
+  const L = window.MangaLayout,
+    B = window.MangaBackend,
+    $ = (id) => document.getElementById(id);
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const esc = (s) =>
+    String(s ?? "").replace(
+      /[&<>"']/g,
+      (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+    );
+  const {
+    textFields,
+    globalDefaults,
+    settingDefaults,
+    emptyPanel,
+    safeImage,
+    normalizeProject,
+    imageRect,
+    breakoutRect,
+    composePrompts,
+  } = window.MangaProject;
+  let state,
+    selected = [0, 0],
+    busy = false,
+    activeTab = "prompt",
+    flow = true,
+    db = null,
+    autosaveTimer,
+    toastTimer,
+    drag = null,
+    batch = null,
+    referenceCache = null,
+    // On touch screens start in "view" so swiping over the page scrolls instead of moving panels.
+    editMode = window.matchMedia?.("(pointer: coarse)").matches ? "view" : "layout";
+  let undoStack = [],
+    redoStack = [],
+    saveQueue = Promise.resolve(),
+    saveRevision = 0,
+    snapGuides = [];
+  const panel = () => state.pages[selected[0]][selected[1]];
+  const page = () => state.pages[selected[0]];
+  const layout = () => state.layouts[selected[0]];
+  const label = () => `${selected[0] + 1}-${selected[1] + 1}`;
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  /* Pages laid out by the doujin engine carry a structure signature; once the user edits a page
+     by hand its source text changes and it is no longer rebuilt automatically. */
+  const isAutoLayout = (l) =>
+    l?.mode === "free" && typeof l.sig === "string" && String(l.source || "").startsWith("동인지식");
+  function doujinFor(pi, variant = 0, project = state) {
+    const avoid = [];
+    for (let k = pi - 1; k >= 0 && avoid.length < 4; k--)
+      if (project.layouts[k]?.sig) avoid.push(project.layouts[k].sig);
+    return L.doujin(project.pages[pi], project.settings, { seed: pi, variant, avoid });
+  }
+  function layoutAll(project = state) {
+    project.pages.forEach((_, pi) => (project.layouts[pi] = doujinFor(pi, 0, project)));
+    return project;
+  }
+  function refreshAutoLayouts() {
+    state.layouts.forEach((l, pi) => {
+      if (isAutoLayout(l)) state.layouts[pi] = doujinFor(pi, l.variant || 0);
+    });
+  }
+  const beatLabels = {
+    establish: "공간 소개",
+    dialogue: "대화",
+    reaction: "반응",
+    action: "액션",
+    pause: "정적",
+    reveal: "발견·절정",
+  };
+  function toast(message, error = false) {
+    $("toast").textContent = message;
+    $("toast").className = "toast" + (error ? " error" : "");
+    $("toast").hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => ($("toast").hidden = true), error ? 11000 : 6500);
+  }
+  function demoProject() {
+    const story =
+      "비가 그친 저녁, 민우와 하람이 옥상으로 올라온다.\n민우가 하람에게 오래된 카메라를 건넨다.\n하람은 왜 지금 주느냐고 묻는다.\n민우가 대답을 망설인다.\n카메라 화면을 켠 하람의 눈이 커진다.\n화면에는 둘이 처음 만난 날의 사진이 남아 있다.\n하람이 조용히 웃는다.\n두 사람은 난간에 나란히 기대어 노을을 바라본다.";
+    const specs = [
+      [
+        "비가 멎은 옥상. 민우와 하람이 올라온다.",
+        3,
+        "establish",
+        "wide",
+        "wide shot",
+        "rooftop, after rain, sunset",
+      ],
+      ["민우가 오래된 카메라를 건넨다.", 2, "dialogue", "square", "medium shot", "rooftop"],
+      ["“왜 지금 주는 거야?” 하람이 묻는다.", 2, "dialogue", "square", "over-the-shoulder shot", "rooftop"],
+      ["민우가 잠시 대답을 망설인다.", 1, "pause", "tall", "close-up", "quiet"],
+      ["화면을 켠 하람의 눈이 커진다.", 2, "reaction", "square", "close-up", "surprised"],
+      [
+        "둘이 처음 만났던 날의 사진이 남아 있다.",
+        5,
+        "reveal",
+        "wide",
+        "extreme close-up, camera screen",
+        "warm light",
+      ],
+    ];
+    const first = specs.map(([summary, importance, beat, aspect, camera, setting], i) => ({
+      ...emptyPanel(),
+      summary,
+      importance,
+      beat,
+      aspect,
+      camera,
+      setting,
+      mood: i === 5 ? "nostalgic, tender" : "quiet anticipation",
+      character1: i === 1 ? "holding camera, offering camera" : "standing",
+      character2: i === 4 ? "wide-eyed, surprised" : "looking at another",
+      present1: i !== 5,
+      present2: i !== 5,
+      blocking: "민우는 화면 왼쪽, 하람은 오른쪽. 대화 축을 유지한다.",
+      reason:
+        i === 5 ? "오래된 사진이 드러나는 순간을 넓은 마지막 컷으로 강조." : "발견까지 이어지는 감정의 호흡.",
+    }));
+    const second = [
+      {
+        ...emptyPanel(),
+        summary: "하람의 입가에 조용한 미소가 번진다.",
+        importance: 4,
+        beat: "reaction",
+        aspect: "wide",
+        character2: "soft smile",
+        present1: false,
+        camera: "close-up",
+      },
+      {
+        ...emptyPanel(),
+        summary: "두 사람은 난간에 나란히 기대어 노을을 바라본다.",
+        importance: 5,
+        beat: "establish",
+        aspect: "wide",
+        character1: "leaning on railing",
+        character2: "leaning on railing",
+        camera: "wide shot, from behind",
+        setting: "rooftop, sunset",
+        mood: "peaceful",
+      },
+    ];
+    const o = normalizeProject({
+      title: "예제 · 비가 멎은 옥상",
+      story,
+      pages: [first, second],
+      globals: {
+        ...globalDefaults,
+        base: "anime coloring, clean lineart",
+        character1: "boy, short white hair, blue eyes, dark jacket",
+        character2: "boy, short black hair, green eyes, light jacket",
+      },
+      planMinCuts: 4,
+      planMaxCuts: 6,
+    });
+    return layoutAll(o);
+  }
+  function snapshot() {
+    return clone(state);
+  }
+  function remember() {
+    undoStack.push({ state: snapshot(), selected: [...selected] });
+    if (undoStack.length > 12) undoStack.shift();
+    redoStack = [];
+    historyButtons();
+  }
+  function historyButtons() {
+    $("undo").disabled = !undoStack.length || busy;
+    $("redo").disabled = !redoStack.length || busy;
+  }
+  function restoreHistory(from, to) {
+    if (busy || !from.length) return;
+    to.push({ state: snapshot(), selected: [...selected] });
+    const entry = from.pop();
+    state = entry.state;
+    selected = entry.selected;
+    refresh();
+    persist();
+  }
+  function openDB(name = "manga-tag-studio-v5") {
+    return new Promise((resolve, reject) => {
+      const r = indexedDB.open(name, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("projects");
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+      r.onblocked = () => reject(Error("다른 탭을 닫아 줘."));
+    });
+  }
+  function dbRead(database = db) {
+    return new Promise((resolve, reject) => {
+      const r = database.transaction("projects").objectStore("projects").get("current");
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+  }
+  function persist() {
+    $("save-state").textContent = "저장 대기";
+    clearTimeout(autosaveTimer);
+    const revision = ++saveRevision;
+    autosaveTimer = setTimeout(() => {
+      const data = snapshot();
+      saveQueue = saveQueue
+        .catch(() => {})
+        .then(
+          () =>
+            new Promise((resolve, reject) => {
+              if (!db) {
+                $("save-state").textContent = "수동 저장 필요";
+                return resolve();
+              }
+              const tx = db.transaction("projects", "readwrite");
+              tx.objectStore("projects").put(data, "current");
+              tx.oncomplete = () => {
+                if (revision === saveRevision) $("save-state").textContent = "● 자동 저장됨";
+                resolve();
+              };
+              tx.onerror = () => reject(tx.error);
+              tx.onabort = () => reject(tx.error || Error("저장 취소"));
+            }),
+        )
+        .catch(() => {
+          $("save-state").textContent = "수동 저장 필요";
+          toast("브라우저 저장 공간이 부족해. 프로젝트 저장 버튼으로 JSON을 내려받아 줘.", true);
+        });
+    }, 400);
+  }
+  function syncBasics() {
+    $("story").value = state.story;
+    $("page-count").value = state.planPages;
+    $("min-cut-count").value = state.planMinCuts;
+    $("max-cut-count").value = state.planMaxCuts;
+    $("direction").value = state.settings.direction;
+    $("auto-ratio").checked = state.autoRatio;
+    document.querySelectorAll("[data-global]").forEach((el) => {
+      const value = state.globals[el.dataset.global];
+      if (el.type === "checkbox") el.checked = value === true;
+      else el.value = value ?? "";
+    });
+    $("doujin-slant").value = String(state.settings.doujinSlant);
+    $("doujin-bleed").checked = state.settings.doujinBleed;
+    renderReference();
+    document
+      .querySelectorAll("[data-setting]")
+      .forEach((el) => (el.value = state.settings[el.dataset.setting]));
+    for (const key of ["width", "height"])
+      document.querySelector(`[data-global="${key}"]`).disabled = state.autoRatio;
+  }
+  function renderReference() {
+    const r = state.reference;
+    $("ref-preview").hidden = !r.image;
+    if (r.image) $("ref-preview").src = r.image;
+    else $("ref-preview").removeAttribute("src");
+    $("ref-remove").disabled = !r.image || busy;
+    $("ref-enabled").checked = r.enabled;
+    $("ref-type").value = r.type;
+    $("ref-strength").value = r.strength;
+    $("ref-strength-value").textContent = Number(r.strength).toFixed(2);
+  }
+  function renderTabs() {
+    $("page-tabs").innerHTML = state.pages
+      .map(
+        (p, i) =>
+          `<button class="page-tab ${i === selected[0] ? "active" : ""}" data-page="${i}" aria-current="${i === selected[0] ? "page" : "false"}">PAGE ${String(i + 1).padStart(2, "0")}<small>${p.length}컷 · 이미지 ${p.filter((v) => v.image).length}장</small></button>`,
+      )
+      .join("");
+    $("page-tabs")
+      .querySelectorAll("button")
+      .forEach(
+        (b) =>
+          (b.onclick = () => {
+            selected = [Number(b.dataset.page), 0];
+            renderTabs();
+            renderCanvas();
+            renderEditor();
+          }),
+      );
+    const cuts = state.pages.reduce((s, p) => s + p.length, 0),
+      images = state.pages.flat().filter((p) => p.image).length;
+    $("count-label").textContent = `${state.pages.length}페이지 · ${cuts}컷 · 이미지 ${images}장`;
+  }
+  function splitLines(text, width, maxLines = 4) {
+    const chars = [...String(text)],
+      lines = [];
+    const max = Math.max(5, Math.floor(width / 22));
+    for (let i = 0; i < chars.length && lines.length < maxLines; i += max)
+      lines.push(chars.slice(i, i + max).join(""));
+    if (chars.length > max * maxLines) lines[lines.length - 1] += "…";
+    return lines;
+  }
+  function renderCanvas() {
+    const geo = L.geometry(layout(), state.settings),
+      polys = geo.polygons,
+      boxes = geo.boxes;
+    let markup = '<rect width="1000" height="1400" fill="white"/>';
+    page().forEach((p, ci) => {
+      const pts = polys[ci].map((a) => a.join(",")).join(" "),
+        b = boxes[ci],
+        selectedCut = ci === selected[1],
+        clip = `clip-${ci}`;
+      const border = p.border ?? state.settings.border;
+      markup += `<g class="panel-group" role="button" tabindex="0" data-cut="${ci}" aria-label="${selected[0] + 1}-${ci + 1} 컷 선택 ${esc(p.summary)}"><defs><clipPath id="${clip}"><polygon points="${pts}"/></clipPath></defs><g clip-path="url(#${clip})"><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="${p.image ? "#fff" : selectedCut ? "#f0edf6" : "#f4f3f0"}"/>`;
+      if (p.image) {
+        const ir = imageRect(p.image, b, p);
+        markup += `<image href="${p.image.image}" x="${ir.x}" y="${ir.y}" width="${ir.w}" height="${ir.h}" preserveAspectRatio="none"/>`;
+      } else {
+        const tx = b.x + Math.min(28, b.w * 0.07),
+          labelY = b.y + 35;
+        markup += `<text x="${tx}" y="${labelY}" fill="#9a92a4" font-size="13" letter-spacing="2">${esc(beatLabels[p.beat] || "SCENE")} / ${String(ci + 1).padStart(2, "0")}</text>`;
+        const lines = splitLines(
+          p.summary || "클릭해서 장면을 작성해 줘",
+          b.w - 60,
+          Math.max(1, Math.min(4, Math.floor((b.h - 70) / 30))),
+        );
+        lines.forEach((line, j) => {
+          markup += `<text x="${tx}" y="${b.y + 76 + j * 30}" fill="#6f6778" font-size="21">${esc(line)}</text>`;
+        });
+      }
+      markup += `</g><polygon class="panel-frame" points="${pts}" fill="none" stroke="${state.settings.borderColor}" stroke-width="${border}" stroke-linejoin="round"/>`;
+      if (selectedCut)
+        markup += `<polygon points="${pts}" fill="none" stroke="#a884dc" stroke-width="6" stroke-linejoin="round" pointer-events="none"/>`;
+      markup += "</g>";
+    });
+    // Transparent subject cutouts render above every frame; never clipped by the source panel.
+    page().forEach((p, ci) => {
+      if (!p.breakoutImage) return;
+      const ir = breakoutRect(p.breakoutImage, boxes[ci], p);
+      markup += `<image class="breakout-overlay" href="${p.breakoutImage.image}" x="${ir.x}" y="${ir.y}" width="${ir.w}" height="${ir.h}" preserveAspectRatio="none" pointer-events="none"/>`;
+    });
+    if (layout().mode === "free" && editMode === "layout") {
+      const b = boxes[selected[1]];
+      if (b) {
+        const handles = [
+          ["nw", b.x, b.y],
+          ["n", b.x + b.w / 2, b.y],
+          ["ne", b.x + b.w, b.y],
+          ["e", b.x + b.w, b.y + b.h / 2],
+          ["se", b.x + b.w, b.y + b.h],
+          ["s", b.x + b.w / 2, b.y + b.h],
+          ["sw", b.x, b.y + b.h],
+          ["w", b.x, b.y + b.h / 2],
+        ];
+        // Handles keep a finger-sized target no matter how small the page is drawn on screen.
+        const shown = $("page-svg").getBoundingClientRect().width || 640,
+          size = Math.max(18, Math.min(64, (22 * L.W) / shown)),
+          inside = (v, max) => Math.max(size / 2, Math.min(max - size / 2, v));
+        for (const [edge, x, y] of handles)
+          markup += `<rect class="free-handle edge-${edge}" data-free-handle="${edge}" data-cut="${selected[1]}" x="${inside(x, L.W) - size / 2}" y="${inside(y, L.H) - size / 2}" width="${size}" height="${size}" rx="${size / 6}" aria-label="${edge} 모서리·변 크기 조절" tabindex="0"/>`;
+      }
+    }
+    if (snapGuides.length && drag?.type === "free")
+      for (const guide of snapGuides) {
+        if (guide.axis === "x")
+          markup += `<line class="snap-guide" x1="${guide.value}" x2="${guide.value}" y1="0" y2="1400"/>`;
+        else markup += `<line class="snap-guide" x1="0" x2="1000" y1="${guide.value}" y2="${guide.value}"/>`;
+      }
+    if (flow) {
+      markup += '<g pointer-events="none">';
+      boxes.forEach((b, i) => {
+        const x = b.x + (state.settings.direction === "rtl" ? b.w - 23 : 23),
+          y = b.y + 24;
+        markup += `<circle cx="${x}" cy="${y}" r="17" fill="${i === selected[1] ? "#9b76d2" : "#343039"}"/><text x="${x}" y="${y + 6}" font-size="17" text-anchor="middle" fill="white" font-weight="700">${i + 1}</text>`;
+      });
+      markup += "</g>";
+    }
+    geo.handles.forEach((h, i) => {
+      const vertical = h.axis === "x",
+        x1 = vertical ? h.x : h.start,
+        y1 = vertical ? h.start : h.y,
+        x2 = vertical ? h.x : h.end,
+        y2 = vertical ? h.end : h.y;
+      markup += `<g class="handle ${vertical ? "" : "horizontal"}" data-handle="${i}" role="slider" tabindex="0" aria-label="${h.row + 1}행 ${vertical ? "컷 너비" : "높이"} 경계 조절" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round((vertical ? layout().rows[h.row].widths[h.col] : layout().rows[h.row].height) * 100)}"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="18"/><line class="handle-line" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/><rect class="handle-dot" x="${h.x - (vertical ? 5 : 22)}" y="${h.y - (vertical ? 22 : 5)}" width="${vertical ? 10 : 44}" height="${vertical ? 44 : 10}" rx="5"/></g>`;
+    });
+    $("page-svg").innerHTML = markup;
+    $("page-name").textContent = `PAGE ${String(selected[0] + 1).padStart(2, "0")}`;
+    $("layout-source").textContent = layout().source;
+    $("layout-reason").textContent =
+      layout().reason || "컷의 중요도와 내용에 맞춰 자유롭게 배치를 조절해 줘.";
+    $("mode-view").classList.toggle("active", editMode === "view");
+    $("mode-layout").classList.toggle("active", editMode === "layout");
+    $("mode-image").classList.toggle("active", editMode === "image");
+    if (!drag) $("page-svg").style.touchAction = editMode === "view" ? "pan-y" : "none";
+    $("pane-cut-label").textContent = `컷 ${label()}`;
+    $("free-layout").textContent = layout().mode === "free" ? "✓ 자유 배치 사용 중" : "✥ 자유 배치로 전환";
+    $("free-layout").disabled = layout().mode === "free";
+    $("canvas-help").textContent =
+      editMode === "view"
+        ? "보기: 컷을 눌러 선택 · 화면을 밀어 스크롤"
+        : editMode === "image"
+          ? "이미지 이동: 컷 안의 그림을 끌어 위치 조정 · 확대는 ‘크기·테두리’ 탭이나 마우스 휠"
+          : layout().mode === "free"
+            ? "컷 편집: 컷 안을 끌어 이동 · 보라색 손잡이로 크기 조절"
+            : "컷 편집: 경계선을 끌어 비율 조절 · 자유롭게 옮기려면 ‘자유 배치로 전환’";
+  }
+  function generationBody(pi = selected[0], ci = selected[1]) {
+    const { image, breakoutImage, ...rest } = state.pages[pi][ci];
+    const p = clone(rest),
+      g = clone(state.globals);
+    if (state.autoRatio) {
+      const box = L.geometry(state.layouts[pi], state.settings).boxes[ci];
+      [g.width, g.height] = L.resolution(box);
+    }
+    return { globals: g, panel: p };
+  }
+  /* The reference picture is resized once per model family and reused for every panel. */
+  async function referencePayload() {
+    const r = state.reference,
+      fit = B.MODELS[state.globals.model]?.referenceFit;
+    if (!r.enabled || !r.image || !fit) return null;
+    const key = `${fit}|${r.image.length}|${r.image.slice(-64)}`;
+    if (referenceCache?.key !== key) {
+      const im = await bitmap(r.image),
+        canvas = document.createElement("canvas"),
+        ctx = canvas.getContext("2d");
+      if (fit === "bucket") {
+        // V4.5 expects one of three sizes; letterbox like NovelAI's own page does.
+        const ratio = im.width / im.height,
+          [cw, ch] = ratio < 0.8 ? [1024, 1536] : ratio > 1.25 ? [1536, 1024] : [1472, 1472],
+          k = Math.min(cw / im.width, ch / im.height);
+        canvas.width = cw;
+        canvas.height = ch;
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.drawImage(im, (cw - im.width * k) / 2, (ch - im.height * k) / 2, im.width * k, im.height * k);
+      } else {
+        const k = Math.min(1, 1536 / Math.max(im.width, im.height));
+        canvas.width = Math.max(1, Math.round(im.width * k));
+        canvas.height = Math.max(1, Math.round(im.height * k));
+        ctx.drawImage(im, 0, 0, canvas.width, canvas.height);
+      }
+      referenceCache = { key, base64: canvas.toDataURL("image/png").split(",")[1] };
+    }
+    return { base64: referenceCache.base64, type: r.type, strength: r.strength };
+  }
+  async function renderPanelImage(pi, ci) {
+    const body = generationBody(pi, ci);
+    body.reference = await referencePayload();
+    const result = await B.generateImage(body),
+      im = await bitmap(result.image);
+    return safeImage({ ...result, width: im.width, height: im.height });
+  }
+  function promptParts() {
+    return composePrompts(state.globals, panel());
+  }
+  function storyPreparationText() {
+    const story = state.story.trim(),
+      g = state.globals;
+    return `제작 설정: 정확히 ${state.planPages}페이지, 페이지당 ${state.planMinCuts}~${state.planMaxCuts}컷. 별도의 장면 목록을 끝없이 나열하지 마.\n\n너는 Manga Tag Studio에 넣을 만화 스토리를 정리하는 편집자야. 다음 자료를 바탕으로 원본 스토리의 사건·순서·감정·인물 정체성을 유지한 채, 만화 컷 분할 AI가 행동의 주체와 대상을 헷갈리지 않는 한국어 스토리로 다시 작성해 줘.
+
+규칙:
+1. Character 1과 Character 2는 아래 외형 설정과 원문에 근거해 각각 대응시키고 끝까지 동일 인물로 취급해. 이름 대응이 불확실하면 추측하지 말고 확인 필요로 표시해.
+2. 각 사건에서 누가 행동하고 누구에게 행동하며 누가 어떤 반응을 하는지 이름 또는 Character 번호로 명시해. 특히 잠든 인물·접근하는 인물·행동의 대상은 뒤바꾸지 마.
+3. 원문에서 실제로 역할이나 행동이 바뀌는 경우는 그대로 반영해. 역할을 영구 잠금하지 마.
+4. 불명확한 대명사를 풀어 쓰고, 인물의 현재 상태·시선·자세·행동이 다음 장면으로 자연스럽게 이어지도록 정리해.
+5. 원문에 없는 행동·감정·의상·사건을 지어내지 마. 좌/우/중앙 화면 위치도 원문에서 필수일 때만 적어.
+6. 지정된 ${state.planPages}페이지 및 페이지당 ${state.planMinCuts}~${state.planMaxCuts}컷으로 정확히 나누고 장면 번호 대신 페이지/컷 번호만 사용해. 원문에 없는 사건을 분량 채우기로 만들지 마.
+7. 베이스 그림체 태그를 사건·캐릭터 행동으로 오인하지 마.
+
+출력 순서:
+A. 캐릭터 대응표(Character 1/2 이름 및 구별 요소, 불확실하면 확인 필요)
+B. 페이지 1부터 ${state.planPages}까지 페이지/컷별 행동 관계(행동 주체 → 행동 대상 → 반응, 다음 컷까지 유지할 상태). 각 페이지는 ${state.planMinCuts}~${state.planMaxCuts}컷만.
+C. [Manga Tag Studio에 붙여넣을 최종 스토리] - 페이지와 컷 번호를 포함한 완성된 한국어 스토리만 이 섹션에 작성
+D. 원문의 모호한 부분이 있으면 확인 질문. 없으면 '없음'.
+
+[캐릭터 고정 외형 - 인물 식별 참고]
+Character 1: ${g.character1.trim() || "(미설정: 원문만 참고하고 모르면 질문해)"}
+Character 2: ${g.character2.trim() || "(미설정: 원문만 참고하고 모르면 질문해)"}
+
+[원본 스토리]
+${story}`;
+  }
+  async function copyText(text, success) {
+    if (!text.trim()) return toast("복사할 프롬프트가 비어 있어. 등장 여부와 태그를 확인해 줘.", true);
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(success);
+    } catch {
+      toast("자동 복사가 허용되지 않았어. 아래 미리보기 텍스트를 선택해서 복사해 줘.", true);
+    }
+  }
+  function renderPrompt() {
+    const parts = promptParts();
+    for (const key of ["base", "character1", "character2", "negative"]) {
+      $("preview-" + key).textContent = parts[key] || "(비어 있음)";
+      document.querySelector(`[data-copy-part="${key}"]`).disabled = !parts[key];
+    }
+    const g = generationBody().globals;
+    $("resolution-label").textContent =
+      `${g.width} × ${g.height} · ${state.autoRatio ? "컷 비율 자동" : "직접 설정"}`;
+  }
+  function renderSizeControls() {
+    const b = L.geometry(layout(), state.settings).boxes[selected[1]],
+      free = layout().mode === "free";
+    $("row-layout-controls").hidden = free;
+    $("free-layout-controls").hidden = !free;
+    $("free-snap").checked = state.settings.snapEnabled;
+    $("snap-distance").value = state.settings.snapDistance;
+    if (free) {
+      const rect = layout().rects[selected[1]];
+      for (const key of ["x", "y", "w", "h"]) $("free-" + key).value = Math.round(rect[key]);
+      for (const edge of ["top", "bottom", "left", "right"])
+        $("slant-" + edge).value = Math.round(rect.slants?.[edge] || 0);
+      return;
+    }
+    const r = layout().rows[b.row];
+    $("panel-width").value = (r.widths[b.col] * 100).toFixed(1);
+    $("panel-width").disabled = r.panels.length === 1;
+    $("panel-height").value = (r.height * 100).toFixed(1);
+    $("panel-height").disabled = layout().rows.length === 1;
+    $("row-slant").value = r.slant;
+    $("row-slant").disabled = r.panels.length === 1;
+    $("isolate-panel").disabled = r.panels.length === 1;
+    $("join-row").disabled =
+      !layout().rows[b.row + 1] || r.panels.length + layout().rows[b.row + 1].panels.length > 4;
+  }
+  function renderEditor() {
+    const p = panel();
+    $("selected-title").textContent = label() + " 컷";
+    document.querySelectorAll("[data-panel]").forEach((el) => {
+      const value = p[el.dataset.panel];
+      if (el.type === "checkbox") el.checked = value !== false;
+      else el.value = value ?? "";
+    });
+    $("importance-value").textContent = `${p.importance} / 5`;
+    $("panel-border").value = p.border ?? "";
+    $("borderless").checked = p.border === 0;
+    for (const key of ["scale", "x", "y"])
+      $("breakout-" + key).value =
+        p["breakout" + key.charAt(0).toUpperCase() + key.slice(1)] ?? (key === "scale" ? 1 : 0);
+    $("remove-breakout").disabled = !p.breakoutImage;
+    $("breakout-status").textContent = p.breakoutImage
+      ? "✓ 투명 돌출 레이어 등록됨 · 컷 바깥으로 보이고 PNG에도 포함돼."
+      : "돌출 이미지 없음 · 투명 PNG/WebP를 넣어 줘. 페이지 캔버스 밖은 출력 시 잘려.";
+    $("image-zoom").value = p.imageZoom ?? 1;
+    $("zoom-value").textContent = `${Math.round((p.imageZoom ?? 1) * 100)}%`;
+    renderSizeControls();
+    renderPrompt();
+    $("result").hidden = !p.image;
+    if (p.image) {
+      $("generated-image").src = p.image.image;
+      $("seed-label").textContent = p.image.seed == null ? "직접 넣은 이미지" : `Seed ${p.image.seed}`;
+    } else $("generated-image").removeAttribute("src");
+    $("delete-panel").disabled = busy || (state.pages.length === 1 && page().length === 1);
+  }
+  function refresh() {
+    selected = [
+      Math.min(selected[0], state.pages.length - 1),
+      Math.min(selected[1], state.pages[Math.min(selected[0], state.pages.length - 1)].length - 1),
+    ];
+    syncBasics();
+    renderTabs();
+    renderCanvas();
+    renderEditor();
+    historyButtons();
+  }
+  function tab(which) {
+    activeTab = which;
+    for (const name of ["prompt", "layout"]) {
+      $(name + "-tab").classList.toggle("active", name === which);
+      $(name + "-tab").setAttribute("aria-selected", String(name === which));
+      $(name + "-editor").hidden = name !== which;
+    }
+  }
+  function changed() {
+    persist();
+    renderTabs();
+    renderCanvas();
+    renderPrompt();
+  }
+  function setBusy(value, labelText = "처리 중…") {
+    busy = value;
+    $("busy-status").hidden = !value;
+    $("busy-label").textContent = labelText;
+    document.querySelector(".sidebar").inert = value;
+    document.querySelector(".inspector").inert = value;
+    for (const id of [
+      "quick-make",
+      "ai-plan",
+      "paste-plan",
+      "manual-plan",
+      "demo-btn",
+      "relayout",
+      "relayout-all",
+      "generate-all",
+      "mode-view",
+      "ref-upload",
+      "rule-layout",
+      "grid-layout",
+      "free-layout",
+      "preset-tall",
+      "preset-spotlight",
+      "mode-layout",
+      "mode-image",
+      "add-page",
+      "add-panel",
+      "delete-panel",
+      "generate",
+      "import-btn",
+      "upload-image",
+      "copy-story-prep",
+      "image-dropzone",
+      "upload-breakout",
+      "remove-breakout",
+      "reset-free-slants",
+    ])
+      $(id).disabled = value;
+    historyButtons();
+    if (!value) {
+      renderEditor();
+      renderReference();
+    }
+  }
+  function status() {
+    const s = B.keys.status();
+    for (const [key, name] of [
+      ["gemini", "Gemini"],
+      ["novelai", "NovelAI"],
+    ]) {
+      $(key + "-status").textContent = `${name} ${s[key] ? "● 키 있음" : "○ 키 없음"}`;
+      $(key + "-status").classList.toggle("ready", s[key]);
+    }
+    $("gemini-model").value = s.model || "";
+  }
+  function openKeys(message = "") {
+    status();
+    $("diagnose-log").replaceChildren();
+    if (message) logLine($("diagnose-log"), message, "warn");
+    $("keys-dialog").showModal();
+  }
+  function logLine(list, text, kind = "") {
+    const li = document.createElement("li");
+    li.textContent = text;
+    if (kind) li.className = kind;
+    list.append(li);
+    return li;
+  }
+  function readPlanSettings() {
+    const pages = Number($("page-count").value),
+      minCuts = Number($("min-cut-count").value),
+      maxCuts = Number($("max-cut-count").value);
+    if (
+      ![pages, minCuts, maxCuts].every(Number.isInteger) ||
+      pages < 1 ||
+      pages > 20 ||
+      minCuts < 1 ||
+      maxCuts > 8 ||
+      maxCuts < minCuts ||
+      pages * maxCuts > 48
+    )
+      throw Error("페이지 1~20, 컷 1~8, 최소 ≤ 최대, 페이지 × 최대 컷 ≤ 48로 설정해 줘.");
+    state.planPages = pages;
+    state.planMinCuts = minCuts;
+    state.planMaxCuts = maxCuts;
+    return { pages, minCuts, maxCuts };
+  }
+  function confirmReplace(message) {
+    return confirm(message + "\n현재 작업은 실행 취소로 되돌릴 수 있어.");
+  }
+  /* Replaces the pages with a freshly planned storyboard and lays every page out. */
+  function applyPlan(result, doneMessage) {
+    const next = normalizeProject({ ...state, pages: result.pages, layouts: [] });
+    layoutAll(next);
+    remember();
+    state = next;
+    selected = [0, 0];
+    refresh();
+    persist();
+    toast(result.warnings?.length ? result.warnings.join(" ") : doneMessage, !!result.warnings?.length);
+  }
+  async function aiPlan(options = {}) {
+    if (busy) return false;
+    try {
+      if (!state.story.trim()) throw Error("스토리를 먼저 입력해 줘.");
+      const settings = readPlanSettings();
+      if (!B.keys.get("gemini")) {
+        openPasteDialog("Gemini 키가 없어서 채팅 AI 방식으로 안내할게. 키가 있으면 ‘⚙ API 연결’에 넣어 줘.");
+        return false;
+      }
+      if (!options.confirmed && !confirmReplace("Gemini로 스토리를 컷으로 나누고 현재 컷과 이미지를 새 구성으로 교체할까?"))
+        return false;
+      setBusy(true, "Gemini가 이야기를 컷으로 나누는 중…");
+      const r = await B.planWithGemini({
+        story: state.story,
+        ...settings,
+        direction: state.settings.direction,
+        globals: state.globals,
+      });
+      applyPlan(r, `컷 나누기와 배치가 끝났어. 컷을 눌러 고칠 수 있어. (${r.model})`);
+      status();
+      return true;
+    } catch (e) {
+      toast(e.message, true);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+  function openPasteDialog(note = "") {
+    $("paste-status").textContent = note;
+    $("chat-prompt-text").hidden = true;
+    $("paste-dialog").showModal();
+  }
+  function applyPastedPlan() {
+    try {
+      const result = B.validatePlan(B.parsePlanText($("plan-paste").value));
+      if (!confirmReplace(`${result.pages.length}페이지 · ${result.pages.reduce((n, p) => n + p.panels.length, 0)}컷 구성으로 교체할까?`))
+        return;
+      applyPlan(result, "붙여넣은 컷 구성을 적용하고 배치했어.");
+      $("plan-paste").value = "";
+      $("paste-dialog").close();
+      setPane("page");
+    } catch (e) {
+      $("paste-status").textContent = e.message;
+    }
+  }
+  function manualPlan() {
+    try {
+      if (!state.story.trim()) throw Error("스토리를 먼저 입력해 줘.");
+      const { pages, minCuts, maxCuts } = readPlanSettings();
+      if (!confirmReplace("문장 단위로 새 컷을 만들까? 현재 컷과 이미지가 교체돼.")) return;
+      const beats = state.story
+        .split(/\n+|(?<=[.!?。！？])\s+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const total = Math.max(pages * minCuts, Math.min(pages * maxCuts, beats.length));
+      const counts = Array(pages).fill(minCuts);
+      for (let n = 0; n < total - pages * minCuts; n++) counts[n % pages]++;
+      let cursor = 0;
+      const newPages = counts.map((count) =>
+        Array.from({ length: count }, () => {
+          const start = Math.floor((cursor * beats.length) / total),
+            end = Math.floor((++cursor * beats.length) / total);
+          const p = { ...emptyPanel(), summary: beats.slice(start, end).join(" ") };
+          return { ...p, ...L.infer(p) };
+        }),
+      );
+      remember();
+      state = layoutAll(normalizeProject({ ...state, pages: newPages, layouts: [] }));
+      selected = [0, 0];
+      refresh();
+      persist();
+      toast("문장 기준 초안을 만들었어. 빈 컷·태그는 직접 편집해 줘. AI 분석은 사용하지 않았어.");
+    } catch (e) {
+      toast(e.message, true);
+    }
+  }
+  /* Next doujin-style alternative for this page. No AI involved, so it is instant and free. */
+  function relayout() {
+    if (busy) return;
+    const pi = selected[0],
+      current = layout(),
+      auto = isAutoLayout(current);
+    if (!auto && current.mode === "free" && !confirm("직접 고친 배치를 자동 배치로 바꿀까? 실행 취소로 되돌릴 수 있어."))
+      return;
+    remember();
+    state.layouts[pi] = doujinFor(pi, auto ? (current.variant || 0) + 1 : 0);
+    changed();
+    renderSizeControls();
+  }
+  function relayoutAll() {
+    if (busy) return;
+    if (!confirm("모든 페이지를 동인지식으로 다시 배치할까? 직접 고친 배치도 바뀌어. 이미지와 프롬프트는 그대로야.")) return;
+    remember();
+    layoutAll();
+    refresh();
+    persist();
+    toast("모든 페이지를 다시 배치했어.");
+  }
+  function download(blob, name) {
+    const url = URL.createObjectURL(blob),
+      a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+  function exportProject() {
+    download(new Blob([JSON.stringify(state)], { type: "application/json" }), "manga-studio-project.json");
+    toast("프롬프트·레이아웃·이미지를 함께 저장했어. API 키는 포함되지 않아.");
+  }
+  function bitmap(src) {
+    return new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(Error("컷 이미지 파일을 읽지 못했어."));
+      image.src = src;
+    });
+  }
+  async function hydrateImages(project) {
+    for (const p of project.pages.flat())
+      for (const key of ["image", "breakoutImage"])
+        if (p[key]) {
+          const im = await bitmap(p[key].image);
+          p[key].width = im.width;
+          p[key].height = im.height;
+        }
+    return project;
+  }
+  async function savePage() {
+    const panels = clone(page()),
+      lay = clone(layout()),
+      settings = clone(state.settings),
+      pageIndex = selected[0];
+    const canvas = document.createElement("canvas");
+    canvas.width = L.W;
+    canvas.height = L.H;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, L.W, L.H);
+    const geo = L.geometry(lay, settings);
+    try {
+      for (let i = 0; i < panels.length; i++) {
+        const p = panels[i],
+          pts = geo.polygons[i],
+          path = () => {
+            ctx.beginPath();
+            pts.forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+            ctx.closePath();
+          };
+        ctx.save();
+        path();
+        ctx.clip();
+        if (p.image) {
+          const im = await bitmap(p.image.image),
+            ir = imageRect({ width: im.width, height: im.height }, geo.boxes[i], p);
+          ctx.drawImage(im, ir.x, ir.y, ir.w, ir.h);
+        }
+        ctx.restore();
+        const width = p.border ?? settings.border;
+        if (width) {
+          path();
+          ctx.lineWidth = width;
+          ctx.lineJoin = "round";
+          ctx.strokeStyle = settings.borderColor;
+          ctx.stroke();
+        }
+      }
+      // Transparent overlays are painted after ALL frames so they can cross gutters and frame borders.
+      for (let i = 0; i < panels.length; i++)
+        if (panels[i].breakoutImage) {
+          const p = panels[i],
+            im = await bitmap(p.breakoutImage.image),
+            ir = breakoutRect({ width: im.width, height: im.height }, geo.boxes[i], p);
+          ctx.drawImage(im, ir.x, ir.y, ir.w, ir.h);
+        }
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw Error("PNG 변환에 실패했어.");
+      download(blob, `manga-page-${pageIndex + 1}.png`);
+      toast("페이지 PNG 저장 완료. 편집 표시와 컷 번호는 제외되고, 이미지가 없는 컷은 빈칸으로 저장돼.");
+    } catch (e) {
+      toast(e.message, true);
+    }
+  }
+  async function generate() {
+    if (busy) return;
+    const [pi, ci] = selected,
+      cutLabel = label(),
+      body = generationBody();
+    if (!B.keys.get("novelai")) return openKeys("NovelAI 토큰을 먼저 넣어 줘.");
+    if (
+      !confirm(
+        `${cutLabel} 컷 이미지 1장을 NovelAI로 생성할까?\n${body.globals.width} × ${body.globals.height} · 설정에 따라 Anlas가 들 수 있어.`,
+      )
+    )
+      return;
+    setBusy(true, `${cutLabel} 컷을 NovelAI로 생성 중…`);
+    $("generate-status").textContent = `${cutLabel} 생성 요청 중…`;
+    try {
+      const image = await renderPanelImage(pi, ci);
+      remember();
+      state.pages[pi][ci].image = image;
+      changed();
+      renderEditor();
+      $("generate-status").textContent = `${cutLabel} 생성 완료.`;
+      toast("선택 컷의 이미지가 페이지에 들어갔어.");
+    } catch (e) {
+      $("generate-status").textContent = e.message;
+      toast(e.message, true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  /* Draws every panel that has no picture yet, one after another. */
+  async function generateAll(options = {}) {
+    if (busy) return;
+    if (!B.keys.get("novelai")) return openKeys("NovelAI 토큰을 넣으면 그림까지 자동으로 그려.");
+    const targets = [];
+    state.pages.forEach((p, pi) => p.forEach((v, ci) => v.image || targets.push([pi, ci])));
+    if (!targets.length)
+      return toast("이미지가 없는 컷이 없어. 다시 그리려면 컷을 골라 ‘선택 컷 이미지 1장 생성’을 눌러 줘.");
+    const usingReference =
+      state.reference.enabled && state.reference.image && B.MODELS[state.globals.model]?.referenceFit;
+    if (
+      !options.confirmed &&
+      !confirm(
+        `이미지가 없는 컷 ${targets.length}개를 NovelAI로 차례대로 그릴까?\n설정에 따라 Anlas가 들 수 있어.${usingReference ? " 레퍼런스 그림을 쓰면 컷마다 Anlas가 추가로 들 수 있어." : ""}\n도중에 ‘중지’를 누르면 그린 데까지 남아.`,
+      )
+    )
+      return;
+    batch = { stop: false };
+    const pause = async (ms) => {
+      for (let t = 0; t < ms && !batch.stop; t += 250) await sleep(250);
+    };
+    let done = 0,
+      failure = null;
+    remember();
+    setPane("page");
+    setBusy(true, `그리는 중 0/${targets.length}`);
+    $("stop-batch").hidden = false;
+    try {
+      for (const [pi, ci] of targets) {
+        if (batch.stop) break;
+        selected = [pi, ci];
+        renderTabs();
+        renderCanvas();
+        for (let attempt = 0; ; attempt++) {
+          $("busy-label").textContent = `그리는 중 ${done + 1}/${targets.length} · ${pi + 1}-${ci + 1} 컷`;
+          try {
+            state.pages[pi][ci].image = await renderPanelImage(pi, ci);
+            break;
+          } catch (e) {
+            if (!e.retryable || attempt >= 4 || batch.stop) throw e;
+            // Busy server or usage limit: wait longer each time, then try the same panel again.
+            const wait = (window.MangaStudioTest?.retryWait ?? 15) * (attempt + 1);
+            $("busy-label").textContent = `잠시 쉬는 중 (${wait}초 뒤 다시 시도) · ${done}/${targets.length} 완료`;
+            await pause(wait * 1000);
+            if (batch.stop) throw e;
+          }
+        }
+        done++;
+        renderTabs();
+        renderCanvas();
+        persist();
+        await pause(900);
+      }
+    } catch (e) {
+      failure = e;
+    } finally {
+      const stopped = batch.stop;
+      batch = null;
+      $("stop-batch").hidden = true;
+      if (!done) undoStack.pop();
+      setBusy(false);
+      refresh();
+      const summary = `${done}/${targets.length}컷을 그렸어.`;
+      $("batch-status").textContent = failure
+        ? `${summary} 멈춘 이유: ${failure.message}`
+        : stopped
+          ? `${summary} 중지했어. ‘빈 컷 모두 그리기’를 다시 누르면 이어서 그려.`
+          : `${summary} 마음에 안 드는 컷은 골라서 다시 생성해 줘.`;
+      toast($("batch-status").textContent, !!failure);
+    }
+  }
+  /* One button: story → panels → layout → pictures. Steps without a key are skipped. */
+  async function quickMake() {
+    if (busy) return;
+    try {
+      if (!state.story.trim()) throw Error("스토리를 먼저 입력해 줘.");
+      readPlanSettings();
+    } catch (e) {
+      return toast(e.message, true);
+    }
+    const s = B.keys.status();
+    if (!s.gemini)
+      return openPasteDialog(
+        "Gemini 키가 없어서 컷 나누기는 채팅 AI 방식으로 할게. 적용한 다음 원고 화면의 ‘빈 컷 모두 그리기’를 누르면 그림까지 이어져.",
+      );
+    const most = state.planPages * state.planMaxCuts;
+    if (
+      !confirm(
+        `스토리를 컷으로 나누고 배치한 다음, ${s.novelai ? `그림을 최대 ${most}장 그릴게.` : "거기서 멈출게. (NovelAI 토큰이 없어서 그림은 건너뛰어)"}\n현재 컷과 이미지는 새 구성으로 교체돼. 실행 취소로 되돌릴 수 있어.${s.novelai ? "\n그림은 설정에 따라 Anlas가 들 수 있어." : ""}`,
+      )
+    )
+      return;
+    if ((await aiPlan({ confirmed: true })) && s.novelai) await generateAll({ confirmed: true });
+    else setPane("page");
+  }
+  function setPane(name) {
+    document.body.dataset.pane = name;
+    document
+      .querySelectorAll("#pane-nav button")
+      .forEach((b) => b.classList.toggle("active", b.dataset.pane === name));
+    if (name === "page") renderCanvas();
+  }
+  async function insertImage(file, destination) {
+    if (busy) return;
+    const [pi, ci] = destination,
+      target = state.pages[pi]?.[ci];
+    if (!target) return toast("이미지를 넣을 컷을 선택해 줘.", true);
+    if (file.size > 30_000_000 || !["image/png", "image/jpeg", "image/webp"].includes(file.type))
+      return toast("30MB 이하 PNG·JPEG·WebP를 선택해 줘.", true);
+    if (target.image && !confirm(`${pi + 1}-${ci + 1} 컷의 기존 이미지를 바꿀까?`)) return;
+    setBusy(true, "이미지를 읽는 중…");
+    try {
+      const source = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = () => reject(Error("파일 읽기에 실패했어."));
+        r.readAsDataURL(file);
+      });
+      const im = await bitmap(source),
+        clean = safeImage({ image: source, width: im.width, height: im.height });
+      remember();
+      target.image = clean;
+      selected = [pi, ci];
+      changed();
+      renderEditor();
+      toast(`${pi + 1}-${ci + 1} 컷에 이미지를 넣었어.`);
+    } catch (e) {
+      toast(e.message || "이미지를 읽지 못했어.", true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function bind() {
+    $("prompt-tab").onclick = () => tab("prompt");
+    $("layout-tab").onclick = () => tab("layout");
+    $("undo").onclick = () => restoreHistory(undoStack, redoStack);
+    $("redo").onclick = () => restoreHistory(redoStack, undoStack);
+    document.addEventListener("keydown", (e) => {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === "z" &&
+        !["INPUT", "TEXTAREA"].includes(e.target.tagName)
+      ) {
+        e.preventDefault();
+        restoreHistory(e.shiftKey ? redoStack : undoStack, e.shiftKey ? undoStack : redoStack);
+      }
+    });
+    // One undo snapshot per field focus, not per keystroke.
+    document
+      .querySelectorAll(
+        "[data-panel],[data-global],[data-setting],#story,#direction,#panel-width,#panel-height,#row-slant,#panel-border,#auto-ratio,#image-zoom,#free-x,#free-y,#free-w,#free-h,#slant-top,#slant-bottom,#slant-left,#slant-right,#borderless,#free-snap,#snap-distance,#breakout-scale,#breakout-x,#breakout-y",
+      )
+      .forEach((el) =>
+        el.addEventListener("focus", () => {
+          if (!busy) remember();
+        }),
+      );
+    document.querySelectorAll("[data-panel]").forEach((el) =>
+      el.addEventListener("input", () => {
+        const key = el.dataset.panel;
+        panel()[key] =
+          el.type === "checkbox"
+            ? el.checked
+            : ["importance", "focusX", "focusY"].includes(key)
+              ? Number(el.value)
+              : el.value;
+        $("importance-value").textContent = `${panel().importance} / 5`;
+        // Importance, beat and aspect drive the automatic layout, so rebuild it right away.
+        if (["importance", "beat", "aspect"].includes(key) && isAutoLayout(layout())) {
+          state.layouts[selected[0]] = doujinFor(selected[0], layout().variant || 0);
+          renderSizeControls();
+        }
+        changed();
+      }),
+    );
+    document.querySelectorAll("[data-global]").forEach((el) =>
+      el.addEventListener("input", () => {
+        const key = el.dataset.global;
+        state.globals[key] =
+          el.type === "checkbox"
+            ? el.checked
+            : typeof globalDefaults[key] === "number"
+              ? Number(el.value)
+              : el.value;
+        if (key === "model") {
+          // Each model family has its own recommended guidance value.
+          state.globals.scale = B.MODELS[el.value]?.scale ?? state.globals.scale;
+          syncBasics();
+          toast(`모델을 바꿔서 Guidance를 권장값 ${state.globals.scale}(으)로 맞췄어.`);
+        }
+        persist();
+        renderPrompt();
+      }),
+    );
+    document.querySelectorAll("[data-setting]").forEach((el) =>
+      el.addEventListener("input", () => {
+        const key = el.dataset.setting;
+        if (key === "borderColor") state.settings[key] = el.value;
+        else state.settings[key] = L.clamp(el.value, Number(el.min), Number(el.max));
+        if (["gapX", "gapY", "margin"].includes(key)) refreshAutoLayouts();
+        changed();
+        renderSizeControls();
+      }),
+    );
+    $("story").oninput = () => {
+      state.story = $("story").value;
+      persist();
+    };
+    for (const id of ["page-count", "min-cut-count", "max-cut-count"])
+      $(id).onchange = () => {
+        try {
+          readPlanSettings();
+          persist();
+        } catch (e) {
+          toast(e.message, true);
+        }
+      };
+    $("direction").onchange = () => {
+      state.settings.direction = $("direction").value;
+      refreshAutoLayouts();
+      changed();
+      renderSizeControls();
+    };
+    $("doujin-slant").onchange = () => {
+      remember();
+      state.settings.doujinSlant = Number($("doujin-slant").value);
+      refreshAutoLayouts();
+      changed();
+      renderSizeControls();
+    };
+    $("doujin-bleed").onchange = () => {
+      remember();
+      state.settings.doujinBleed = $("doujin-bleed").checked;
+      refreshAutoLayouts();
+      changed();
+      renderSizeControls();
+    };
+    $("auto-ratio").onchange = () => {
+      state.autoRatio = $("auto-ratio").checked;
+      syncBasics();
+      renderPrompt();
+      persist();
+    };
+    $("flow-toggle").onchange = () => {
+      flow = $("flow-toggle").checked;
+      renderCanvas();
+    };
+    $("mode-view").onclick = () => {
+      editMode = "view";
+      renderCanvas();
+    };
+    $("mode-layout").onclick = () => {
+      editMode = "layout";
+      renderCanvas();
+    };
+    $("mode-image").onclick = () => {
+      editMode = "image";
+      renderCanvas();
+    };
+    $("free-layout").onclick = () => {
+      if (layout().mode === "free") return;
+      remember();
+      state.layouts[selected[0]] = L.freeFromRows(layout(), page(), state.settings);
+      changed();
+      renderSizeControls();
+      toast("기존 컷·이미지·프롬프트 및 행 사선 그대로 자유 배치로 전환했어.");
+    };
+    $("free-snap").onchange = () => {
+      state.settings.snapEnabled = $("free-snap").checked;
+      persist();
+      renderSizeControls();
+    };
+    $("snap-distance").onchange = () => {
+      state.settings.snapDistance = L.clamp($("snap-distance").value, 2, 30);
+      persist();
+      renderSizeControls();
+    };
+    for (const edge of ["top", "bottom", "left", "right"])
+      $("slant-" + edge).onchange = () => {
+        if (layout().mode !== "free") return;
+        remember();
+        L.setFreeSlant(layout(), selected[1], edge, $("slant-" + edge).value);
+        changed();
+        renderSizeControls();
+      };
+    $("reset-free-slants").onclick = () => {
+      if (layout().mode !== "free") return;
+      remember();
+      for (const edge of ["top", "bottom", "left", "right"]) L.setFreeSlant(layout(), selected[1], edge, 0);
+      changed();
+      renderSizeControls();
+    };
+    for (const [id, preset] of [
+      ["preset-tall", "tall"],
+      ["preset-spotlight", "spotlight"],
+    ])
+      $(id).onclick = () => {
+        if (
+          !confirm(
+            "현재 페이지의 컷 배치를 프리셋으로 바꿀까? 이미지·프롬프트는 유지되고 Ctrl+Z로 되돌릴 수 있어.",
+          )
+        )
+          return;
+        remember();
+        state.layouts[selected[0]] = L.freePreset(page(), state.settings, preset, state.settings.direction);
+        editMode = "layout";
+        changed();
+        renderSizeControls();
+        toast("프리셋을 적용했어. 이제 각 컷을 자유롭게 조정해 줘.");
+      };
+    $("quick-make").onclick = quickMake;
+    $("ai-plan").onclick = () => aiPlan();
+    $("paste-plan").onclick = () => openPasteDialog();
+    $("manual-plan").onclick = manualPlan;
+    $("relayout").onclick = relayout;
+    $("relayout-all").onclick = relayoutAll;
+    $("generate-all").onclick = () => generateAll();
+    $("stop-batch").onclick = () => {
+      if (!batch) return;
+      batch.stop = true;
+      $("busy-label").textContent = "지금 그리는 컷까지만 하고 멈출게…";
+    };
+    document.querySelectorAll("#pane-nav button").forEach((b) => (b.onclick = () => setPane(b.dataset.pane)));
+    for (const [id, mode] of [
+      ["rule-layout", "story"],
+      ["grid-layout", "grid"],
+    ])
+      $(id).onclick = () => {
+        remember();
+        state.layouts[selected[0]] = L.auto(page(), mode);
+        changed();
+        renderSizeControls();
+      };
+    $("demo-btn").onclick = () => {
+      if (!confirmReplace("현재 프로젝트를 내장 예제로 교체할까?")) return;
+      remember();
+      state = demoProject();
+      selected = [0, 0];
+      refresh();
+      persist();
+    };
+    $("add-page").onclick = () => {
+      if (busy) return;
+      if (state.pages.length >= 20) return toast("최대 20페이지까지 편집할 수 있어.", true);
+      remember();
+      state.pages.push([emptyPanel()]);
+      state.layouts.push(null);
+      state.layouts[state.pages.length - 1] = doujinFor(state.pages.length - 1);
+      selected = [state.pages.length - 1, 0];
+      refresh();
+      persist();
+      toast("새 페이지를 추가했어. 기존 페이지는 그대로야.");
+    };
+    $("add-panel").onclick = () => {
+      if (busy) return;
+      remember();
+      if (page().length === 8) {
+        if (state.pages.length === 20) {
+          undoStack.pop();
+          return toast("최대 20페이지·페이지당 8컷까지 지원해.", true);
+        }
+        state.pages.push([emptyPanel()]);
+        state.layouts.push(null);
+        state.layouts[state.pages.length - 1] = doujinFor(state.pages.length - 1);
+        selected = [state.pages.length - 1, 0];
+      } else {
+        const free = layout().mode === "free",
+          auto = isAutoLayout(layout()),
+          variant = layout().variant || 0;
+        page().push(emptyPanel());
+        if (auto) state.layouts[selected[0]] = doujinFor(selected[0], variant);
+        else if (free) {
+          const available = L.addFreeRect(layout());
+          if (!available) toast("빈 공간이 부족해 새 컷이 다른 컷과 겹칠 수 있어. 위치를 조정해 줘.", true);
+        } else state.layouts[selected[0]] = L.auto(page());
+        selected[1] = page().length - 1;
+      }
+      changed();
+      renderEditor();
+    };
+    $("delete-panel").onclick = () => {
+      if (busy || !confirm(`${label()} 컷과 그 이미지를 삭제할까?`)) return;
+      remember();
+      const pi = selected[0];
+      page().splice(selected[1], 1);
+      if (!page().length) {
+        state.pages.splice(pi, 1);
+        state.layouts.splice(pi, 1);
+        selected = [Math.min(pi, state.pages.length - 1), 0];
+      } else {
+        if (isAutoLayout(state.layouts[pi])) state.layouts[pi] = doujinFor(pi, state.layouts[pi].variant || 0);
+        else if (state.layouts[pi].mode === "free") state.layouts[pi].rects.splice(selected[1], 1);
+        else state.layouts[pi] = L.auto(page());
+        selected[1] = Math.min(selected[1], page().length - 1);
+      }
+      refresh();
+      persist();
+    };
+    for (const key of ["x", "y", "w", "h"])
+      $("free-" + key).onchange = () => {
+        if (layout().mode !== "free") return;
+        remember();
+        const rect = layout().rects[selected[1]],
+          value = Number($("free-" + key).value);
+        if (key === "x") rect.x = L.clamp(value, 0, L.W - rect.w);
+        else if (key === "y") rect.y = L.clamp(value, 0, L.H - rect.h);
+        else rect[key] = value;
+        layout().rects[selected[1]] = L.freeRect(rect);
+        layout().source = "직접 편집 · 자유 배치";
+        changed();
+        renderSizeControls();
+      };
+    $("image-zoom").oninput = () => {
+      panel().imageZoom = L.clamp($("image-zoom").value, 1, 5);
+      $("zoom-value").textContent = `${Math.round(panel().imageZoom * 100)}%`;
+      changed();
+    };
+    $("reset-image-view").onclick = () => {
+      remember();
+      panel().imageZoom = 1;
+      panel().focusX = 50;
+      panel().focusY = 50;
+      changed();
+      renderEditor();
+    };
+    for (const [id, axis] of [
+      ["panel-width", "x"],
+      ["panel-height", "y"],
+    ])
+      $(id).onchange = () => {
+        const b = L.geometry(layout(), state.settings).boxes[selected[1]];
+        L.setShare(layout(), b.row, b.col, axis, Number($(id).value) / 100);
+        changed();
+        renderSizeControls();
+      };
+    $("row-slant").oninput = () => {
+      const b = L.geometry(layout(), state.settings).boxes[selected[1]];
+      layout().rows[b.row].slant = L.clamp($("row-slant").value, -18, 18);
+      layout().source = "직접 편집";
+      changed();
+    };
+    $("panel-border").oninput = () => {
+      panel().border = $("panel-border").value === "" ? null : L.clamp($("panel-border").value, 0, 16);
+      $("borderless").checked = panel().border === 0;
+      changed();
+    };
+    $("borderless").onchange = () => {
+      remember();
+      panel().border = $("borderless").checked ? 0 : null;
+      changed();
+      renderEditor();
+    };
+    $("upload-breakout").onclick = () => $("breakout-file").click();
+    $("remove-breakout").onclick = () => {
+      if (!panel().breakoutImage) return;
+      remember();
+      panel().breakoutImage = null;
+      changed();
+      renderEditor();
+      toast("돌출 레이어만 제거했어. 원본 컷 이미지는 그대로야.");
+    };
+    for (const key of ["scale", "x", "y"])
+      $("breakout-" + key).onchange = () => {
+        remember();
+        const field = "breakout" + key[0].toUpperCase() + key.slice(1),
+          range = key === "scale" ? [0.2, 4] : key === "x" ? [-1000, 1000] : [-1400, 1400];
+        panel()[field] = L.clamp($("breakout-" + key).value, ...range);
+        changed();
+        renderEditor();
+      };
+    $("breakout-file").onchange = async (e) => {
+      const file = e.target.files?.[0];
+      try {
+        if (!file) return;
+        if (file.size > 30_000_000 || !["image/png", "image/webp"].includes(file.type))
+          return toast("투명 PNG/WebP 30MB 이하 파일을 선택해 줘.", true);
+        const source = await new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(r.result);
+          r.onerror = () => reject(Error("돌출 파일 읽기 실패"));
+          r.readAsDataURL(file);
+        });
+        const im = await bitmap(source);
+        remember();
+        panel().breakoutImage = safeImage({ image: source, width: im.width, height: im.height });
+        panel().breakoutScale = 1;
+        panel().breakoutX = 0;
+        panel().breakoutY = 0;
+        changed();
+        renderEditor();
+        toast("돌출 레이어를 추가했어. 투명 배경일 때 다른 컷이 가려지지 않아.");
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        e.target.value = "";
+      }
+    };
+    $("isolate-panel").onclick = () => {
+      remember();
+      state.layouts[selected[0]] = L.isolate(layout(), selected[1], page());
+      changed();
+      renderSizeControls();
+    };
+    $("join-row").onclick = () => {
+      remember();
+      const b = L.geometry(layout(), state.settings).boxes[selected[1]];
+      state.layouts[selected[0]] = L.joinNext(layout(), b.row, page());
+      changed();
+      renderSizeControls();
+    };
+    $("page-svg").addEventListener("click", (e) => {
+      if (drag || e.target.closest("[data-handle]")) return;
+      const g = e.target.closest("[data-cut]");
+      if (!g) return;
+      selected[1] = Number(g.dataset.cut);
+      renderCanvas();
+      renderEditor();
+    });
+    $("page-svg").addEventListener("keydown", (e) => {
+      if (busy) return;
+      const h = e.target.closest("[data-handle]"),
+        g = e.target.closest("[data-cut]");
+      if (h && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+        e.preventDefault();
+        remember();
+        const handle = L.geometry(layout(), state.settings).handles[Number(h.dataset.handle)];
+        L.resizePair(
+          layout(),
+          handle,
+          ["ArrowLeft", "ArrowUp"].includes(e.key) ? -10 : 10,
+          state.settings.direction,
+        );
+        changed();
+        renderSizeControls();
+        $("page-svg").querySelector(`[data-handle="${h.dataset.handle}"]`)?.focus();
+      } else if (g && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        selected[1] = Number(g.dataset.cut);
+        renderCanvas();
+        renderEditor();
+      }
+    });
+    $("page-svg").addEventListener("pointerdown", (e) => {
+      if (busy || editMode === "view") return;
+      const fh = e.target.closest?.("[data-free-handle]"),
+        cut = e.target.closest?.("[data-cut]");
+      if (layout().mode === "free" && editMode === "layout" && (fh || cut)) {
+        e.preventDefault();
+        const ci = Number((fh || cut).dataset.cut);
+        if (!Number.isInteger(ci) || !page()[ci]) return;
+        selected[1] = ci;
+        renderEditor();
+        drag = {
+          type: "free",
+          edge: fh?.dataset.freeHandle || null,
+          ci,
+          base: clone(layout()),
+          pi: selected[0],
+          startX: e.clientX,
+          startY: e.clientY,
+          pointerId: e.pointerId,
+          remembered: false,
+        };
+        $("page-svg").style.touchAction = "none";
+        return;
+      }
+      if (editMode === "image" && cut) {
+        e.preventDefault();
+        const ci = Number(cut.dataset.cut);
+        selected[1] = ci;
+        renderEditor();
+        if (!page()[ci]?.image) return toast("이 컷에 이미지를 먼저 넣어 줘.", true);
+        drag = {
+          type: "image",
+          ci,
+          pi: selected[0],
+          base: clone(page()[ci]),
+          startX: e.clientX,
+          startY: e.clientY,
+          pointerId: e.pointerId,
+          remembered: false,
+        };
+        $("page-svg").style.touchAction = "none";
+        return;
+      }
+      const el = e.target.closest?.("[data-handle]");
+      if (!el) return;
+      e.preventDefault();
+      const handle = L.geometry(layout(), state.settings).handles[Number(el.dataset.handle)],
+        rect = $("page-svg").getBoundingClientRect();
+      remember();
+      drag = {
+        handle,
+        base: clone(layout()),
+        pi: selected[0],
+        startX: e.clientX,
+        startY: e.clientY,
+        scale: L.W / rect.width,
+        pointerId: e.pointerId,
+      };
+      $("page-svg").style.touchAction = "none";
+    });
+    window.addEventListener(
+      "pointermove",
+      (e) => {
+        if (!drag || e.pointerId !== drag.pointerId) return;
+        e.preventDefault();
+        const rect = $("page-svg").getBoundingClientRect(),
+          dx = ((e.clientX - drag.startX) * L.W) / rect.width,
+          dy = ((e.clientY - drag.startY) * L.H) / rect.height;
+        if (Math.abs(dx) + Math.abs(dy) < 1) return;
+        if (!drag.remembered) {
+          if (drag.type) remember();
+          drag.remembered = true;
+        }
+        if (drag.type === "free") {
+          const lay = clone(drag.base);
+          if (drag.edge) L.resizeFree(lay, drag.ci, drag.edge, dx, dy);
+          else L.moveFree(lay, drag.ci, dx, dy);
+          snapGuides =
+            state.settings.snapEnabled && !e.altKey
+              ? L.freeSnap(
+                  lay,
+                  drag.ci,
+                  drag.edge,
+                  state.settings.snapDistance,
+                  { x: state.settings.gapX, y: state.settings.gapY },
+                  state.settings.margin,
+                ).guides
+              : [];
+          state.layouts[drag.pi] = lay;
+          renderCanvas();
+          renderSizeControls();
+          renderPrompt();
+          return;
+        }
+        if (drag.type === "image") {
+          const p = state.pages[drag.pi][drag.ci],
+            box = L.geometry(layout(), state.settings).boxes[drag.ci],
+            im = imageRect(p.image, box, drag.base);
+          p.focusX = im.w > box.w ? L.clamp(drag.base.focusX - (dx / (im.w - box.w)) * 100, 0, 100) : 50;
+          p.focusY = im.h > box.h ? L.clamp(drag.base.focusY - (dy / (im.h - box.h)) * 100, 0, 100) : 50;
+          renderCanvas();
+          renderEditor();
+          return;
+        }
+        const d = (drag.handle.axis === "x" ? e.clientX - drag.startX : e.clientY - drag.startY) * drag.scale;
+        const lay = clone(drag.base);
+        L.resizePair(lay, drag.handle, d, state.settings.direction);
+        state.layouts[drag.pi] = lay;
+        renderCanvas();
+        renderSizeControls();
+        renderPrompt();
+      },
+      { passive: false },
+    );
+    $("page-svg").addEventListener(
+      "wheel",
+      (e) => {
+        if (busy || editMode !== "image") return;
+        const g = e.target.closest?.("[data-cut]");
+        if (!g) return;
+        const ci = Number(g.dataset.cut),
+          p = page()[ci];
+        if (!p?.image) return;
+        e.preventDefault();
+        if (selected[1] !== ci) selected[1] = ci;
+        const next = L.clamp((p.imageZoom ?? 1) + (e.deltaY < 0 ? 0.12 : -0.12), 1, 5);
+        if (next !== p.imageZoom) {
+          remember();
+          p.imageZoom = next;
+          changed();
+          renderEditor();
+        }
+      },
+      { passive: false },
+    );
+    const endDrag = () => {
+      if (drag) {
+        const modified = drag.remembered || !drag.type;
+        drag = null;
+        snapGuides = [];
+        renderCanvas();
+        if (modified) persist();
+      }
+    };
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
+    $("save-page").onclick = savePage;
+    $("generate").onclick = generate;
+    $("copy-story-prep").onclick = () => {
+      if (!state.story.trim()) return toast("먼저 스토리를 입력해 줘.", true);
+      return copyText(storyPreparationText(), "외부 AI에 붙여넣을 스토리 정리 프롬프트를 복사했어.");
+    };
+    for (const btn of document.querySelectorAll("[data-copy-part]"))
+      btn.onclick = () =>
+        copyText(
+          promptParts()[btn.dataset.copyPart],
+          `${btn.textContent.trim()} 완료. NovelAI의 해당 입력칸에 붙여넣어 줘.`,
+        );
+    $("preview-json").onclick = async () => {
+      try {
+        const body = generationBody();
+        body.reference = await referencePayload();
+        const payload = B.buildNovelAIPayload(body),
+          images = payload.parameters.director_reference_images;
+        if (images) payload.parameters.director_reference_images = images.map((v) => `(레퍼런스 그림 base64 ${v.length}자 생략)`);
+        download(
+          new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }),
+          `novelai-request-${label()}.json`,
+        );
+        toast("생성 없이 요청 JSON을 저장했어. Seed가 −1이면 실제 생성 때는 다른 무작위 값이 쓰여.");
+      } catch (e) {
+        toast(e.message, true);
+      }
+    };
+    $("download-image").onclick = () => {
+      if (!panel().image) return;
+      const a = document.createElement("a");
+      a.href = panel().image.image;
+      a.download = `manga-panel-${label()}.${a.href.startsWith("data:image/jpeg") ? "jpg" : a.href.startsWith("data:image/webp") ? "webp" : "png"}`;
+      a.click();
+    };
+    $("upload-image").onclick = () => $("image-file").click();
+    $("image-dropzone").onclick = () => {
+      if (!busy) $("image-file").click();
+    };
+    $("image-dropzone").onkeydown = (e) => {
+      if ((e.key === "Enter" || e.key === " ") && !busy) {
+        e.preventDefault();
+        $("image-file").click();
+      }
+    };
+    $("image-file").onchange = async (e) => {
+      const file = e.target.files?.[0];
+      try {
+        if (file) await insertImage(file, [...selected]);
+      } finally {
+        e.target.value = "";
+      }
+    };
+    const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes("Files");
+    for (const id of ["paper-dropzone", "image-dropzone"]) {
+      const zone = $(id);
+      zone.addEventListener("dragenter", (e) => {
+        if (!busy && hasFiles(e)) {
+          e.preventDefault();
+          zone.classList.add("drag-over");
+        }
+      });
+      zone.addEventListener("dragover", (e) => {
+        if (!busy && hasFiles(e)) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+          zone.classList.add("drag-over");
+        }
+      });
+      zone.addEventListener("dragleave", (e) => {
+        if (!zone.contains(e.relatedTarget)) zone.classList.remove("drag-over");
+      });
+      zone.addEventListener("drop", async (e) => {
+        zone.classList.remove("drag-over");
+        if (busy || !hasFiles(e)) return;
+        e.preventDefault();
+        const files = Array.from(e.dataTransfer.files || []);
+        if (files.length !== 1) return toast("이미지는 한 번에 한 장씩 드래그해 줘.", true);
+        const target = e.target.closest?.("[data-cut]");
+        const index = id === "paper-dropzone" && target ? Number(target.dataset.cut) : selected[1];
+        const dest = [selected[0], index];
+        if (!Number.isInteger(index) || index < 0 || index >= state.pages[dest[0]].length)
+          return toast("이미지를 넣을 컷 안에 드래그해 줘.", true);
+        selected = dest;
+        renderCanvas();
+        renderEditor();
+        await insertImage(files[0], dest);
+      });
+    }
+    $("export-btn").onclick = exportProject;
+    $("import-btn").onclick = () => $("import-file").click();
+    $("import-file").onchange = async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      setBusy(true, "프로젝트와 이미지를 읽는 중…");
+      try {
+        if (file.size > 300_000_000) throw Error("프로젝트 파일이 너무 커. 300MB 이하를 사용해 줘.");
+        const obj = JSON.parse(await file.text()),
+          next = await hydrateImages(normalizeProject(obj));
+        if (!confirmReplace("선택한 프로젝트로 교체할까?")) return;
+        remember();
+        state = next;
+        selected = [0, 0];
+        refresh();
+        persist();
+        toast(
+          obj.schemaVersion >= 4
+            ? "이미지와 레이아웃까지 불러왔어."
+            : "이전 프로젝트를 가져왔어. JSON에 없는 이미지는 ‘내 이미지 넣기’로 추가해 줘.",
+        );
+      } catch (e) {
+        toast(e.message, true);
+      } finally {
+        e.target.value = "";
+        setBusy(false);
+      }
+    };
+    $("api-settings").onclick = () => openKeys();
+    const clearInputs = () => {
+      $("gemini-key").value = "";
+      $("novelai-key").value = "";
+    };
+    $("close-keys").onclick = () => $("keys-dialog").close();
+    $("keys-dialog").addEventListener("close", clearInputs);
+    const saveKeys = () => {
+      const model = $("gemini-model").value.trim();
+      B.keys.set(
+        { gemini: $("gemini-key").value, novelai: $("novelai-key").value, geminiModel: model },
+        $("remember-keys").checked,
+      );
+      if (!model) B.keys.remove("geminiModel");
+      clearInputs();
+      status();
+    };
+    $("keys-form").onsubmit = (e) => {
+      e.preventDefault();
+      try {
+        saveKeys();
+        $("keys-dialog").close();
+        toast($("remember-keys").checked ? "키를 이 기기에 저장했어." : "키를 이번 방문 동안만 기억할게.");
+      } catch (err) {
+        logLine($("diagnose-log"), err.message, "bad");
+      }
+    };
+    $("clear-keys").onclick = () => {
+      if (!confirm("이 기기에 저장된 Gemini 키와 NovelAI 토큰을 지울까?")) return;
+      B.keys.clear();
+      clearInputs();
+      status();
+      $("diagnose-log").replaceChildren();
+      toast("이 기기에서 키를 지웠어.");
+    };
+    $("diagnose").onclick = async () => {
+      const button = $("diagnose"),
+        log = $("diagnose-log");
+      button.disabled = true;
+      log.replaceChildren();
+      try {
+        saveKeys(); // so a freshly typed key is the one being tested
+      } catch (err) {
+        logLine(log, err.message, "bad");
+      }
+      const s = B.keys.status();
+      if (!s.novelai) logLine(log, "NovelAI: 토큰이 없어. 그림 생성을 쓰려면 넣어 줘.", "warn");
+      else {
+        const line = logLine(log, "NovelAI: 토큰 확인 중…");
+        try {
+          const r = await B.checkNovelAI();
+          line.textContent = `NovelAI: 토큰 확인됨${r.tier ? ` · 구독 ${r.tier}` : ""}${r.anlas != null ? ` · Anlas ${r.anlas.toLocaleString()}` : ""}${r.active ? "" : " · 구독이 활성 상태가 아니야"}`;
+          line.className = r.active ? "good" : "warn";
+        } catch (err) {
+          line.textContent = err.message;
+          line.className = "bad";
+        }
+      }
+      if (!s.gemini) logLine(log, "Gemini: 키가 없어. 컷 나누기는 ‘채팅 AI로 컷 나누기’로도 할 수 있어.", "warn");
+      else {
+        const line = logLine(log, "Gemini: 쓸 수 있는 모델을 찾는 중…");
+        try {
+          const r = await B.checkGemini();
+          if (!B.keys.get("geminiModel")) B.keys.set({ geminiModel: r.model }, $("remember-keys").checked);
+          line.textContent = `Gemini: 연결됨 · ${r.model} 사용`;
+          line.className = "good";
+          status();
+        } catch (err) {
+          line.textContent = err.message;
+          line.className = "bad";
+        }
+      }
+      button.disabled = false;
+    };
+    $("test-image").onclick = async () => {
+      const button = $("test-image"),
+        log = $("diagnose-log");
+      try {
+        saveKeys();
+      } catch (err) {
+        return void logLine(log, err.message, "bad");
+      }
+      if (!B.keys.get("novelai")) return void logLine(log, "NovelAI 토큰을 먼저 넣어 줘.", "warn");
+      if (!confirm("NovelAI로 테스트 그림 1장을 실제로 생성할까? 계정 상태에 따라 Anlas가 들 수 있어.")) return;
+      button.disabled = true;
+      const line = logLine(log, "테스트 그림 생성 중… (보통 10~40초)");
+      try {
+        const body = generationBody();
+        Object.assign(body.globals, { width: 832, height: 1216 });
+        const p = body.panel,
+          g = body.globals;
+        // An empty project still needs something to draw.
+        if (![g.base, g.character1, g.character2, p.character1, p.character2, p.setting, p.common, p.camera].some((v) => String(v || "").trim()))
+          g.base = "ocean, blue sky, landscape";
+        body.reference = await referencePayload();
+        const result = await B.generateImage(body);
+        $("test-image-result").src = result.image;
+        $("test-image-result").hidden = false;
+        line.textContent = `테스트 그림 생성 성공 · Seed ${result.seed}. 이제 ‘뚝딱 만들기’와 ‘빈 컷 모두 그리기’를 쓸 수 있어.`;
+        line.className = "good";
+      } catch (err) {
+        line.textContent = err.message;
+        line.className = "bad";
+      } finally {
+        button.disabled = false;
+      }
+    };
+    // ---- chat-AI planning (no API key) ----
+    $("close-paste").onclick = () => $("paste-dialog").close();
+    $("copy-chat-prompt").onclick = async () => {
+      try {
+        if (!state.story.trim()) throw Error("먼저 스토리 칸에 이야기를 넣어 줘.");
+        const { pages, minCuts, maxCuts } = readPlanSettings();
+        const text = B.chatPlanPrompt(state.story, pages, minCuts, maxCuts, state.settings.direction, state.globals);
+        $("chat-prompt-text").value = text;
+        try {
+          await navigator.clipboard.writeText(text);
+          $("paste-status").textContent = "지시문을 복사했어. 채팅 AI에 붙여넣고 받은 답을 아래 칸에 넣어 줘.";
+        } catch {
+          // Clipboard blocked: show the text so it can be copied by hand.
+          $("chat-prompt-text").hidden = false;
+          $("chat-prompt-text").select();
+          $("paste-status").textContent = "자동 복사가 막혀서 지시문을 위에 펼쳤어. 전체 선택해서 복사해 줘.";
+        }
+      } catch (e) {
+        $("paste-status").textContent = e.message;
+      }
+    };
+    $("apply-pasted-plan").onclick = applyPastedPlan;
+    // ---- character reference picture ----
+    $("ref-upload").onclick = () => $("ref-file").click();
+    $("ref-file").onchange = async (e) => {
+      const file = e.target.files?.[0];
+      try {
+        if (!file) return;
+        if (file.size > 30_000_000 || !["image/png", "image/jpeg", "image/webp"].includes(file.type))
+          return toast("30MB 이하 PNG·JPEG·WebP를 골라 줘.", true);
+        const source = await new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(r.result);
+          r.onerror = () => reject(Error("파일 읽기에 실패했어."));
+          r.readAsDataURL(file);
+        });
+        // Keep the stored copy reasonably small: it is sent with every generation.
+        const im = await bitmap(source),
+          k = Math.min(1, 1536 / Math.max(im.width, im.height)),
+          canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(im.width * k));
+        canvas.height = Math.max(1, Math.round(im.height * k));
+        canvas.getContext("2d").drawImage(im, 0, 0, canvas.width, canvas.height);
+        const clean = safeImage({ image: canvas.toDataURL("image/png"), width: canvas.width, height: canvas.height });
+        remember();
+        Object.assign(state.reference, { image: clean.image, width: clean.width, height: clean.height, enabled: true });
+        referenceCache = null;
+        renderReference();
+        persist();
+        toast("레퍼런스 그림을 넣었어. 이 기기의 프로젝트에만 저장돼.");
+      } catch (err) {
+        toast(err.message || "그림을 읽지 못했어.", true);
+      } finally {
+        e.target.value = "";
+      }
+    };
+    $("ref-remove").onclick = () => {
+      if (!state.reference.image) return;
+      remember();
+      Object.assign(state.reference, { image: null, width: 0, height: 0 });
+      referenceCache = null;
+      renderReference();
+      persist();
+    };
+    $("ref-enabled").onchange = () => {
+      state.reference.enabled = $("ref-enabled").checked;
+      persist();
+    };
+    $("ref-type").onchange = () => {
+      state.reference.type = $("ref-type").value;
+      persist();
+    };
+    $("ref-strength").oninput = () => {
+      state.reference.strength = L.clamp($("ref-strength").value, 0, 5);
+      $("ref-strength-value").textContent = state.reference.strength.toFixed(2);
+      persist();
+    };
+  }
+  async function init() {
+    let restored = false;
+    state = demoProject();
+    try {
+      db = await openDB();
+      let saved = await dbRead();
+      if (!saved) {
+        try {
+          const previous = await openDB("manga-tag-studio-v4");
+          saved = await dbRead(previous);
+          previous.close?.();
+          if (saved) toast("기존 V4 작업을 V5로 복사해서 가져왔어. V4 원본 저장소는 유지돼.");
+        } catch (e) {
+          console.warn("V4 자동 저장 불러오기 실패:", e.message);
+        }
+      }
+      if (saved) {
+        state = normalizeProject(saved);
+        restored = true;
+      } else {
+        const old = localStorage.getItem("manga-tag-studio-v1");
+        if (old) {
+          state = normalizeProject(JSON.parse(old));
+          toast("이 브라우저의 이전 프로젝트를 가져왔어.");
+        }
+      }
+      $("save-state").textContent = "● 자동 저장 준비";
+    } catch {
+      $("save-state").textContent = "수동 저장 필요";
+      toast("자동 저장을 사용할 수 없어. 프로젝트 저장 버튼을 이용해 줘.", true);
+    }
+    bind();
+    refresh();
+    status();
+    // Returning users land on the page they were working on; newcomers start at the story.
+    setPane(restored ? "page" : "story");
+    window.addEventListener("resize", () => !drag && renderCanvas());
+  }
+  init().catch((e) => toast("편집기 초기화 오류: " + e.message, true));
+})();

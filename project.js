@@ -1,0 +1,241 @@
+/* Project migration and image fitting, shared with dependency-free regression tests. */
+(function (root, factory) {
+  if (typeof module === "object" && module.exports)
+    module.exports = factory(require("./layout.js"), require("node:crypto").webcrypto);
+  else root.MangaProject = factory(root.MangaLayout, root.crypto);
+})(typeof globalThis !== "undefined" ? globalThis : this, function (L, crypto) {
+  "use strict";
+  const uid = () =>
+    crypto.randomUUID ? crypto.randomUUID() : `p-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const textFields = [
+    "summary",
+    "dialogue",
+    "character1",
+    "character2",
+    "common",
+    "interaction",
+    "camera",
+    "composition",
+    "mood",
+    "setting",
+    "blocking",
+    "reason",
+  ];
+  const globalDefaults = {
+    base: "",
+    negative: "",
+    character1: "",
+    character2: "",
+    model: "nai-diffusion-5-full",
+    width: 832,
+    height: 1216,
+    steps: 23,
+    scale: 7,
+    seed: -1,
+    // Same switches as NovelAI's own screen: Furry mode, quality tags, Undesired Content preset.
+    furry: false,
+    quality: true,
+    ucPreset: "heavy",
+  };
+  const referenceDefaults = { image: null, type: "character", strength: 0.6, enabled: true };
+  const settingDefaults = {
+    direction: "rtl",
+    gapX: 16,
+    gapY: 20,
+    border: 4,
+    margin: 32,
+    borderColor: "#202024",
+    snapEnabled: true,
+    snapDistance: 12,
+    // Doujinshi-style automatic layout: 0 = straight gutters, 1 = normal, 2 = strong slants.
+    doujinSlant: 1,
+    doujinBleed: true,
+  };
+  const emptyPanel = () => ({
+    uid: uid(),
+    ...Object.fromEntries(textFields.map((k) => [k, ""])),
+    importance: 2,
+    beat: "dialogue",
+    aspect: "square",
+    present1: true,
+    present2: true,
+    position1: "left",
+    position2: "right",
+    useCoords: false,
+    imageFit: "cover",
+    imageZoom: 1,
+    focusX: 50,
+    focusY: 50,
+    border: null,
+    image: null,
+    breakoutImage: null,
+    breakoutScale: 1,
+    breakoutX: 0,
+    breakoutY: 0,
+  });
+  function safeImage(value) {
+    if (!value) return null;
+    if (typeof value === "string") value = { image: value };
+    if (
+      typeof value.image !== "string" ||
+      value.image.length > 42000000 ||
+      !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=\s]+$/.test(value.image)
+    )
+      throw Error("지원되지 않는 이미지 데이터야. PNG·JPEG·WebP를 사용해 줘.");
+    return {
+      image: value.image,
+      seed: Number.isFinite(value.seed) ? value.seed : null,
+      width: Number(value.width) || 0,
+      height: Number(value.height) || 0,
+    };
+  }
+  function normalizeProject(obj) {
+    if (!obj || !Array.isArray(obj.pages) || !obj.pages.length || obj.pages.length > 20)
+      throw Error("프로젝트의 페이지 수는 1~20여야 해.");
+    const seen = new Set();
+    const pages = obj.pages.map((source, pi) => {
+      const panels = Array.isArray(source) ? source : source?.panels;
+      if (!Array.isArray(panels) || !panels.length || panels.length > 8)
+        throw Error("각 페이지에는 1~8컷이 필요해.");
+      return panels.map((p, ci) => {
+        if (!p || typeof p !== "object" || Array.isArray(p)) throw Error("컷 데이터 형식이 잘못됐어.");
+        const v = emptyPanel();
+        for (const key of textFields) {
+          if (p[key] != null && typeof p[key] !== "string") throw Error("태그와 설명은 문자열이어야 해.");
+          v[key] = (p[key] || "").slice(0, 20000);
+        }
+        const inferred = L.infer(v);
+        for (const key of ["beat", "aspect", "reason"]) v[key] = p[key] || inferred[key];
+        v.importance = L.clamp(p.importance ?? inferred.importance, 1, 5);
+        v.uid = typeof p.uid === "string" && /^[\w-]{1,90}$/.test(p.uid) && !seen.has(p.uid) ? p.uid : uid();
+        seen.add(v.uid);
+        for (const key of ["present1", "present2"]) v[key] = p[key] !== false;
+        // Retain legacy position metadata for project compatibility; never force NovelAI coordinates.
+        v.useCoords = false;
+        for (const i of [1, 2])
+          v[`position${i}`] = ["left", "center", "right"].includes(p[`position${i}`])
+            ? p[`position${i}`]
+            : i === 1
+              ? "left"
+              : "right";
+        v.imageFit = p.imageFit === "contain" ? "contain" : "cover";
+        v.imageZoom = L.clamp(p.imageZoom ?? 1, 1, 5);
+        v.focusX = L.clamp(p.focusX ?? 50, 0, 100);
+        v.focusY = L.clamp(p.focusY ?? 50, 0, 100);
+        v.border = p.border == null || p.border === "" ? null : L.clamp(p.border, 0, 16);
+        v.image = safeImage(p.image || obj.images?.[`${pi + 1}-${ci + 1}`]);
+        v.breakoutImage = safeImage(p.breakoutImage);
+        v.breakoutScale = L.clamp(p.breakoutScale ?? 1, 0.2, 4);
+        v.breakoutX = L.clamp(p.breakoutX ?? 0, -1000, 1000);
+        v.breakoutY = L.clamp(p.breakoutY ?? 0, -1400, 1400);
+        return v;
+      });
+    });
+    const globals = { ...globalDefaults };
+    for (const key of Object.keys(globals))
+      if (obj.globals?.[key] != null)
+        globals[key] =
+          typeof globalDefaults[key] === "number"
+            ? Number(obj.globals[key])
+            : typeof globalDefaults[key] === "boolean"
+              ? obj.globals[key] === true || obj.globals[key] === "true"
+              : String(obj.globals[key]).slice(0, 20000);
+    if (!["heavy", "light", "furry", "none"].includes(globals.ucPreset)) globals.ucPreset = "heavy";
+    // Optional character reference picture (NovelAI Precise Reference). It stays in this project only.
+    const reference = { ...referenceDefaults };
+    if (obj.reference && typeof obj.reference === "object") {
+      const picture = safeImage(obj.reference.image ? { image: obj.reference.image, width: obj.reference.width, height: obj.reference.height } : null);
+      if (picture) Object.assign(reference, { image: picture.image, width: picture.width, height: picture.height });
+      if (["character", "character&style", "style"].includes(obj.reference.type)) reference.type = obj.reference.type;
+      reference.strength = L.clamp(obj.reference.strength ?? referenceDefaults.strength, 0, 5);
+      reference.enabled = obj.reference.enabled !== false;
+    }
+    const settings = { ...settingDefaults };
+    for (const [key, lo, hi] of [
+      ["gapX", 0, 50],
+      ["gapY", 0, 60],
+      ["border", 0, 16],
+      ["margin", 12, 100],
+    ])
+      settings[key] = L.clamp(obj.settings?.[key] ?? settings[key], lo, hi);
+    settings.direction = obj.settings?.direction === "ltr" ? "ltr" : "rtl";
+    settings.snapEnabled = obj.settings?.snapEnabled !== false;
+    settings.snapDistance = L.clamp(obj.settings?.snapDistance ?? 12, 2, 30);
+    settings.doujinSlant = Math.round(L.clamp(obj.settings?.doujinSlant ?? 1, 0, 2));
+    settings.doujinBleed = obj.settings?.doujinBleed !== false;
+    settings.borderColor = /^#[0-9a-f]{6}$/i.test(obj.settings?.borderColor)
+      ? obj.settings.borderColor
+      : settingDefaults.borderColor;
+    const layouts = pages.map((p, i) =>
+      L.normalize(obj.layouts?.[i] || (!Array.isArray(obj.pages[i]) && obj.pages[i].layout), p),
+    );
+    return {
+      schemaVersion: 5,
+      title: String(obj.title || "Manga Tag Studio 프로젝트"),
+      story: String(obj.story || "").slice(0, 60000),
+      planPages: L.clamp(obj.planPages ?? pages.length, 1, 20),
+      planMinCuts: L.clamp(obj.planMinCuts ?? 4, 1, 8),
+      planMaxCuts: L.clamp(obj.planMaxCuts ?? 6, 1, 8),
+      autoRatio: obj.autoRatio !== false,
+      globals,
+      reference,
+      settings,
+      pages,
+      layouts,
+    };
+  }
+  // Match server.build_novelai_payload: NovelAI has separate Base/Character/Undesired fields.
+  function composePrompts(globals, panel) {
+    const g = globals || {},
+      p = panel || {};
+    const join = (...values) =>
+      values
+        .map((v) => String(v ?? "").trim())
+        .filter(Boolean)
+        .join(", ");
+    return {
+      base: join(
+        g.base,
+        ...["common", "interaction", "camera", "composition", "mood", "setting"].map((k) => p[k]),
+      ),
+      character1: p.present1 === false ? "" : join(g.character1, p.character1),
+      character2: p.present2 === false ? "" : join(g.character2, p.character2),
+      negative: String(g.negative ?? "").trim(),
+    };
+  }
+  function imageRect(im, box, p) {
+    const w = im.width || box.w,
+      h = im.height || box.h,
+      scale =
+        (p.imageFit === "contain" ? Math.min(box.w / w, box.h / h) : Math.max(box.w / w, box.h / h)) *
+        L.clamp(p.imageZoom ?? 1, 1, 5);
+    return {
+      x: box.x + (box.w - w * scale) * (p.focusX / 100),
+      y: box.y + (box.h - h * scale) * (p.focusY / 100),
+      w: w * scale,
+      h: h * scale,
+    };
+  }
+  function breakoutRect(im, box, p) {
+    const width = box.w * L.clamp(p.breakoutScale ?? 1, 0.2, 4),
+      height = (width * (im.height || 1)) / (im.width || 1);
+    return {
+      x: box.x + box.w / 2 - width / 2 + L.clamp(p.breakoutX ?? 0, -1000, 1000),
+      y: box.y + box.h / 2 - height / 2 + L.clamp(p.breakoutY ?? 0, -1400, 1400),
+      w: width,
+      h: height,
+    };
+  }
+  return {
+    textFields,
+    globalDefaults,
+    referenceDefaults,
+    settingDefaults,
+    emptyPanel,
+    safeImage,
+    normalizeProject,
+    imageRect,
+    breakoutRect,
+    composePrompts,
+  };
+});
