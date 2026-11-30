@@ -108,7 +108,7 @@
       tailLen: clamp(raw?.tailLen ?? DEFAULT_SIZE[kind], 0, 320),
       link: raw?.link === true && BALLOONS.includes(kind),
       vertical: raw?.vertical === true && kind === "sfx",
-      speaker: [0, 1, 2].includes(Number(raw?.speaker)) ? Number(raw.speaker) : 0,
+      speaker: Number.isInteger(Number(raw?.speaker)) && Number(raw.speaker) > 0 && Number(raw.speaker) < 100000 ? Number(raw.speaker) : 0, // cast id, 0 = nobody
       placed: raw?.placed !== false,
       manual: raw?.manual === true,
     };
@@ -131,7 +131,7 @@
     for (const line of Array.isArray(lines) ? lines.slice(0, 4) : []) {
       const text = String(line?.text ?? "").trim();
       if (!text) continue;
-      const speaker = [1, 2].includes(Number(line.speaker)) ? Number(line.speaker) : 0,
+      const speaker = Number.isInteger(Number(line.speaker)) && Number(line.speaker) > 0 ? Number(line.speaker) : 0,
         tone = ["shout", "thought", "narration"].includes(line.tone) ? line.tone : speaker === 0 && line.tone !== "speech" ? "narration" : "speech";
       items.push(newItem(tone, text, { speaker }));
     }

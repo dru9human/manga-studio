@@ -42,7 +42,12 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   const prompt = B.storyboardPrompt("이야기 본문", 3, 4, 6, "rtl", { character1: "boy", character2: "" });
   ok(prompt.includes("exactly 3 page") && prompt.includes("4 to 6 panels") && prompt.includes("<story>\n이야기 본문\n</story>"), "story and counts are in the prompt");
   ok(prompt.includes("KEEP TAGS SHORT") && prompt.includes("at most ONE panel") && !/layout\.rows/.test(prompt), "short tags, one hero per page, no AI layout");
-  ok(B.chatPlanPrompt("s", 1, 2, 3).includes('{"pages":[{"panels":[{"summary"'), "chat prompt shows the answer format");
+  ok(B.chatPlanPrompt("s", 1, 2, 3).includes('{"cast":[{"id":1,"name":"","kind":"character","look":""}],"scenes":[{"id":1') && B.chatPlanPrompt("s", 1, 2, 3).includes('"actors":[{"id":1,"tags":"","state":"","side":"auto"}]'), "chat prompt shows the answer format");
+  const castGlobals = { cast: [{ id: 1, name: "피즈", look: "blue yordle" }, { id: 4, name: "문어", look: "" }] };
+  const castPromptText = B.storyboardPrompt("s", 1, 2, 3, "rtl", castGlobals);
+  ok(castPromptText.includes('Existing cast: [{"id":1,"name":"피즈","kind":"character","look":"blue yordle"},{"id":4,"name":"문어","kind":"character","look":""}]') && castPromptText.includes("Keep every existing entry exactly as given"), "the planner is given the cast and told to keep it");
+  ok(/remembers NOTHING/.test(castPromptText) && /state: compact English tags for conditions that CONTINUE/.test(castPromptText) && /keep each actor on the same side/.test(castPromptText) && /change the shot size one step at a time/.test(castPromptText) && /added to every panel of that scene/.test(castPromptText), "continuity rules: states, sides, shot sizes, scene tags");
+  ok(JSON.stringify(B.PLAN_SCHEMA.propertyOrdering) === '["cast","scenes","pages"]' && JSON.stringify(B.PLAN_SCHEMA).includes('"actors"') && !JSON.stringify(B.PLAN_SCHEMA).includes("character1"), "schema: cast and scenes come before pages; actors replace the two fixed characters");
   ok(JSON.stringify(B.PLAN_SCHEMA).includes('"lines"') && JSON.stringify(B.PLAN_SCHEMA).includes('"sfx"') && !JSON.stringify(B.PLAN_SCHEMA).includes("layout"), "schema has lines and sfx, no layout");
   ok(B.storyboardPrompt("s", 1, 2, 3, "rtl", {}, { sfxLang: "ko" }).includes("Korean hangul, e.g.") && B.storyboardPrompt("s", 1, 2, 3, "rtl", {}, { sfxLang: "ja" }).includes("Japanese kana as in untranslated manga"), "sound-effect language follows the setting");
   ok(B.storyboardPrompt("s", 1, 2, 3).includes("Japanese kana for physical sounds"), "mixed sound effects by default");
@@ -54,8 +59,22 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   eq(B.parsePlanText("앞말 " + JSON.stringify(good) + " 뒷말"), good, "bare JSON inside text is found");
   assert.throws(() => B.parsePlanText(""), /비어/); assert.throws(() => B.parsePlanText("no json here"), /JSON/); assert.throws(() => B.parsePlanText('{"pages": [ {'), /JSON/); checks += 3;
   const v = B.validatePlan(good, { pages: 2 });
-  eq([v.pages[0].panels[0].importance, v.pages[0].panels[0].beat, v.pages[0].panels[0].aspect, v.pages[0].panels[0].present1, v.pages[0].panels[0].present2, v.pages[0].panels[0].character1],
-     [5, "dialogue", "tall", true, false, "run"], "values are clamped and cleaned");
+  eq([v.pages[0].panels[0].importance, v.pages[0].panels[0].beat, v.pages[0].panels[0].aspect, v.pages[0].panels[0].actors, v.cast, v.scenes],
+     [5, "dialogue", "tall", [{ id: 1, tags: "run", state: "", side: "auto" }], null, []], "values are clamped and cleaned; an old two-character answer becomes actors 1 and 2");
+  // ---- the cast-and-scenes answer shape
+  const modern = B.validatePlan({
+    cast: [{ id: 1, name: " 피즈 ", kind: "character", look: " blue yordle " }, { id: 3, name: "문어", kind: "weird", look: "octopus, red skin" }, { id: 3, name: "중복" }, { name: "낚싯대", kind: "prop", look: "fishing rod" }, "junk"],
+    scenes: [{ id: 2, name: "부두", tags: "harbor, sunset", seed: 77 }, { id: 2 }, { tags: "x" }],
+    pages: [{ panels: [{ summary: "컷", scene: 2, actors: [{ id: 3, tags: "looming", state: " open mouth ", side: "right" }, { id: 1, tags: "run", side: "sideways" }, { id: 3, tags: "dup" }, { id: 42, tags: "ghost" }, 5],
+      lines: [{ speaker: 3, text: "크르르" }, { speaker: 42, text: "누구" }] }, { summary: "빈 컷", scene: 9, actors: [] }] }],
+  });
+  eq(modern.cast, [{ id: 1, name: "피즈", kind: "character", look: "blue yordle" }, { id: 3, name: "문어", kind: "character", look: "octopus, red skin" }, { id: 4, name: "중복", kind: "character", look: "" }, { id: 5, name: "낚싯대", kind: "prop", look: "fishing rod" }], "cast ids are unique positive numbers, kinds are checked");
+  eq(modern.scenes, [{ id: 2, name: "부두", tags: "harbor, sunset" }, { id: 3, name: "장면 3", tags: "" }, { id: 4, name: "장면 4", tags: "x" }], "scenes are cleaned; the planner cannot set seeds");
+  eq([modern.pages[0].panels[0].actors, modern.pages[0].panels[0].scene, modern.pages[0].panels[0].lines.map((l) => l.speaker), modern.pages[0].panels[1].actors, modern.pages[0].panels[1].scene],
+     [[{ id: 3, tags: "looming", state: "open mouth", side: "right" }, { id: 1, tags: "run", state: "", side: "auto" }, { id: 5, tags: "", state: "", side: "auto" }], 2, [3, 0], [], 0], "actors and speakers must be cast members; unknown scenes fall back to none");
+  eq(B.mergeCast([{ id: 1, name: "피즈", look: "" }, { id: 2, name: "하람", look: "mine" }], [{ id: 1, name: "Fizz", look: "blue" }, { id: 2, name: "x", look: "theirs" }, { id: 7, name: "문어", look: "red" }, { id: 8, name: "하람", look: "again" }]),
+     [{ id: 1, name: "피즈", kind: "character", look: "blue" }, { id: 2, name: "하람", kind: "character", look: "mine" }, { id: 7, name: "문어", kind: "character", look: "red" }], "merging keeps the user's names and looks, fills empty looks, adds new members, skips repeats");
+  eq(B.normalizeCast(Array.from({ length: 30 }, (_, i) => ({ id: i + 1 }))).length, 12, "the cast is capped");
   eq(v.pages[0].panels[0].lines, [{ speaker: 2, text: "안녕", tone: "shout" }, { speaker: 0, text: "그날 밤", tone: "speech" }], "spoken lines are cleaned");
   eq(v.pages[0].panels[0].sfx, ["ざっ", "a".repeat(16)], "sound effects are cleaned and capped");
   eq(B.validatePlan({ pages: [{ panels: [{ summary: "x", dialogue: "옛 형식" }] }] }).pages[0].panels[0].lines, [{ speaker: 1, text: "옛 형식", tone: "speech" }], "old single-dialogue answers still work");
@@ -101,6 +120,24 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   eq(B.buildNovelAIPayload({ globals: { ...globals, model: "who-knows" }, panel }).model, "nai-diffusion-5-full", "unknown model falls back to the default");
   p = B.buildNovelAIPayload({ globals: { ...globals, mono: true }, panel });
   ok(p.input.includes("sunset, monochrome, greyscale, screentone, very aesthetic") && !/halftone|screentone|dithering/.test(p.parameters.negative_prompt) && p.parameters.negative_prompt.includes("lowres"), "black-and-white switch adds the tags and stops banning screentone");
+  // ---- cast, continuing states, scenes and fixed sides in the request
+  const world = { ...globals, furry: false, quality: false, ucPreset: "none", negative: "", base: "anime",
+    cast: [{ id: 1, name: "피즈", look: "blue yordle, fins" }, { id: 3, name: "문어", look: "octopus monster, red skin" }, { id: 4, name: "낚싯대", kind: "prop", look: "wooden fishing rod" }, { id: 5, name: "빈칸", look: "" }] };
+  const shot = { camera: "medium shot", setting: "at the pier", actors: [{ id: 1, tags: "grinning", state: "open mouth, {holding fish}, 1.3::wet::", side: "left" }, { id: 3, tags: "looming", side: "right" }, { id: 4, tags: "bent" }, { id: 5 }, { id: 99, tags: "nobody" }] };
+  p = B.buildNovelAIPayload({ globals: world, panel: shot, scene: { tags: "harbor, sunset" } });
+  eq(p.input, "anime, medium shot, harbor, sunset, at the pier, wooden fishing rod, bent", "scene tags go before the panel's own spot; props are drawn from the scene prompt");
+  eq(p.parameters.v4_prompt.caption.char_captions, [{ char_caption: "blue yordle, fins, {{open mouth}}, {holding fish}, 1.3::wet::, grinning", centers: [{ x: 0.3, y: 0.5 }] }, { char_caption: "octopus monster, red skin, looming", centers: [{ x: 0.7, y: 0.5 }] }],
+     "each character: fixed look, emphasised continuing state (own weights kept), then this panel's action; cast members with nothing to say are skipped");
+  eq([p.parameters.use_coords, p.parameters.v4_prompt.use_coords, p.parameters.characterPrompts.map((c) => c.center.x), p.parameters.v4_negative_prompt.caption.char_captions.map((c) => c.centers[0].x)], [true, true, [0.3, 0.7], [0.3, 0.7]], "sides become NovelAI character positions");
+  eq(B.buildNovelAIPayload({ globals: world, panel: shot, coords: false }).parameters.use_coords, false, "positions can be switched off");
+  eq(B.buildNovelAIPayload({ globals: world, panel: { actors: [{ id: 1, side: "left" }] } }).parameters.use_coords, false, "a lone character is never pinned");
+  eq(B.buildNovelAIPayload({ globals: world, panel: { actors: [{ id: 1 }, { id: 3 }] } }).parameters.use_coords, false, "nor are characters without a chosen side");
+  eq(B.composePrompt({ globals: world, panel: { actors: [{ id: 1, side: "left" }, { id: 3, side: "left" }, { id: 5, tags: "x" }] } }).characters.map((c) => c.center.x), [0.3, 0.1, 0.5], "two on the same side stand next to each other; 'auto' takes the middle");
+  const crowd = { ...world, cast: Array.from({ length: 8 }, (_, i) => ({ id: i + 1, name: "n" + i, look: "look" + i })) };
+  p = B.buildNovelAIPayload({ globals: crowd, panel: { actors: crowd.cast.map((c) => ({ id: c.id })) } });
+  eq([p.parameters.v4_prompt.caption.char_captions.length, p.input], [6, "anime, look6, look7"], "NovelAI takes six character prompts; the rest join the scene prompt");
+  eq(B.buildNovelAIPayload({ globals: { ...world, seed: -1 }, panel: shot, seed: 777 }).parameters.seed, 777, "a scene seed is used as given");
+  eq(B.composePrompt({ globals: { ...world, cast: [] }, panel: shot }).characters, [], "without a cast nobody is drawn");
   for (const bad of [{ width: 800 }, { width: 2048 }, { steps: 0 }, { scale: 11 }, { seed: 1.5 }]) { assert.throws(() => B.buildNovelAIPayload({ globals: { ...globals, ...bad }, panel })); checks++; }
   assert.throws(() => B.buildNovelAIPayload({ globals: { model: "nai-diffusion-5-full" }, panel: {} }), /비어/); checks++;
 
@@ -182,15 +219,44 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   r = await planOnce();
   eq([calls.length, r.pages[0].panels[0].summary], [2, "두 번째에 됨"], "a broken answer is retried once");
 
+  // ---- if Gemini refuses the answer schema, the plan is asked for again without one
+  B.configure({ storage: null, reset: true });
+  B.keys.set({ gemini: "g-secret-456", geminiModel: "gemini-3.6-flash" });
+  calls.length = 0;
+  script = [response(400, { error: { message: "The specified schema produces a constraint that has too many states for serving." } }), answer({ cast: [{ id: 1, name: "피즈", kind: "character", look: "blue" }], scenes: [], pages: [{ panels: [{ summary: "스키마 없이", actors: [{ id: 1, tags: "run", state: "", side: "auto" }] }] }] }), answer(plan)];
+  r = await B.planWithGemini({ story: "s", pages: 1, minCuts: 1, maxCuts: 2, globals: {} });
+  const bodies = calls.map((c) => JSON.parse(c.options.body));
+  eq([calls.length, "responseSchema" in bodies[0].generationConfig, "responseSchema" in bodies[1].generationConfig, bodies[1].contents[0].parts[0].text.includes("Output format: reply with ONE JSON code block"), r.pages[0].panels[0].summary, r.cast[0].name],
+     [2, true, false, true, "스키마 없이", "피즈"], "a refused schema falls back to a plain JSON request");
+  await B.planWithGemini({ story: "s", pages: 1, minCuts: 1, maxCuts: 2, globals: {} });
+  ok(!("responseSchema" in JSON.parse(calls[2].options.body).generationConfig), "and the fallback is remembered for this visit");
+  script = [response(400, { error: { message: "API key not valid. Please pass a valid API key." } })];
+  B.configure({ storage: null, reset: true });
+  B.keys.set({ gemini: "g-secret-456", geminiModel: "gemini-3.6-flash" });
+  calls.length = 0;
+  e = await B.planWithGemini({ story: "s", pages: 1, minCuts: 1, maxCuts: 2, globals: {} }).catch((x) => x);
+  ok(calls.length === 1 && /API 키가 올바르지 않아/.test(e.message), "a bad key is not mistaken for a schema problem");
+
+  // ---- cast from the story
+  calls.length = 0;
+  script = [answer({ cast: [{ id: 1, name: "Fizz", kind: "character", look: "small blue amphibian" }, { id: 2, name: "문어 괴물", kind: "character", look: "giant octopus, red skin, yellow eyes" }, { id: 3, name: "낚싯대", kind: "prop", look: "wooden fishing rod" }] })];
+  r = await B.castWithGemini({ story: "피즈가 문어를 낚는다", globals: { cast: [{ id: 1, name: "피즈", look: "male, solo male" }] } });
+  eq(r.cast, [{ id: 1, name: "피즈", kind: "character", look: "male, solo male" }, { id: 2, name: "문어 괴물", kind: "character", look: "giant octopus, red skin, yellow eyes" }, { id: 3, name: "낚싯대", kind: "prop", look: "wooden fishing rod" }], "the story's cast is added; what the user wrote stays");
+  const asked = JSON.parse(calls[0].options.body);
+  ok(asked.contents[0].parts[0].text.includes('Existing cast: [{"id":1,"name":"피즈"') && asked.contents[0].parts[0].text.includes("<story>\n피즈가 문어를 낚는다") && /COLOURS/.test(asked.contents[0].parts[0].text) && !("responseSchema" in asked.generationConfig), "cast request carries the story and the existing cast");
+  script = [answer({ cast: [] })];
+  ok(/등장인물을 하나도/.test((await B.castWithGemini({ story: "s", globals: {} }).catch((x) => x)).message), "an empty cast answer is explained");
+
   // ---- picture-based lettering placement
   calls.length = 0;
   script = [answer({ panels: [{ panel: 2, items: [{ item: 1, x: 0.8, y: 0.2, tailX: 0.5, tailY: 0.45, rotation: 0, background: "light" }, { item: 2, x: 1.7, y: -3, tailX: 0.3, tailY: 0.9, rotation: 80, background: "dark" }, { item: 9, x: 0.5, y: 0.5 }, { item: 1, x: 0.1, y: 0.1 }] }, { panel: 5, items: [{ item: 1, x: 0.5, y: 0.5 }] }] })];
-  const placed = await B.placeTexts({ direction: "rtl", globals: { character1: "boy", character2: "" }, panels: [
+  const placed = await B.placeTexts({ direction: "rtl", globals: { cast: [{ id: 1, name: "민우", look: "boy, white hair" }, { id: 5, name: "문어", look: "" }] }, panels: [
     { panel: 2, jpeg: "QUJD", items: [{ item: 1, kind: "speech", text: "안녕", speaker: 1, w: 0.2, h: 0.3 }, { item: 2, kind: "sfx", text: "ざっ", speaker: 0, w: 0.1, h: 0.1 }] },
     { panel: 3, jpeg: null, items: [{ item: 1, kind: "speech", text: "x", speaker: 1 }] }] });
   eq(placed.panels, [{ panel: 2, items: [{ item: 1, x: 0.8, y: 0.2, tailX: 0.5, tailY: 0.45, rotation: 0, background: "light" }, { item: 2, x: 1, y: 0, tailX: 0.3, tailY: 0.9, rotation: 25, background: "dark" }] }], "placements are clamped; unknown panels, unknown items and duplicates are dropped");
   const sent = JSON.parse(calls[0].options.body).contents[0].parts;
   ok(sent.length === 3 && sent[2].inline_data.mime_type === "image/jpeg" && sent[2].inline_data.data === "QUJD" && sent[0].text.includes("right to left") && sent[0].text.includes('"text":"안녕"') && !sent[0].text.includes("Panel 3"), "pictures go as inline JPEGs with the item list; panels without a picture are skipped");
+  ok(sent[0].text.includes("Speakers by number: 1 = 민우 (boy, white hair); 5 = 문어."), "the placement prompt names the speakers from the cast");
   eq(await B.placeTexts({ panels: [{ panel: 1, jpeg: null, items: [] }] }), { panels: [] }, "nothing to place means no request");
   script = [response(200, { candidates: [{ finishReason: "IMAGE_SAFETY" }] })];
   e = await B.placeTexts({ panels: [{ panel: 1, jpeg: "QUJD", items: [{ item: 1, kind: "speech", text: "x", speaker: 1 }] }] }).catch((x) => x);

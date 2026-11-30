@@ -1,16 +1,14 @@
 /* Project migration and image fitting, shared with dependency-free regression tests. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports)
-    module.exports = factory(require("./layout.js"), require("node:crypto").webcrypto, require("./bubbles.js"));
-  else root.MangaProject = factory(root.MangaLayout, root.crypto, root.MangaBubbles);
-})(typeof globalThis !== "undefined" ? globalThis : this, function (L, crypto, T) {
+    module.exports = factory(require("./layout.js"), require("node:crypto").webcrypto, require("./bubbles.js"), require("./backend.js"));
+  else root.MangaProject = factory(root.MangaLayout, root.crypto, root.MangaBubbles, root.MangaBackend);
+})(typeof globalThis !== "undefined" ? globalThis : this, function (L, crypto, T, B) {
   "use strict";
   const uid = () =>
     crypto.randomUUID ? crypto.randomUUID() : `p-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const textFields = [
     "summary",
-    "character1",
-    "character2",
     "common",
     "interaction",
     "camera",
@@ -23,8 +21,6 @@
   const globalDefaults = {
     base: "",
     negative: "",
-    character1: "",
-    character2: "",
     model: "nai-diffusion-5-full",
     width: 832,
     height: 1216,
@@ -56,18 +52,26 @@
     fontSfx: "hand",
     sfxLang: "mix",
     smartPlace: true,
+    // Consistency between panels: one seed per scene for the first drawing, and fixed sides
+    // (NovelAI character positions) when two or more characters share a panel.
+    sceneSeed: true,
+    useCoords: true,
   };
+  const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
+  /* Who is in a brand-new panel: the first two characters of the cast, like the two-character editor did. */
+  const defaultActors = (cast) =>
+    (cast || [])
+      .filter((c) => c.kind === "character")
+      .slice(0, 2)
+      .map((c) => ({ id: c.id, tags: "", state: "", side: "auto" }));
   const emptyPanel = () => ({
     uid: uid(),
     ...Object.fromEntries(textFields.map((k) => [k, ""])),
     importance: 2,
     beat: "dialogue",
     aspect: "square",
-    present1: true,
-    present2: true,
-    position1: "left",
-    position2: "right",
-    useCoords: false,
+    scene: 0,
+    actors: [],
     imageFit: "cover",
     imageZoom: 1,
     focusX: 50,
@@ -100,6 +104,19 @@
     if (!obj || !Array.isArray(obj.pages) || !obj.pages.length || obj.pages.length > 20)
       throw Error("프로젝트의 페이지 수는 1~20여야 해.");
     const seen = new Set();
+    // The cast. Projects from before it existed had two fixed characters: they become entries 1 and 2.
+    const legacyCast = !Array.isArray(obj.globals?.cast);
+    const usesSecond =
+      legacyCast &&
+      (String(obj.globals?.character2 || "").trim() ||
+        obj.pages.some((source) => (Array.isArray(source) ? source : source?.panels || []).some((p) => String(p?.character2 || "").trim())));
+    const cast = legacyCast
+      ? B.normalizeCast([
+          { id: 1, name: "캐릭터 1", look: obj.globals?.character1 },
+          ...(usesSecond ? [{ id: 2, name: "캐릭터 2", look: obj.globals?.character2 }] : []),
+        ])
+      : B.normalizeCast(obj.globals.cast);
+    const scenes = B.normalizeScenes(obj.scenes).map((s) => ({ ...s, seed: s.seed ?? randomSeed() }));
     const pages = obj.pages.map((source, pi) => {
       const panels = Array.isArray(source) ? source : source?.panels;
       if (!Array.isArray(panels) || !panels.length || panels.length > 8)
@@ -116,15 +133,14 @@
         v.importance = L.clamp(p.importance ?? inferred.importance, 1, 5);
         v.uid = typeof p.uid === "string" && /^[\w-]{1,90}$/.test(p.uid) && !seen.has(p.uid) ? p.uid : uid();
         seen.add(v.uid);
-        for (const key of ["present1", "present2"]) v[key] = p[key] !== false;
-        // Retain legacy position metadata for project compatibility; never force NovelAI coordinates.
-        v.useCoords = false;
-        for (const i of [1, 2])
-          v[`position${i}`] = ["left", "center", "right"].includes(p[`position${i}`])
-            ? p[`position${i}`]
-            : i === 1
-              ? "left"
-              : "right";
+        v.actors = (
+          Array.isArray(p.actors)
+            ? B.normalizeActors(p.actors)
+            : [1, 2]
+                .filter((i) => p[`present${i}`] !== false)
+                .map((i) => ({ id: i, tags: String(p[`character${i}`] || "").slice(0, 2000), state: "", side: "auto" }))
+        ).filter((a) => cast.some((c) => c.id === a.id));
+        v.scene = scenes.some((s) => s.id === Number(p.scene)) ? Number(p.scene) : 0;
         v.imageFit = p.imageFit === "contain" ? "contain" : "cover";
         v.imageZoom = L.clamp(p.imageZoom ?? 1, 1, 5);
         v.focusX = L.clamp(p.focusX ?? 50, 0, 100);
@@ -155,6 +171,7 @@
             : typeof globalDefaults[key] === "boolean"
               ? obj.globals[key] === true || obj.globals[key] === "true"
               : String(obj.globals[key]).slice(0, 20000);
+    globals.cast = cast;
     if (!["heavy", "light", "furry", "none"].includes(globals.ucPreset)) globals.ucPreset = "heavy";
     // Optional character reference picture (NovelAI Precise Reference). It stays in this project only.
     const reference = { ...referenceDefaults };
@@ -182,6 +199,8 @@
     settings.fontSfx = T.SFX_FONTS[obj.settings?.fontSfx] ? obj.settings.fontSfx : "hand";
     settings.sfxLang = ["ko", "ja", "mix"].includes(obj.settings?.sfxLang) ? obj.settings.sfxLang : "mix";
     settings.smartPlace = obj.settings?.smartPlace !== false;
+    settings.sceneSeed = obj.settings?.sceneSeed !== false;
+    settings.useCoords = obj.settings?.useCoords !== false;
     settings.borderColor = /^#[0-9a-f]{6}$/i.test(obj.settings?.borderColor)
       ? obj.settings.borderColor
       : settingDefaults.borderColor;
@@ -199,27 +218,9 @@
       globals,
       reference,
       settings,
+      scenes,
       pages,
       layouts,
-    };
-  }
-  // Match server.build_novelai_payload: NovelAI has separate Base/Character/Undesired fields.
-  function composePrompts(globals, panel) {
-    const g = globals || {},
-      p = panel || {};
-    const join = (...values) =>
-      values
-        .map((v) => String(v ?? "").trim())
-        .filter(Boolean)
-        .join(", ");
-    return {
-      base: join(
-        g.base,
-        ...["common", "interaction", "camera", "composition", "mood", "setting"].map((k) => p[k]),
-      ),
-      character1: p.present1 === false ? "" : join(g.character1, p.character1),
-      character2: p.present2 === false ? "" : join(g.character2, p.character2),
-      negative: String(g.negative ?? "").trim(),
     };
   }
   function imageRect(im, box, p) {
@@ -255,6 +256,7 @@
     normalizeProject,
     imageRect,
     breakoutRect,
-    composePrompts,
+    defaultActors,
+    randomSeed,
   };
 });

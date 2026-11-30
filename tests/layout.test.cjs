@@ -57,9 +57,10 @@ assert.deepEqual(L.normalize(bad,dialogue).rows.flatMap(r=>r.panels),[0,1,2,3,4]
 
 const legacy={schemaVersion:1,story:'원본 스토리',planMinCuts:5,planMaxCuts:7,globals:{base:'original-style',negative:'original-negative',character1:'original-1',character2:'original-2',width:1472,height:832,steps:31,scale:6,model:'nai-diffusion-5-full'},pages:[[...dialogue.map((p,i)=>({...p,character1:'action'+i,character2:'reply'+i,common:'common'+i}))]],pageLayouts:['manga']};
 const migrated=P.normalizeProject(legacy);
-assert.equal(migrated.story,legacy.story);assert.equal(migrated.globals.base,'original-style');assert.equal(migrated.globals.width,1472);assert.equal(migrated.pages[0][3].character2,'reply3');checks+=4;
+assert.equal(migrated.story,legacy.story);assert.equal(migrated.globals.base,'original-style');assert.equal(migrated.globals.width,1472);assert.deepEqual(migrated.pages[0][3].actors,[{id:1,tags:'action3',state:'',side:'auto'},{id:2,tags:'reply3',state:'',side:'auto'}]);checks+=4;
+assert.deepEqual(migrated.globals.cast,[{id:1,name:'캐릭터 1',kind:'character',look:'original-1'},{id:2,name:'캐릭터 2',kind:'character',look:'original-2'}]);assert.ok(!('character1' in migrated.globals)&&!('character1' in migrated.pages[0][3])&&!('present1' in migrated.pages[0][3]));checks+=2;
 const fakeImage='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aBb8AAAAASUVORK5CYII=';
-migrated.pages[0][2].image={image:fakeImage,seed:42,width:1,height:1};migrated.pages[0][2].border=0;migrated.pages[0][2].present1=false;
+migrated.pages[0][2].image={image:fakeImage,seed:42,width:1,height:1};migrated.pages[0][2].border=0;migrated.pages[0][2].actors=[migrated.pages[0][2].actors[1]];
 const roundtrip=P.normalizeProject(clone(migrated));
 assert.deepEqual(roundtrip,migrated);checks++;
 const survivor=roundtrip.pages[0][2];roundtrip.pages[0].splice(0,1);roundtrip.layouts[0]=L.auto(roundtrip.pages[0]);roundtrip.settings.direction='ltr';

@@ -19,7 +19,8 @@
     normalizeProject,
     imageRect,
     breakoutRect,
-    composePrompts,
+    defaultActors,
+    randomSeed,
   } = window.MangaProject;
   let state,
     selected = [0, 0],
@@ -193,6 +194,7 @@
         "warm light",
       ],
     ];
+    const actor = (id, tags, side, state = "") => ({ id, tags, state, side });
     const first = specs.map(([summary, importance, beat, aspect, camera, setting], i) => ({
       ...emptyPanel(),
       summary,
@@ -200,12 +202,17 @@
       beat,
       aspect,
       camera,
-      setting,
+      setting: i === 0 ? "" : setting.replace(/^rooftop,? ?/, ""),
+      scene: 1,
       mood: i === 5 ? "nostalgic, tender" : "quiet anticipation",
-      character1: i === 1 ? "holding camera, offering camera" : "standing",
-      character2: i === 4 ? "wide-eyed, surprised" : "looking at another",
-      present1: i !== 5,
-      present2: i !== 5,
+      // The camera changes hands in panel 2 and stays in Haram's hands: that is a continuing state.
+      actors:
+        i === 5
+          ? [{ id: 3, tags: "close-up, old photo on screen", state: "", side: "auto" }]
+          : [
+              actor(1, i === 1 ? "offering camera" : "standing", "left", i === 0 ? "holding camera" : ""),
+              actor(2, i === 4 ? "wide-eyed, surprised" : "looking at another", "right", i >= 2 ? "holding camera" : ""),
+            ],
       blocking: "민우는 화면 왼쪽, 하람은 오른쪽. 대화 축을 유지한다.",
       reason:
         i === 5 ? "오래된 사진이 드러나는 순간을 넓은 마지막 컷으로 강조." : "발견까지 이어지는 감정의 호흡.",
@@ -228,8 +235,8 @@
         importance: 4,
         beat: "reaction",
         aspect: "wide",
-        character2: "soft smile",
-        present1: false,
+        scene: 1,
+        actors: [actor(2, "soft smile", "right", "holding camera")],
         camera: "close-up",
       },
       {
@@ -238,10 +245,10 @@
         importance: 5,
         beat: "establish",
         aspect: "wide",
-        character1: "leaning on railing",
-        character2: "leaning on railing",
+        scene: 1,
+        actors: [actor(1, "leaning on railing", "left"), actor(2, "leaning on railing", "right", "holding camera")],
         camera: "wide shot, from behind",
-        setting: "rooftop, sunset",
+        setting: "at the railing",
         mood: "peaceful",
       },
     ];
@@ -249,11 +256,15 @@
       title: "예제 · 비가 멎은 옥상",
       story,
       pages: [first, second],
+      scenes: [{ id: 1, name: "옥상 · 비 갠 저녁", tags: "rooftop, after rain, sunset, orange sky" }],
       globals: {
         ...globalDefaults,
         base: "anime coloring, clean lineart",
-        character1: "boy, short white hair, blue eyes, dark jacket",
-        character2: "boy, short black hair, green eyes, light jacket",
+        cast: [
+          { id: 1, name: "민우", kind: "character", look: "boy, short white hair, blue eyes, dark jacket" },
+          { id: 2, name: "하람", kind: "character", look: "boy, short black hair, green eyes, light jacket" },
+          { id: 3, name: "낡은 카메라", kind: "prop", look: "old silver digital camera" },
+        ],
       },
       planMinCuts: 4,
       planMaxCuts: 6,
@@ -344,6 +355,9 @@
       else el.value = value ?? "";
     });
     $("sfx-lang").value = state.settings.sfxLang;
+    $("scene-seed").checked = state.settings.sceneSeed;
+    $("use-coords").checked = state.settings.useCoords;
+    renderCast();
     $("smart-auto").checked = state.settings.smartPlace;
     $("font-dialogue").value = state.settings.fontDialogue;
     $("font-sfx").value = state.settings.fontSfx;
@@ -528,7 +542,11 @@
       const box = L.geometry(state.layouts[pi], state.settings).boxes[ci];
       [g.width, g.height] = L.resolution(box);
     }
-    return { globals: g, panel: p };
+    // A scene shares its seed, but only for a panel's first picture: drawing a panel again must give a new one.
+    const scene = state.scenes.find((v) => v.id === p.scene) || null,
+      body = { globals: g, panel: p, scene, coords: state.settings.useCoords };
+    if (g.seed === -1 && state.settings.sceneSeed && scene && !image) body.seed = scene.seed;
+    return body;
   }
   /* The reference picture is resized once per model family and reused for every panel. */
   async function referencePayload() {
@@ -567,8 +585,14 @@
       im = await bitmap(result.image);
     return safeImage({ ...result, width: im.width, height: im.height });
   }
+  /* The same text the app sends to NovelAI, split the way NovelAI's own screen has it. */
+  /* A fresh panel: the first two characters are in it, and it stays in the scene of the selected panel. */
+  function newPanel() {
+    return { ...emptyPanel(), actors: defaultActors(state.globals.cast), scene: state.pages[selected[0]]?.[selected[1]]?.scene || 0 };
+  }
   function promptParts() {
-    return composePrompts(state.globals, panel());
+    const c = B.composePrompt(generationBody());
+    return { base: c.scene, characters: c.characters, negative: c.negative };
   }
   function storyPreparationText() {
     const story = state.story.trim(),
@@ -576,8 +600,8 @@
     return `제작 설정: 정확히 ${state.planPages}페이지, 페이지당 ${state.planMinCuts}~${state.planMaxCuts}컷. 별도의 장면 목록을 끝없이 나열하지 마.\n\n너는 Manga Tag Studio에 넣을 만화 스토리를 정리하는 편집자야. 다음 자료를 바탕으로 원본 스토리의 사건·순서·감정·인물 정체성을 유지한 채, 만화 컷 분할 AI가 행동의 주체와 대상을 헷갈리지 않는 한국어 스토리로 다시 작성해 줘.
 
 규칙:
-1. Character 1과 Character 2는 아래 외형 설정과 원문에 근거해 각각 대응시키고 끝까지 동일 인물로 취급해. 이름 대응이 불확실하면 추측하지 말고 확인 필요로 표시해.
-2. 각 사건에서 누가 행동하고 누구에게 행동하며 누가 어떤 반응을 하는지 이름 또는 Character 번호로 명시해. 특히 잠든 인물·접근하는 인물·행동의 대상은 뒤바꾸지 마.
+1. 아래 등장인물 목록의 각 인물을 외형 설정과 원문에 근거해 대응시키고 끝까지 동일 인물로 취급해. 이름 대응이 불확실하면 추측하지 말고 확인 필요로 표시해.
+2. 각 사건에서 누가 행동하고 누구에게 행동하며 누가 어떤 반응을 하는지 이름으로 명시해. 특히 잠든 인물·접근하는 인물·행동의 대상은 뒤바꾸지 마.
 3. 원문에서 실제로 역할이나 행동이 바뀌는 경우는 그대로 반영해. 역할을 영구 잠금하지 마.
 4. 불명확한 대명사를 풀어 쓰고, 인물의 현재 상태·시선·자세·행동이 다음 장면으로 자연스럽게 이어지도록 정리해.
 5. 원문에 없는 행동·감정·의상·사건을 지어내지 마. 좌/우/중앙 화면 위치도 원문에서 필수일 때만 적어.
@@ -585,14 +609,13 @@
 7. 베이스 그림체 태그를 사건·캐릭터 행동으로 오인하지 마.
 
 출력 순서:
-A. 캐릭터 대응표(Character 1/2 이름 및 구별 요소, 불확실하면 확인 필요)
+A. 등장인물 대응표(이름 및 구별 요소, 불확실하면 확인 필요)
 B. 페이지 1부터 ${state.planPages}까지 페이지/컷별 행동 관계(행동 주체 → 행동 대상 → 반응, 다음 컷까지 유지할 상태). 각 페이지는 ${state.planMinCuts}~${state.planMaxCuts}컷만.
 C. [Manga Tag Studio에 붙여넣을 최종 스토리] - 페이지와 컷 번호를 포함한 완성된 한국어 스토리만 이 섹션에 작성
 D. 원문의 모호한 부분이 있으면 확인 질문. 없으면 '없음'.
 
-[캐릭터 고정 외형 - 인물 식별 참고]
-Character 1: ${g.character1.trim() || "(미설정: 원문만 참고하고 모르면 질문해)"}
-Character 2: ${g.character2.trim() || "(미설정: 원문만 참고하고 모르면 질문해)"}
+[등장인물 고정 외형 - 인물 식별 참고]
+${g.cast.map((c) => `${c.name}: ${c.look.trim() || "(외형 미설정: 원문만 참고하고 모르면 질문해)"}`).join("\n") || "(등장인물 미설정: 원문만 참고해)"}
 
 [원본 스토리]
 ${story}`;
@@ -608,10 +631,18 @@ ${story}`;
   }
   function renderPrompt() {
     const parts = promptParts();
-    for (const key of ["base", "character1", "character2", "negative"]) {
+    for (const key of ["base", "negative"]) {
       $("preview-" + key).textContent = parts[key] || "(비어 있음)";
       document.querySelector(`[data-copy-part="${key}"]`).disabled = !parts[key];
     }
+    $("preview-characters").innerHTML = parts.characters.length
+      ? parts.characters
+          .map(
+            (c, i) =>
+              `<div class="prompt-item"><div class="row between"><strong>Character ${i + 1} · ${esc(c.name)}</strong><button data-copy-character="${i}" class="btn small subtle" type="button">복사</button></div><pre class="prompt-preview" tabindex="0">${esc(c.caption)}</pre></div>`,
+          )
+          .join("")
+      : `<p class="hint">이 컷에는 따로 그릴 인물이 없어.</p>`;
     const g = generationBody().globals;
     $("resolution-label").textContent =
       `${g.width} × ${g.height} · ${state.autoRatio ? "컷 비율 자동" : "직접 설정"}`;
@@ -649,6 +680,8 @@ ${story}`;
       if (el.type === "checkbox") el.checked = value !== false;
       else el.value = value ?? "";
     });
+    renderActors();
+    renderScene();
     $("importance-value").textContent = `${p.importance} / 5`;
     $("panel-border").value = p.border ?? "";
     $("borderless").checked = p.border === 0;
@@ -669,6 +702,88 @@ ${story}`;
       $("seed-label").textContent = p.image.seed == null ? "직접 넣은 이미지" : `Seed ${p.image.seed}`;
     } else $("generated-image").removeAttribute("src");
     $("delete-panel").disabled = busy || (state.pages.length === 1 && page().length === 1);
+  }
+  /* ---- cast, actors and scenes ---- */
+  const CAST_COLORS = ["#b79cf5", "#24cfc2", "#f5a25d", "#f27ea9", "#8fd16a", "#6fb3f2", "#e6d15a", "#c48ad9", "#f08f7a", "#7fd6b3", "#a7b0c0", "#d9a86c"];
+  const castColor = (id) => CAST_COLORS[Math.max(0, state.globals.cast.findIndex((c) => c.id === id)) % CAST_COLORS.length];
+  function renderCast() {
+    const cast = state.globals.cast;
+    $("cast-count").textContent = `${cast.length}/${B.MAX_CAST}`;
+    $("cast-add").disabled = busy || cast.length >= B.MAX_CAST;
+    $("cast-list").innerHTML = cast.length
+      ? cast
+          .map(
+            (c) => `<div class="cast-item" data-cast="${c.id}">
+  <div class="cast-row"><span class="char-dot" style="background:${castColor(c.id)}"></span><input data-cast-field="name" value="${esc(c.name)}" maxlength="40" aria-label="등장인물 이름"><select data-cast-field="kind" aria-label="종류"><option value="character"${c.kind === "character" ? " selected" : ""}>인물·생물</option><option value="prop"${c.kind === "prop" ? " selected" : ""}>소품</option></select><button class="icon-btn delete" data-cast-remove type="button" title="삭제" aria-label="${esc(c.name)} 삭제">×</button></div>
+  <textarea data-cast-field="look" class="field" spellcheck="false" aria-label="${esc(c.name)} 생김새" placeholder="${c.kind === "prop" ? "old silver camera" : "생김새와 색: octopus monster, red skin, yellow eyes"}">${esc(c.look)}</textarea>
+</div>`,
+          )
+          .join("")
+      : `<p class="hint">등장인물이 없어. ‘＋ 등장인물 추가’로 넣거나 ‘✦ 소설에서 뽑기’를 눌러 줘. 비워 두면 컷 나누기 AI가 채워.</p>`;
+  }
+  function renderActors() {
+    const p = panel(),
+      cast = state.globals.cast;
+    $("actor-list").innerHTML = cast.length
+      ? cast
+          .map((c) => {
+            const a = p.actors.find((v) => v.id === c.id);
+            return `<div class="actor-item${a ? " on" : ""}" data-actor="${c.id}">
+  <label class="check"><input type="checkbox" data-actor-field="on"${a ? " checked" : ""}><span class="char-dot" style="background:${castColor(c.id)}"></span> <span>${esc(c.name)}${c.kind === "prop" ? ' <span class="muted">소품</span>' : ""}</span></label>${
+    a
+      ? `
+  <textarea data-actor-field="tags" class="field" spellcheck="false" aria-label="${esc(c.name)} 동작" placeholder="${c.kind === "prop" ? "이 컷에서의 모습 (비워도 돼)" : "자세·동작·표정 태그"}">${esc(a.tags)}</textarea>
+  <div class="grid2"><label>이어지는 상태<input data-actor-field="state" value="${esc(a.state)}" spellcheck="false" placeholder="open mouth, holding rod"></label>${
+    c.kind === "character"
+      ? `<label>서는 쪽<select data-actor-field="side">${[["auto", "자동"], ["left", "왼쪽"], ["center", "가운데"], ["right", "오른쪽"]].map(([v, t]) => `<option value="${v}"${a.side === v ? " selected" : ""}>${t}</option>`).join("")}</select></label>`
+      : ""
+  }</div>`
+      : ""
+  }
+</div>`;
+          })
+          .join("")
+      : `<p class="hint">이야기 화면의 ‘등장인물’에 먼저 추가해 줘.</p>`;
+  }
+  function renderScene() {
+    const p = panel(),
+      scene = state.scenes.find((v) => v.id === p.scene);
+    $("panel-scene").innerHTML =
+      `<option value="0">장면 없음</option>` +
+      state.scenes.map((v, i) => `<option value="${v.id}">${i + 1}. ${esc(v.name)}</option>`).join("") +
+      (state.scenes.length < B.MAX_SCENES ? `<option value="new">＋ 새 장면 만들기</option>` : "");
+    $("panel-scene").value = String(scene ? scene.id : 0);
+    $("scene-name-wrap").hidden = $("scene-tags-wrap").hidden = !scene;
+    if (scene) {
+      if ($("scene-name").value !== scene.name) $("scene-name").value = scene.name;
+      if ($("scene-tags").value !== scene.tags) $("scene-tags").value = scene.tags;
+    }
+  }
+  /* Every panel after the selected one, in reading order. */
+  function panelsAfter() {
+    const out = [];
+    state.pages.forEach((panels, pi) => panels.forEach((p, ci) => (pi > selected[0] || (pi === selected[0] && ci > selected[1])) && out.push(p)));
+    return out;
+  }
+  /* ---- how much Anlas is left (NovelAI's currency) ---- */
+  let anlas = null;
+  function showAnlas(text) {
+    document.querySelectorAll("[data-anlas]").forEach((el) => {
+      el.hidden = text == null;
+      el.textContent = text ?? "";
+    });
+  }
+  async function refreshAnlas() {
+    if (!B.keys.get("novelai")) return ((anlas = null), showAnlas(null));
+    try {
+      const r = await B.checkNovelAI();
+      anlas = r.anlas;
+      showAnlas(r.anlas == null ? "Anlas 확인 불가" : `Anlas ${r.anlas.toLocaleString()} 남음`);
+    } catch {
+      anlas = null;
+      showAnlas("Anlas 확인 실패 · 눌러서 다시");
+    }
+    return anlas;
   }
   /* The editor strip for the selected balloon / sound effect / sticker. */
   function renderTextBar() {
@@ -971,7 +1086,23 @@ ${story}`;
   }
   /* Replaces the pages with a freshly planned storyboard and lays every page out. */
   function applyPlan(result, doneMessage) {
-    const next = normalizeProject({ ...state, pages: result.pages, layouts: [] });
+    // The planner may add cast members; entries that were already there keep their id, name and look.
+    // An entry it re-listed under a new number is matched by name.
+    const before = state.globals.cast,
+      cast = result.cast ? B.mergeCast(before, result.cast) : before,
+      ids = new Map();
+    for (const c of result.cast || []) ids.set(c.id, (cast.find((m) => m.id === c.id) || cast.find((m) => m.name === c.name))?.id || 0);
+    const mapId = (id) => (result.cast ? ids.get(id) || 0 : id);
+    const pages = result.pages.map((pg) => ({
+      panels: pg.panels.map((p) => ({
+        ...p,
+        actors: (p.actors || []).map((a) => ({ ...a, id: mapId(a.id) })).filter((a) => a.id),
+        lines: (p.lines || []).map((l) => ({ ...l, speaker: mapId(l.speaker) })),
+      })),
+    }));
+    const next = normalizeProject({ ...state, globals: { ...state.globals, cast }, scenes: result.scenes || [], pages, layouts: [] });
+    const added = cast.length - before.length;
+    if (added > 0) doneMessage += ` 등장인물 ${added}개를 목록에 더했어. 이야기 화면에서 생김새를 확인해 줘.`;
     layoutAll(next);
     placePending(next);
     remember();
@@ -1045,7 +1176,7 @@ ${story}`;
         Array.from({ length: count }, () => {
           const start = Math.floor((cursor * beats.length) / total),
             end = Math.floor((++cursor * beats.length) / total);
-          const p = { ...emptyPanel(), summary: beats.slice(start, end).join(" ") };
+          const p = { ...newPanel(), summary: beats.slice(start, end).join(" ") };
           return { ...p, ...L.infer(p) };
         }),
       );
@@ -1201,6 +1332,7 @@ ${story}`;
       toast(e.message, true);
     } finally {
       setBusy(false);
+      refreshAnlas();
     }
   }
   /* Draws every panel that has no picture yet, one after another. */
@@ -1226,6 +1358,7 @@ ${story}`;
     };
     let done = 0,
       failure = null;
+    const anlasBefore = await refreshAnlas();
     remember();
     setPane("page");
     setBusy(true, `그리는 중 0/${targets.length}`);
@@ -1251,6 +1384,7 @@ ${story}`;
           }
         }
         done++;
+        if (done % 3 === 0) refreshAnlas();
         renderTabs();
         renderCanvas();
         persist();
@@ -1265,7 +1399,9 @@ ${story}`;
       if (!done) undoStack.pop();
       setBusy(false);
       refresh();
-      const summary = `${done}/${targets.length}컷을 그렸어.`;
+      const anlasAfter = await refreshAnlas(),
+        spent = anlasBefore != null && anlasAfter != null ? anlasBefore - anlasAfter : null,
+        summary = `${done}/${targets.length}컷을 그렸어.${spent == null ? "" : spent > 0 ? ` Anlas ${spent.toLocaleString()} 사용, ${anlasAfter.toLocaleString()} 남음.` : ` Anlas는 안 들었어 (${anlasAfter.toLocaleString()} 남음).`}`;
       $("batch-status").textContent = failure
         ? `${summary} 멈춘 이유: ${failure.message}`
         : stopped
@@ -1481,6 +1617,181 @@ ${story}`;
       renderCanvas();
       renderTextBar();
     };
+    // ---- cast: who and what appears, each with a fixed look ----
+    const castOf = (el) => state.globals.cast.find((c) => c.id === Number(el.closest("[data-cast]")?.dataset.cast));
+    $("cast-list").addEventListener("focusin", () => busy || remember());
+    $("cast-list").addEventListener("input", (e) => {
+      const c = castOf(e.target),
+        field = e.target.dataset.castField;
+      if (!c || !field) return;
+      c[field] = field === "kind" ? (e.target.value === "prop" ? "prop" : "character") : e.target.value.slice(0, field === "name" ? 40 : 2000);
+      if (field !== "look") renderActors();
+      changed();
+    });
+    $("cast-list").addEventListener("click", (e) => {
+      const c = e.target.closest("[data-cast-remove]") && castOf(e.target);
+      if (!c || busy) return;
+      const used = state.pages.flat().filter((p) => p.actors.some((a) => a.id === c.id)).length;
+      if (used && !confirm(`‘${c.name}’은(는) ${used}개 컷에 나와. 목록에서 지우면 그 컷들에서도 빠져. 지울까?`)) return;
+      remember();
+      state.globals.cast = state.globals.cast.filter((m) => m.id !== c.id);
+      for (const p of state.pages.flat()) {
+        p.actors = p.actors.filter((a) => a.id !== c.id);
+        for (const t of p.texts) if (t.speaker === c.id) t.speaker = 0;
+      }
+      renderCast();
+      renderActors();
+      changed();
+    });
+    $("cast-add").onclick = () => {
+      const cast = state.globals.cast;
+      if (busy || cast.length >= B.MAX_CAST) return;
+      remember();
+      const id = Math.max(0, ...cast.map((c) => c.id)) + 1;
+      cast.push({ id, name: `등장인물 ${cast.length + 1}`, kind: "character", look: "" });
+      renderCast();
+      renderActors();
+      changed();
+      const input = $("cast-list").querySelector(`[data-cast="${id}"] [data-cast-field="name"]`);
+      if (!window.matchMedia?.("(pointer: coarse)").matches) (input.focus(), input.select());
+    };
+    $("cast-extract").onclick = async () => {
+      if (busy) return;
+      if (!state.story.trim()) return toast("먼저 스토리를 입력해 줘.", true);
+      if (!B.keys.get("gemini")) return openKeys("소설에서 등장인물을 뽑으려면 Gemini 키가 필요해. 키가 없으면 ‘＋ 등장인물 추가’로 직접 넣어 줘.");
+      setBusy(true, "Gemini가 소설에서 등장인물을 찾는 중…");
+      try {
+        const before = state.globals.cast.length,
+          r = await B.castWithGemini({ story: state.story, globals: state.globals });
+        remember();
+        state.globals.cast = r.cast;
+        renderCast();
+        renderActors();
+        changed();
+        toast(r.cast.length > before ? `등장인물 ${r.cast.length - before}개를 더했어. 생김새와 색을 확인하고 고쳐 줘.` : "새로 더할 등장인물이 없었어. 비어 있던 생김새만 채웠어.");
+      } catch (e) {
+        toast(e.message, true);
+      } finally {
+        setBusy(false);
+      }
+    };
+    // ---- actors of the selected panel ----
+    const actorOf = (el) => Number(el.closest("[data-actor]")?.dataset.actor);
+    $("actor-list").addEventListener("focusin", () => busy || remember());
+    $("actor-list").addEventListener("change", (e) => {
+      if (e.target.dataset.actorField !== "on") return;
+      const id = actorOf(e.target),
+        p = panel(),
+        order = state.globals.cast.map((c) => c.id);
+      if (e.target.checked) {
+        // Carry the state over from the nearest earlier panel where this cast member appears.
+        let state0 = "";
+        outer: for (let pi = selected[0]; pi >= 0; pi--)
+          for (let ci = pi === selected[0] ? selected[1] - 1 : state.pages[pi].length - 1; ci >= 0; ci--) {
+            const earlier = state.pages[pi][ci].actors.find((a) => a.id === id);
+            if (earlier) {
+              state0 = earlier.state;
+              break outer;
+            }
+          }
+        p.actors.push({ id, tags: "", state: state0, side: "auto" });
+        p.actors.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+      } else p.actors = p.actors.filter((a) => a.id !== id);
+      renderActors();
+      changed();
+    });
+    $("actor-list").addEventListener("input", (e) => {
+      const field = e.target.dataset.actorField,
+        a = panel().actors.find((v) => v.id === actorOf(e.target));
+      if (!a || !field || field === "on") return;
+      a[field] = field === "side" ? (B.SIDES.includes(e.target.value) ? e.target.value : "auto") : e.target.value.slice(0, field === "state" ? 500 : 2000);
+      changed();
+    });
+    // ---- scenes: shared background tags and seed ----
+    for (const id of ["scene-name", "scene-tags"]) $(id).addEventListener("focus", () => busy || remember());
+    $("panel-scene").onchange = () => {
+      if (busy) return renderScene();
+      remember();
+      const value = $("panel-scene").value;
+      if (value === "new") {
+        const id = Math.max(0, ...state.scenes.map((v) => v.id)) + 1;
+        state.scenes.push({ id, name: `장면 ${state.scenes.length + 1}`, tags: "", seed: randomSeed() });
+        panel().scene = id;
+      } else panel().scene = Number(value) || 0;
+      renderScene();
+      changed();
+      if (value === "new" && !window.matchMedia?.("(pointer: coarse)").matches) ($("scene-name").focus(), $("scene-name").select());
+    };
+    $("scene-name").oninput = () => {
+      const scene = state.scenes.find((v) => v.id === panel().scene);
+      if (!scene) return;
+      scene.name = $("scene-name").value.slice(0, 40);
+      const option = $("panel-scene").selectedOptions[0];
+      if (option) option.textContent = `${state.scenes.indexOf(scene) + 1}. ${scene.name}`;
+      persist();
+    };
+    $("scene-tags").oninput = () => {
+      const scene = state.scenes.find((v) => v.id === panel().scene);
+      if (!scene) return;
+      scene.tags = $("scene-tags").value.slice(0, 1000);
+      changed();
+    };
+    $("scene-follow").onclick = () => {
+      const later = panelsAfter();
+      if (busy || !later.length) return toast("뒤에 컷이 없어.");
+      // The run of panels right after this one that still share a scene with each other.
+      const old = later[0].scene,
+        run = later.slice(0, later.findIndex((p) => p.scene !== old) < 0 ? later.length : later.findIndex((p) => p.scene !== old));
+      if (old === panel().scene) return toast("바로 뒤 컷들은 이미 같은 장면이야.");
+      remember();
+      for (const p of run) p.scene = panel().scene;
+      changed();
+      toast(`뒤따르는 ${run.length}컷을 같은 장면으로 맞췄어.`);
+    };
+    $("state-follow").onclick = () => {
+      const mine = panel().actors.filter((a) => a.state.trim());
+      if (busy || !mine.length) return toast("이 컷에 ‘이어지는 상태’를 적은 등장인물이 없어.");
+      const later = panelsAfter(),
+        end = later.findIndex((p) => p.scene !== panel().scene),
+        run = end < 0 ? later : later.slice(0, end);
+      remember();
+      let touched = 0;
+      for (const p of run) {
+        let hit = false;
+        for (const a of mine) {
+          const there = p.actors.find((v) => v.id === a.id);
+          if (!there) continue;
+          const have = there.state.split(",").map((t) => t.trim().toLowerCase()),
+            extra = a.state.split(",").map((t) => t.trim()).filter((t) => t && !have.includes(t.toLowerCase()));
+          if (extra.length) ((there.state = [there.state.trim(), ...extra].filter(Boolean).join(", ")), (hit = true));
+        }
+        if (hit) touched++;
+      }
+      if (!touched) undoStack.pop();
+      changed();
+      toast(touched ? `같은 장면의 뒤 컷 ${touched}개에 상태를 이어 붙였어. 상태가 끝나는 컷에서는 지워 줘.` : "같은 장면의 뒤 컷에는 이미 다 들어가 있어.");
+    };
+    for (const [id, key] of [
+      ["scene-seed", "sceneSeed"],
+      ["use-coords", "useCoords"],
+    ])
+      $(id).onchange = () => {
+        state.settings[key] = $(id).checked;
+        changed();
+      };
+    $("preview-characters").addEventListener("click", (e) => {
+      const button = e.target.closest("[data-copy-character]");
+      if (!button) return;
+      const c = promptParts().characters[Number(button.dataset.copyCharacter)];
+      if (c) copyText(c.caption, `${c.name} 프롬프트를 복사했어.`);
+    });
+    document.querySelectorAll("[data-anlas]").forEach(
+      (el) =>
+        (el.onclick = async () => {
+          showAnlas("Anlas 확인 중…");
+          await refreshAnlas();
+        }),
+    );
     // ---- lettering: balloons, sound effects, stickers ----
     for (const [id, presets] of [
       ["font-dialogue", T.DIALOGUE_FONTS],
@@ -1707,7 +2018,7 @@ ${story}`;
       if (busy) return;
       if (state.pages.length >= 20) return toast("최대 20페이지까지 편집할 수 있어.", true);
       remember();
-      state.pages.push([emptyPanel()]);
+      state.pages.push([newPanel()]);
       state.layouts.push(null);
       state.layouts[state.pages.length - 1] = doujinFor(state.pages.length - 1);
       selected = [state.pages.length - 1, 0];
@@ -1723,7 +2034,7 @@ ${story}`;
           undoStack.pop();
           return toast("최대 20페이지·페이지당 8컷까지 지원해.", true);
         }
-        state.pages.push([emptyPanel()]);
+        state.pages.push([newPanel()]);
         state.layouts.push(null);
         state.layouts[state.pages.length - 1] = doujinFor(state.pages.length - 1);
         selected = [state.pages.length - 1, 0];
@@ -1731,7 +2042,7 @@ ${story}`;
         const free = layout().mode === "free",
           auto = isAutoLayout(layout()),
           variant = layout().variant || 0;
-        page().push(emptyPanel());
+        page().push(newPanel());
         if (auto) state.layouts[selected[0]] = doujinFor(selected[0], variant);
         else if (free) {
           const available = L.addFreeRect(layout());
@@ -2251,6 +2562,7 @@ ${story}`;
       e.preventDefault();
       try {
         saveKeys();
+        refreshAnlas();
         $("keys-dialog").close();
         toast($("remember-keys").checked ? "키를 이 기기에 저장했어." : "키를 이번 방문 동안만 기억할게.");
       } catch (err) {
@@ -2262,6 +2574,7 @@ ${story}`;
       B.keys.clear();
       clearInputs();
       status();
+      refreshAnlas();
       $("diagnose-log").replaceChildren();
       toast("이 기기에서 키를 지웠어.");
     };
@@ -2281,6 +2594,8 @@ ${story}`;
         const line = logLine(log, "NovelAI: 토큰 확인 중…");
         try {
           const r = await B.checkNovelAI();
+          anlas = r.anlas;
+          showAnlas(r.anlas == null ? "Anlas 확인 불가" : `Anlas ${r.anlas.toLocaleString()} 남음`);
           line.textContent = `NovelAI: 토큰 확인됨${r.tier ? ` · 구독 ${r.tier}` : ""}${r.anlas != null ? ` · Anlas ${r.anlas.toLocaleString()}` : ""}${r.active ? "" : " · 구독이 활성 상태가 아니야"}`;
           line.className = r.active ? "good" : "warn";
         } catch (err) {
@@ -2322,7 +2637,8 @@ ${story}`;
         const p = body.panel,
           g = body.globals;
         // An empty project still needs something to draw.
-        if (![g.base, g.character1, g.character2, p.character1, p.character2, p.setting, p.common, p.camera].some((v) => String(v || "").trim()))
+        const draft = B.composePrompt(body);
+        if (!draft.scene.trim() && !draft.characters.length)
           g.base = "ocean, blue sky, landscape";
         body.reference = await referencePayload();
         const result = await B.generateImage(body);
@@ -2451,6 +2767,7 @@ ${story}`;
     bind();
     refresh();
     status();
+    refreshAnlas();
     // Returning users land on the page they were working on; newcomers start at the story.
     setPane(restored ? "page" : "story");
     window.addEventListener("resize", () => !drag && renderCanvas());

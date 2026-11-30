@@ -40,26 +40,41 @@ BEATS = ["establish", "dialogue", "reaction", "action", "pause", "reveal"]
 
 
 def fake_plan(pages=2, cuts=5):
+    """What a well-behaved planner returns: the given cast kept, one new member (id 7), one scene per page."""
     out = []
     for p in range(pages):
         panels = []
         for c in range(cuts):
+            actors = [{"id": 1, "tags": "standing, smile", "state": "open mouth" if c >= 2 else "", "side": "left"}]
+            if c % 2:
+                actors.append({"id": 7, "tags": "looming", "state": "", "side": "right"})
             panels.append({
-                "summary": f"{p + 1}페이지 {c + 1}번째 장면",
-                "lines": [{"speaker": 1, "text": "이제 막 온 거잖아!", "tone": "speech"}, {"speaker": 2, "text": "저기, 이제 돌아가자~", "tone": "speech"}] if c % 2 else [],
+                "summary": f"{p + 1}페이지 {c + 1}번째 장면", "scene": p + 1, "actors": actors,
+                "lines": [{"speaker": 1, "text": "이제 막 온 거잖아!", "tone": "speech"}, {"speaker": 7, "text": "저기, 이제 돌아가자~", "tone": "speech"}] if c % 2 else [],
                 "sfx": ["ざっ"] if c % 2 else (["움찔"] if c == 2 else []),
-                "character1": "standing, smile", "character2": "", "present1": True, "present2": False,
                 "interaction": "", "camera": "close-up" if c % 2 else "wide shot", "composition": "", "mood": "calm",
-                "setting": "beach, ocean", "common": "", "importance": 5 if c == cuts - 1 else 1 + (c % 3),
+                "setting": "at the shore" if c == 0 else "", "common": "", "importance": 5 if c == cuts - 1 else 1 + (c % 3),
                 "beat": BEATS[(p + c) % 6], "aspect": ["wide", "square", "tall"][c % 3], "reason": "흐름", "blocking": "",
             })
         out.append({"panels": panels})
-    return {"pages": out}
+    return {
+        "cast": [{"id": 1, "name": "다른 이름", "kind": "character", "look": "should be ignored"}, {"id": 7, "name": "문어 괴물", "kind": "character", "look": "octopus monster, red skin"}],
+        "scenes": [{"id": n + 1, "name": f"장면 {n + 1}", "tags": "beach, ocean"} for n in range(pages)],
+        "pages": out,
+    }
+
+
+def legacy_plan(pages=2, cuts=5):
+    """The answer shape from before the cast existed: two fixed characters."""
+    return {"pages": [{"panels": [{
+        "summary": f"{p + 1}페이지 {c + 1}번째 장면", "dialogue": "안녕" if c % 2 else "", "character1": "standing, smile", "character2": "", "present1": True, "present2": False,
+        "camera": "wide shot", "setting": "beach, ocean", "importance": 2, "beat": "dialogue", "aspect": "square"} for c in range(cuts)]} for p in range(pages)]}
 
 
 class Mocks:
     def __init__(self):
         self.novelai, self.gemini, self.fail_next, self.fonts, self.placements, self.plan_answers = [], [], [], [], [], []
+        self.anlas, self.cast_requests = 10234, []
 
     def attach(self, context):
         context.route("https://generativelanguage.googleapis.com/**", self.on_gemini)
@@ -106,6 +121,9 @@ class Mocks:
             return route.fulfill(status=404, content_type="application/json", body=json.dumps({"error": {"message": "model not found"}}))
         if "inline_data" in (req.post_data or ""):
             text = json.dumps(self.placement(json.loads(req.post_data)))
+        elif "list its cast" in (req.post_data or ""):
+            self.cast_requests.append(req.post_data)
+            text = json.dumps({"cast": [{"id": 1, "name": "x", "kind": "character", "look": "ignored"}, {"id": 9, "name": "상어", "kind": "character", "look": "grey shark, white belly"}, {"id": 10, "name": "낚싯대", "kind": "prop", "look": "wooden fishing rod"}]})
         else:
             text = json.dumps({"ok": True}) if "Reply with the JSON" in (req.post_data or "") else json.dumps(self.plan_answers.pop(0) if self.plan_answers else fake_plan())
         body = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": text}]}}]}
@@ -120,7 +138,7 @@ class Mocks:
             return route.fulfill(status=401, headers=cors, content_type="application/json", body='{"statusCode":401,"message":"Unauthorized"}')
         if req.url.endswith("/user/subscription"):
             return route.fulfill(status=200, headers=cors, content_type="application/json",
-                                 body=json.dumps({"tier": 3, "active": True, "trainingStepsLeft": {"fixedTrainingStepsLeft": 10000, "purchasedTrainingSteps": 234}}))
+                                 body=json.dumps({"tier": 3, "active": True, "trainingStepsLeft": {"fixedTrainingStepsLeft": self.anlas - 234, "purchasedTrainingSteps": 234}}))
         body = json.loads(req.post_data)
         self.novelai.append(body)
         if self.fail_next:
@@ -129,6 +147,7 @@ class Mocks:
         params = body["parameters"]
         w, h = params["width"], params["height"]
         n = len(self.novelai)
+        self.anlas -= 4  # every picture costs a little in this pretend account
         image = Image.new("RGB", (w, h), ((n * 53) % 200 + 30, (n * 97) % 200 + 30, (n * 31) % 200 + 30))
         for x in range(0, w, 64):
             for y in range(0, h, 64):
@@ -141,6 +160,18 @@ class Mocks:
         with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("image_0." + fmt.lower(), raw.getvalue())
         route.fulfill(status=200, headers=cors, content_type="binary/octet-stream", body=packed.getvalue())
+
+
+def B_use_coords(page):
+    """What the app would send for the selected panel, read from its request preview."""
+    with page.expect_download() as info:
+        page.click("#preview-json")
+    return json.loads(pathlib.Path(info.value.path()).read_text(encoding="utf-8"))["parameters"]["use_coords"]
+
+
+def state_now(page):
+    settle(page)
+    return state(page)
 
 
 def state(page):
@@ -180,6 +211,34 @@ def check_lettering_after_quick_make(page, s, mocks):
     ok("lines" in plan and "sfx" in plan and "Japanese kana for physical sounds" in plan, "planning prompt asks for dialogue lines and mixed-language sound effects")
     ok(any("Jua" in u for u in mocks.fonts) and any("Gaegu" in u and "700" in u for u in mocks.fonts) and any("Yusei+Magic" in u for u in mocks.fonts),
        f"lettering fonts are requested once text exists: {mocks.fonts}")
+
+
+def check_consistency_after_quick_make(page, s, mocks):
+    cast = [(c["id"], c["name"], c["kind"], c["look"]) for c in s["globals"]["cast"]]
+    ok(cast == [(1, "민우", "character", "boy, short white hair, blue eyes, dark jacket"), (2, "하람", "character", "boy, short black hair, green eyes, light jacket"),
+                (3, "낡은 카메라", "prop", "old silver digital camera"), (7, "문어 괴물", "character", "octopus monster, red skin")],
+       f"the planner's new cast member is added; existing names and looks are untouched: {cast}")
+    seeds = [sc["seed"] for sc in s["scenes"]]
+    ok([sc["name"] for sc in s["scenes"]] == ["장면 1", "장면 2"] and all(isinstance(v, int) for v in seeds) and seeds[0] != seeds[1], f"each scene has its own seed: {s['scenes']}")
+    panel = s["pages"][0][3]
+    ok(panel["actors"] == [{"id": 1, "tags": "standing, smile", "state": "open mouth", "side": "left"}, {"id": 7, "tags": "looming", "state": "", "side": "right"}] and panel["scene"] == 1,
+       f"panels know their scene and who is in them: {panel['actors']}")
+    ok(s["pages"][0][1]["texts"][1]["speaker"] == 7, "balloons remember which cast member speaks")
+    sent = [b for b in mocks.novelai]
+    ok({b["parameters"]["seed"] for b in sent[:6]} == {seeds[0]} and {b["parameters"]["seed"] for b in sent[6:]} == {seeds[1]}, "every first drawing of a scene uses that scene's seed")
+    ok(all("beach, ocean" in b["input"] for b in sent) and "beach, ocean, at the shore" in sent[0]["input"], f"scene tags are in every panel of the scene: {sent[0]['input']}")
+    duo = next(b for b in sent if len(b["parameters"]["v4_prompt"]["caption"]["char_captions"]) == 2 and "open mouth" in json.dumps(b))["parameters"]
+    captions = [c["char_caption"] for c in duo["v4_prompt"]["caption"]["char_captions"]]
+    ok(captions == ["boy, short white hair, blue eyes, dark jacket, {{open mouth}}, standing, smile", "octopus monster, red skin, looming"], f"look + emphasised state + action for each character: {captions}")
+    ok(duo["use_coords"] is True and [c["centers"][0]["x"] for c in duo["v4_prompt"]["caption"]["char_captions"]] == [0.3, 0.7], "two characters keep their sides through NovelAI positions")
+    solo = sent[0]["parameters"]
+    ok(solo["use_coords"] is False and "{{" not in solo["v4_prompt"]["caption"]["char_captions"][0]["char_caption"], "a lone character without a state is sent plainly")
+    status = page.inner_text("#batch-status")
+    ok("Anlas 40 사용" in status and f"{mocks.anlas:,} 남음" in status, f"the batch reports what it cost: {status}")
+    page.wait_for_function(f"[...document.querySelectorAll('[data-anlas]')].every(e => e.textContent === 'Anlas {mocks.anlas:,} 남음')", timeout=10000)
+    ok(page.locator(".stage [data-anlas]").is_visible(), "remaining Anlas is shown next to the draw button")
+    plan = [g for g in mocks.gemini if g["body"] and "<story>" in g["body"]][-1]["body"]
+    ok('Existing cast: [{\\"id\\":1,\\"name\\":\\"민우\\"' in plan and "responseSchema" in plan, "the planning request carries the cast and the answer schema")
 
 
 def run_desktop(browser, url, mocks):
@@ -260,7 +319,7 @@ def run_desktop(browser, url, mocks):
     ok(len([g for g in mocks.gemini if g["body"] and "<story>" in g["body"]]) - plan_calls == 2, "the empty answer was retried once")
     settle(page)
     ok(json.dumps(state(page)["pages"]) == before_pages, "the current pages are kept")
-    mocks.plan_answers[:] = [{"pages": [{"panels": []}, {"panels": fake_plan(1, 4)["pages"][0]["panels"]}]}]
+    mocks.plan_answers[:] = [{"pages": [{"panels": []}, {"panels": legacy_plan(1, 4)["pages"][0]["panels"]}]}]
     page.click("#ai-plan")
     page.wait_for_function("document.querySelector('#toast').textContent.includes('비어 있어서 뺐어')", timeout=20000)
     settle(page)
@@ -283,6 +342,7 @@ def run_desktop(browser, url, mocks):
     ok(all(l["mode"] == "free" and l.get("sig") for l in s["layouts"]), "every page got a doujin layout")
     ok(s["layouts"][0]["sig"] != s["layouts"][1]["sig"], "neighbouring pages are laid out differently")
     check_lettering_after_quick_make(page, s, mocks)
+    check_consistency_after_quick_make(page, s, mocks)
     ok(len(mocks.novelai) == 11, f"10 pictures + 1 retry after the simulated 429 ({len(mocks.novelai)})")
     body = mocks.novelai[-1]
     params = body["parameters"]
@@ -333,6 +393,83 @@ def run_desktop(browser, url, mocks):
     sent = Image.open(io.BytesIO(__import__("base64").b64decode(params["director_reference_images"][0])))
     ok(max(sent.size) == 1536 and sent.size == (1024, 1536), f"reference is scaled down before sending: {sent.size}")
     page.click("#ref-remove")
+
+    # --- cast: add, edit, use in a panel with a continuing state and a side, extract from the story, remove
+    page.click("#page-tabs [data-page='0']")
+    page.click("#page-svg .panel-group[data-cut='0']")
+    ok(page.locator("#cast-list .cast-item").count() == 4 and page.inner_text("#cast-count") == "4/12", "the cast list shows every member")
+    page.click("#cast-add")
+    fresh = page.locator("#cast-list .cast-item").last
+    fresh.locator("[data-cast-field='name']").fill("상어")
+    fresh.locator("[data-cast-field='look']").fill("grey shark, white belly")
+    ok(page.locator("#actor-list .actor-item").count() == 5 and "상어" in page.inner_text("#actor-list"), "a new cast member can be put into panels at once")
+    page.locator("#actor-list .actor-item").last.locator("[data-actor-field='on']").check()
+    shark = page.locator("#actor-list .actor-item").last
+    shark.locator("[data-actor-field='tags']").fill("jumping")
+    shark.locator("[data-actor-field='state']").fill("open mouth")
+    shark.locator("[data-actor-field='side']").select_option("right")
+    settle(page)
+    st = state(page)
+    shark_id = st["globals"]["cast"][-1]["id"]
+    ok(shark_id == 8 and st["pages"][0][0]["actors"] == [{"id": 1, "tags": "standing, smile", "state": "", "side": "left"}, {"id": 8, "tags": "jumping", "state": "open mouth", "side": "right"}],
+       f"the panel stores who is in it, in cast order: {st['pages'][0][0]['actors']}")
+    ok("grey shark, white belly, {{open mouth}}, jumping" in page.locator("#preview-characters").text_content() and "상어" in page.locator("#preview-characters").text_content(), "the copy-paste prompts list every character of the panel")
+    scene_seed = st["scenes"][0]["seed"]
+    mocks.novelai.clear()
+    page.click("#generate")
+    page.wait_for_function("document.querySelector('#generate-status').textContent.includes('완료')", timeout=30000)
+    sent = mocks.novelai[-1]["parameters"]
+    ok([c["char_caption"] for c in sent["v4_prompt"]["caption"]["char_captions"]][-1] == "grey shark, white belly, {{open mouth}}, jumping" and sent["use_coords"] is True
+       and [c["centers"][0]["x"] for c in sent["v4_prompt"]["caption"]["char_captions"]] == [0.3, 0.7], "the edited cast, state and side reach NovelAI")
+    ok(sent["seed"] != scene_seed, "drawing a panel again uses a new seed, so it gives a different picture")
+    page.wait_for_function(f"document.querySelector('.inspector [data-anlas]').textContent === 'Anlas {mocks.anlas:,} 남음'", timeout=10000)
+    page.click("#page-svg .panel-group[data-cut='1']")
+    page.locator("#actor-list .actor-item").last.locator("[data-actor-field='on']").check()
+    ok(page.locator("#actor-list .actor-item").last.locator("[data-actor-field='state']").input_value() == "open mouth", "a cast member joining a later panel brings the state from the panel before")
+    page.locator("#actor-list .actor-item").last.locator("[data-actor-field='on']").uncheck()
+    ok(page.locator("#actor-list .actor-item").last.locator("[data-actor-field='tags']").count() == 0, "unchecking takes the cast member out of the panel")
+
+    # --- scenes: shared background tags, a new scene, and carrying scene and state forward
+    page.click("#page-svg .panel-group[data-cut='0']")
+    ok(page.input_value("#panel-scene") == "1" and page.input_value("#scene-name") == "장면 1" and page.input_value("#scene-tags") == "beach, ocean", "the panel shows its scene")
+    page.select_option("#panel-scene", "new")
+    page.fill("#scene-name", "부두")
+    page.fill("#scene-tags", "pier, fog")
+    ok("pier, fog, at the shore" in page.locator("#preview-base").text_content() and "beach, ocean" not in page.locator("#preview-base").text_content(), "a new scene replaces the old scene's tags in the prompt")
+    page.click("#scene-follow")
+    page.locator("#actor-list .actor-item").first.locator("[data-actor-field='state']").fill("holding rod")
+    page.click("#state-follow")
+    settle(page)
+    st = state(page)
+    ok([p["scene"] for p in st["pages"][0]] == [3] * 5 and [p["scene"] for p in st["pages"][1]] == [2] * 5 and st["scenes"][2]["name"] == "부두", "the following panels of the old scene move to the new one; the next scene is left alone")
+    states = [next(a["state"] for a in p["actors"] if a["id"] == 1) for p in st["pages"][0]]
+    ok(states == ["holding rod", "holding rod", "open mouth, holding rod", "open mouth, holding rod", "open mouth, holding rod"] and all(a["state"] == "" for a in st["pages"][1][0]["actors"]),
+       f"a state is carried to the later panels of the scene without duplicates: {states}")
+    page.click("#add-panel")
+    settle(page)
+    added = state(page)["pages"][0][-1]
+    ok([a["id"] for a in added["actors"]] == [1, 2] and added["scene"] == 3, "a new panel starts with the first two characters and stays in the current scene")
+    page.click("#undo")
+
+    if not page.locator("#use-coords").is_visible():
+        page.locator("details:has(#model) > summary").click()
+    page.uncheck("#use-coords")
+    page.click("#page-svg .panel-group[data-cut='0']")
+    ok(B_use_coords(page) is False, "fixed sides can be switched off")
+    page.check("#use-coords")
+    ok(B_use_coords(page) is True, "and on again")
+
+    page.click("#cast-extract")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('등장인물 1개를 더했어')", timeout=20000)
+    names = [c["name"] for c in state_now(page)["globals"]["cast"]]
+    ok(names == ["민우", "하람", "낡은 카메라", "문어 괴물", "상어", "낚싯대"] and "Existing cast" in mocks.cast_requests[-1] and "상어" in mocks.cast_requests[-1],
+       f"cast from the story: new members are added, a repeated name is not doubled: {names}")
+    page.locator("#cast-list .cast-item", has=page.locator("[data-cast-field='name'][value='낡은 카메라']")).locator("[data-cast-remove]").click()
+    page.locator("#cast-list .cast-item").nth(3).locator("[data-cast-remove]").click()  # 상어: used in a panel, asks first (auto-accepted)
+    settle(page)
+    st = state(page)
+    ok([c["name"] for c in st["globals"]["cast"]] == ["민우", "하람", "문어 괴물", "낚싯대"] and all(a["id"] != shark_id for p in st["pages"] for c in p for a in c["actors"])
+       and page.locator("#actor-list .actor-item").count() == 4, "removing a cast member also takes it out of every panel")
 
     # --- lettering mode: add, type, drag, resize, aim the tail, stickers, delete
     page.click("#page-tabs [data-page='0']")
@@ -496,7 +633,7 @@ def run_desktop(browser, url, mocks):
     page.click("#copy-chat-prompt")
     prompt = page.input_value("#chat-prompt-text")
     ok("바닷가에 사는" in prompt and '"pages"' in prompt and "exactly 2 page" in prompt, "chat prompt carries the story, counts and the answer format")
-    page.fill("#plan-paste", "물론이죠!\n```json\n" + json.dumps(fake_plan(3, 4), ensure_ascii=False) + "\n```\n도움이 되었길 바라요.")
+    page.fill("#plan-paste", "물론이죠!\n```json\n" + json.dumps(legacy_plan(3, 4), ensure_ascii=False) + "\n```\n도움이 되었길 바라요.")
     page.click("#apply-pasted-plan")
     settle(page)
     s = state(page)

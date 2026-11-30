@@ -23,8 +23,9 @@ for (const text of ["가", "가나다라마바사", "오늘은 정말로 날씨�
 const speech = T.newItem("speech", "이제 막 온 거잖아!");
 eq([speech.kind, speech.tail, speech.placed, speech.manual, speech.size, speech.text.includes("\n")], ["speech", true, false, false, 24, true], "new balloon defaults");
 ok(T.newItem("sfx", "ざっ").text === "ざっ" && !T.newItem("sfx", "ざっ").tail && T.newItem("narration", "그날 밤").tail === false, "sfx and narration have no tail");
-const dirty = T.normalizeItems([{ kind: "nope", text: 5, x: 99, size: -3, rot: 999, tone: "pink", tailAngle: "x", link: true, vertical: true, speaker: 9, id: "<bad id>" }, { id: "same" }, { id: "same" }, null]);
+const dirty = T.normalizeItems([{ kind: "nope", text: 5, x: 99, size: -3, rot: 999, tone: "pink", tailAngle: "x", link: true, vertical: true, speaker: -9, id: "<bad id>" }, { id: "same" }, { id: "same" }, null]);
 eq([dirty[0].kind, dirty[0].text, dirty[0].x, dirty[0].size, dirty[0].rot, dirty[0].tone, dirty[0].vertical, dirty[0].speaker], ["speech", "5", 2, 8, 180, "dark", false, 0], "bad values are repaired");
+eq([T.normalizeItem({ speaker: 7 }).speaker, T.normalizeItem({ speaker: "x" }).speaker, T.fromPlan([{ speaker: 12, text: "셋째" }], [])[0].speaker], [7, 0, 12], "speaker is a cast id of any size");
 ok(/^[\w-]+$/.test(dirty[0].id) && new Set(dirty.map((i) => i.id)).size === 4, "ids are safe and unique");
 ok(T.normalizeItems(Array.from({ length: 40 }, () => ({}))).length === 24 && T.normalizeItems("x").length === 0, "at most 24 items per panel");
 eq(T.normalizeItem({ kind: "symbol", symbol: "boom" }).symbol, "shake", "unknown sticker falls back");
