@@ -216,8 +216,49 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
     ok(words.test(e.message) && e.status === status && e.retryable === retryable, `HTTP ${status} is explained`);
     ok(!e.message.includes("pst-secret-123") && e.message.includes("[키 숨김]"), "tokens never appear in error messages");
   }
-  script = [new TypeError("Failed to fetch")];
-  ok(/연결하지 못했어/.test((await B.generateImage({ globals, panel }).catch((x) => x)).message), "network failure is explained");
+  // A network failure is tried once more; a second one is explained.
+  const netEvents = [];
+  B.configure({ retryPause: 0, onNetwork: (e) => netEvents.push(e) });
+  script = [new TypeError("Failed to fetch"), new TypeError("Failed to fetch")];
+  calls.length = 0;
+  ok(/연결하지 못했어/.test((await B.generateImage({ globals, panel }).catch((x) => x)).message) && calls.length === 2, "network failure is tried again once, then explained");
+  script = [new TypeError("Failed to fetch"), response(200, zipOf("image_0.png", PNG), "binary/octet-stream")];
+  calls.length = 0; netEvents.length = 0;
+  r = await B.generateImage({ globals, panel });
+  ok(r.seed === 42 && calls.length === 2 && calls[1].options.body === calls[0].options.body, "a brief drop is retried with the same request");
+  eq(netEvents.map((e) => [e.provider, e.state, e.away]), [["NovelAI", "waiting", false], ["NovelAI", "retrying", false]], "and the screen is told");
+  // A phone that leaves the page cuts the request: it waits until the page is back on screen, then sends it again.
+  const page = (() => {
+    const listeners = new Set();
+    return { visibilityState: "visible", addEventListener: (type, fn) => type === "visibilitychange" && listeners.add(fn),
+      removeEventListener: (type, fn) => listeners.delete(fn), show(v) { this.visibilityState = v; for (const fn of [...listeners]) fn(); }, size: () => listeners.size };
+  })();
+  globalThis.document = page;
+  let cut;
+  B.configure({ fetch: async (url, options) => { calls.push({ url, options }); if (calls.length === 1) return new Promise((_, reject) => (cut = reject)); const next = script.shift(); if (next instanceof Error) throw next; return next; } });
+  script = [response(200, zipOf("image_0.png", PNG), "binary/octet-stream")];
+  calls.length = 0; netEvents.length = 0;
+  const pending = B.generateImage({ globals, panel });
+  await new Promise((done) => setTimeout(done, 5));
+  page.show("hidden"); // to the music app
+  cut(new TypeError("Load failed"));
+  await new Promise((done) => setTimeout(done, 20));
+  ok(calls.length === 1 && netEvents.length === 1 && netEvents[0].away === true, "while the page is away nothing is sent again");
+  page.show("visible");
+  r = await pending;
+  ok(r.seed === 42 && calls.length === 2 && netEvents.map((e) => e.state).join() === "waiting,retrying", "back on screen, the cut request is sent again and its picture arrives");
+  ok(page.size() === 0, "no listeners are left behind");
+  calls.length = 0; netEvents.length = 0;
+  B.configure({ fetch: async (url, options) => { calls.push({ url, options }); return new Promise((_, reject) => (cut = reject)); } });
+  const cutTwice = B.generateImage({ globals, panel }).catch((x) => x);
+  for (let i = 0; i < 2; i++) {
+    for (let wait = 0; calls.length < i + 1 && wait < 200; wait++) await new Promise((done) => setTimeout(done, 5));
+    page.show("hidden"); cut(new TypeError("Load failed")); await new Promise((done) => setTimeout(done, 5)); page.show("visible");
+  }
+  const e2 = await cutTwice;
+  ok(/요청이 끊겼어/.test(e2.message) && e2.cut === true && calls.length === 2, `cut twice, it asks to press again with the screen on: ${e2.message}`);
+  delete globalThis.document;
+  B.configure({ fetch: async (url, options) => { calls.push({ url, options }); const next = script.shift(); if (next instanceof Error) throw next; return next; }, onNetwork: null });
 
   // ---- account check + Gemini planning with automatic model choice
   script = [response(200, { tier: 3, active: true, trainingStepsLeft: { fixedTrainingStepsLeft: 9000, purchasedTrainingSteps: 50 } })];

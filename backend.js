@@ -66,6 +66,8 @@
   };
 
   let fetchImpl = (...args) => root.fetch(...args);
+  let retryPause = 1500,
+    netListener = null;
   let payloadVariant = "modern";
   let storage = null;
   let memory = {};
@@ -76,6 +78,8 @@
   }
   function configure(options = {}) {
     if (options.fetch) fetchImpl = options.fetch;
+    if ("retryPause" in options) retryPause = Math.max(0, Number(options.retryPause) || 0);
+    if ("onNetwork" in options) netListener = typeof options.onNetwork === "function" ? options.onNetwork : null;
     if (Array.isArray(options.glmTokens)) glmTokens = options.glmTokens;
     if ("storage" in options) storage = options.storage;
     if (options.reset) {
@@ -190,20 +194,77 @@
       Object.assign(this, { status: 0, retryable: false, provider: "" }, extra);
     }
   }
-  async function request(url, options = {}, timeoutMs = 180000, provider = "") {
-    const controller = new AbortController(),
-      timer = setTimeout(() => controller.abort(), timeoutMs);
+  /* A phone stops a tab that leaves the screen and drops its connections; a switch between Wi-Fi and mobile
+     data drops them too. A request cut that way is sent once more as soon as the page is back on screen and
+     online (within an hour), instead of failing. The answer is read whole inside the attempt, so a cut while
+     it downloads counts too. */
+  const pageAway = () => root.document?.visibilityState === "hidden" || root.navigator?.onLine === false;
+  function watchAway(onAway) {
+    const check = () => pageAway() && onAway();
+    root.document?.addEventListener?.("visibilitychange", check);
+    root.addEventListener?.("offline", check);
+    return () => {
+      root.document?.removeEventListener?.("visibilitychange", check);
+      root.removeEventListener?.("offline", check);
+    };
+  }
+  function backOnScreen(maxMs = 3600000) {
+    return new Promise((resolve) => {
+      if (!pageAway()) return resolve(true);
+      const check = () => !pageAway() && done(true),
+        timer = setTimeout(() => done(false), maxMs),
+        done = (value) => {
+          clearTimeout(timer);
+          root.document?.removeEventListener?.("visibilitychange", check);
+          root.removeEventListener?.("online", check);
+          resolve(value);
+        };
+      root.document?.addEventListener?.("visibilitychange", check);
+      root.addEventListener?.("online", check);
+    });
+  }
+  function tell(event) {
     try {
-      return await fetchImpl(url, { ...options, signal: controller.signal, cache: "no-store" });
-    } catch (e) {
-      if (e?.name === "AbortError")
-        throw new ApiError(`${provider} 응답 시간이 초과됐어. 요청은 처리됐을 수 있으니 잠시 뒤 확인해 줘.`, { provider, retryable: true });
-      throw new ApiError(
-        `${provider}에 연결하지 못했어. 인터넷 연결을 확인하고, 광고 차단 확장 프로그램이 요청을 막는지도 봐 줘.`,
-        { provider, retryable: true },
-      );
-    } finally {
-      clearTimeout(timer);
+      netListener?.(event);
+    } catch {
+      /* the note on screen is not essential */
+    }
+  }
+  async function whole(res) {
+    if (typeof root.Response !== "function" || !(res instanceof root.Response)) return res;
+    const body = [101, 204, 205, 304].includes(res.status) ? null : await res.arrayBuffer();
+    return new root.Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+  }
+  async function request(url, options = {}, timeoutMs = 180000, provider = "") {
+    for (let attempt = 0; ; attempt++) {
+      const controller = new AbortController(),
+        timer = setTimeout(() => controller.abort(), timeoutMs);
+      let away = pageAway();
+      const unwatch = watchAway(() => (away = true));
+      try {
+        return await whole(await fetchImpl(url, { ...options, signal: controller.signal, cache: "no-store" }));
+      } catch (e) {
+        away = away || pageAway();
+        if (e?.name === "AbortError" && !away)
+          throw new ApiError(`${provider} 응답 시간이 초과됐어. 요청은 처리됐을 수 있으니 잠시 뒤 확인해 줘.`, { provider, retryable: true });
+        if (attempt === 0) {
+          tell({ provider, state: "waiting", away });
+          if (await backOnScreen()) {
+            await new Promise((r) => setTimeout(r, away ? Math.min(300, retryPause) : retryPause));
+            tell({ provider, state: "retrying", away });
+            continue;
+          }
+        }
+        throw new ApiError(
+          away
+            ? `${provider} 요청이 끊겼어. 다른 앱에 다녀오거나 인터넷이 바뀌는 사이 폰이 연결을 끊었어. 화면을 켜 둔 채로 다시 눌러 줘.`
+            : `${provider}에 연결하지 못했어. 인터넷 연결을 확인하고, 광고 차단 확장 프로그램이 요청을 막는지도 봐 줘.`,
+          { provider, retryable: true, cut: away },
+        );
+      } finally {
+        clearTimeout(timer);
+        unwatch();
+      }
     }
   }
   async function errorDetail(res) {

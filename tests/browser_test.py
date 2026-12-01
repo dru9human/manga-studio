@@ -1477,6 +1477,51 @@ def run_update(browser, url, mocks):
     context.close()
 
 
+def run_cut(browser, url, mocks):
+    """A phone cuts a request when the page leaves the screen (another app) and resumes it later: the site waits
+    until the page is back, sends the request once more, and the job finishes."""
+    context = browser.new_context(viewport={"width": 1280, "height": 860})
+    mocks.attach(context)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("dialog", lambda d: d.accept())
+    page.goto(url)
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    page.click("#api-settings")
+    page.fill("#grok-key", GROK_KEY)
+    page.click("#keys-form button[type=submit]")
+    seen = []
+    def hold(route):
+        seen.append(route)
+        if len(seen) > 1:
+            route.fallback()  # the second try reaches the mocked Grok
+    page.route("https://api.x.ai/v1/chat/completions", hold)
+    page.evaluate("""() => { window.__toasts = []; new MutationObserver(() => __toasts.push(document.querySelector('#toast').textContent))
+        .observe(document.querySelector('#toast'), { childList: true, characterData: true, subtree: true }); }""")
+    show = lambda state: page.evaluate("""(state) => { Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+        document.dispatchEvent(new Event('visibilitychange')); }""", state)
+    page.click("#cast-extract")
+    for _ in range(200):
+        if seen:
+            break
+        page.wait_for_timeout(50)
+    show("hidden")  # off to the music app; the phone drops the connection
+    seen[0].abort()
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('돌아오면 다시 보낼게')", timeout=10000)
+    page.wait_for_timeout(400)
+    ok(len(seen) == 1, "while the page is away the request is not sent again")
+    show("visible")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('등장인물')", timeout=20000)
+    settle(page)
+    names = [c["name"] for c in state(page)["globals"]["cast"]]
+    toasts = page.evaluate("__toasts")
+    ok(len(seen) == 2 and "상어" in names, f"back on the page, the cut request is sent once more and the cast arrives: {names}")
+    ok(any("끊긴 Grok 요청을 다시 보내는 중" in t for t in toasts), f"the screen says it is sending again: {toasts}")
+    ok(not errors, f"no page errors around the cut: {errors[:3]}")
+    context.close()
+
+
 def main():
     if not CHROME:
         print("SKIP: no Chrome/Chromium found")
@@ -1488,6 +1533,7 @@ def main():
         project = run_desktop(browser, url, mocks)
         run_phone(browser, url, mocks, project)
         run_update(browser, url, mocks)
+        run_cut(browser, url, mocks)
         browser.close()
     server.shutdown()
     print(f"PASS: {checks} browser checks (desktop + phone, Gemini/Grok/NovelAI mocked). Screenshots in {SHOTS}")

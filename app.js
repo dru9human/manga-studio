@@ -3503,6 +3503,17 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
   }
   async function init() {
     let restored = false;
+    // A request the phone cut (another app, a network switch) is sent again once the page is back: say so.
+    B.configure({
+      onNetwork: ({ provider, state: step, away }) =>
+        toast(
+          step === "retrying"
+            ? `끊긴 ${provider} 요청을 다시 보내는 중이야.`
+            : away
+              ? `${provider} 요청이 끊겼어. 이 화면으로 돌아오면 다시 보낼게.`
+              : `${provider} 연결이 잠깐 끊겼어. 다시 보내 볼게.`,
+        ),
+    });
     state = demoProject();
     try {
       db = await openDB();
