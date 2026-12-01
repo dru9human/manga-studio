@@ -42,7 +42,17 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   const prompt = B.storyboardPrompt("이야기 본문", 3, 4, 6, "rtl", { character1: "boy", character2: "" });
   ok(prompt.includes("exactly 3 page") && prompt.includes("4 to 6 panels") && prompt.includes("<story>\n이야기 본문\n</story>"), "story and counts are in the prompt");
   ok(prompt.includes("KEEP TAGS SHORT") && prompt.includes("at most ONE panel") && !/layout\.rows/.test(prompt), "short tags, one hero per page, no AI layout");
-  ok(B.chatPlanPrompt("s", 1, 2, 3).includes('{"cast":[{"id":1,"name":"","kind":"character","look":"","outfit":""}],"scenes":[{"id":1') && B.chatPlanPrompt("s", 1, 2, 3).includes('"actors":[{"id":1,"tags":"","states":[{"slot":"held","tags":"","status":"start"}],"side":"auto"}]'), "chat prompt shows the answer format");
+  ok(B.chatPlanPrompt("s", 1, 2, 3).includes('{"cast":[{"id":1,"name":"","kind":"character","look":"","outfit":""}],"scenes":[{"id":1') && B.chatPlanPrompt("s", 1, 2, 3).includes('"actors":[{"id":1,"expression":"","action":"","tags":"","states":[{"slot":"held","tags":"","status":"start"}],"side":"auto"}]'), "chat prompt shows the answer format");
+  // Expression and action have their own fields, so the planner cannot leave them out, and lead the panel's tags.
+  const feelingPrompt = B.storyboardPrompt("s", 1, 2, 3, "rtl", {}, {});
+  ok(feelingPrompt.includes("each {id, expression, action, tags, states, side}") && feelingPrompt.includes("  - expression: the face in THIS panel") && feelingPrompt.includes("  - action: what the body does in THIS panel")
+    && feelingPrompt.includes("  - tags: anything else true for THIS panel only"), "the planner is asked for each actor's expression and action");
+  ok(feelingPrompt.indexOf("  - expression:") < feelingPrompt.indexOf("  - tags: anything else") && feelingPrompt.indexOf("  - tags: anything else") < feelingPrompt.indexOf("  - states:"), "before the other tags and the states");
+  const felt = B.validatePlan({ cast: [{ id: 1, name: "피즈", kind: "character", look: "blue", outfit: "" }], scenes: [{ id: 1, name: "a", tags: "" }], pages: [{ panels: [
+    { summary: "a", scene: 1, actors: [{ id: 1, expression: "sad, teary eyes", action: "running", tags: "Sad, looking back", states: [], side: "auto" }] },
+    { summary: "b", scene: 1, actors: [{ id: 1, expression: "", action: "", tags: "smile", states: [], side: "auto" }] },
+    { summary: "c", scene: 1, actors: [{ id: 1, tags: "waving", states: [], side: "auto" }] }] }] }).pages[0].panels.map((q) => q.actors[0].tags);
+  eq(felt, ["sad, teary eyes, running, looking back", "smile", "waving"], "expression and action lead the panel's tags, without repeats; answers without them read as before");
   const castGlobals = { cast: [{ id: 1, name: "피즈", look: "blue yordle" }, { id: 4, name: "문어", look: "" }] };
   const castPromptText = B.storyboardPrompt("s", 1, 2, 3, "rtl", castGlobals);
   ok(castPromptText.includes('Existing cast: [{"id":1,"name":"피즈","kind":"character","look":"blue yordle","outfit":""},{"id":4,"name":"문어","kind":"character","look":"","outfit":""}]') && castPromptText.includes("Keep every existing entry exactly as given"), "the planner is given the cast and told to keep it");
@@ -152,7 +162,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   const panel = { character1: "sitting, smug", character2: "waving", present2: false, setting: "sunset", camera: "from side" };
   let p = B.buildNovelAIPayload({ globals, panel });
   eq([p.model, p.action, p.input], ["nai-diffusion-5-full", "generate", "fur dataset, beach, ocean, from side, sunset, very aesthetic, masterpiece, no text"], "furry prefix + scene + quality tags");
-  eq(p.parameters.v4_prompt.caption.char_captions.map((c) => c.char_caption), ["male, solo male, sitting, smug"], "absent character is dropped");
+  eq(p.parameters.v4_prompt.caption.char_captions.map((c) => c.char_caption), ["male, solo male, {{sitting}}, {{smug}}"], "absent character is dropped");
   eq([p.parameters.seed, p.parameters.params_version, p.parameters.image_format, p.parameters.noise_schedule, p.parameters.sampler, p.parameters.n_samples], [42, 4, "webp", "karras", "k_euler_ancestral", 1], "modern parameter set");
   ok(p.parameters.negative_prompt.startsWith("lowres, artistic error") && p.parameters.negative_prompt.endsWith(", text"), "preset first, own negatives after");
   ok(p.parameters.v4_negative_prompt.caption.char_captions.length === 1 && !("director_reference_images" in p.parameters), "negative captions match; no reference by default");
@@ -171,7 +181,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   const shot = { camera: "medium shot", setting: "at the pier", actors: [{ id: 1, tags: "grinning", state: "open mouth, {holding fish}, 1.3::wet::", side: "left" }, { id: 3, tags: "looming", side: "right" }, { id: 4, tags: "bent" }, { id: 5 }, { id: 99, tags: "nobody" }] };
   p = B.buildNovelAIPayload({ globals: world, panel: shot, scene: { tags: "harbor, sunset" } });
   eq(p.input, "anime, medium shot, harbor, sunset, at the pier, wooden fishing rod, bent", "scene tags go before the panel's own spot; props are drawn from the scene prompt");
-  eq(p.parameters.v4_prompt.caption.char_captions, [{ char_caption: "blue yordle, fins, {{open mouth}}, {holding fish}, 1.3::wet::, grinning", centers: [{ x: 0.3, y: 0.5 }] }, { char_caption: "octopus monster, red skin, looming", centers: [{ x: 0.7, y: 0.5 }] }],
+  eq(p.parameters.v4_prompt.caption.char_captions, [{ char_caption: "blue yordle, fins, {{open mouth}}, {holding fish}, 1.3::wet::, {{grinning}}", centers: [{ x: 0.3, y: 0.5 }] }, { char_caption: "octopus monster, red skin, {{looming}}", centers: [{ x: 0.7, y: 0.5 }] }],
      "each character: fixed look, emphasised continuing state (own weights kept), then this panel's action; cast members with nothing to say are skipped");
   eq([p.parameters.use_coords, p.parameters.v4_prompt.use_coords, p.parameters.characterPrompts.map((c) => c.center.x), p.parameters.v4_negative_prompt.caption.char_captions.map((c) => c.centers[0].x)], [true, true, [0.3, 0.7], [0.3, 0.7]], "sides become NovelAI character positions");
   eq(B.buildNovelAIPayload({ globals: world, panel: shot, coords: false }).parameters.use_coords, false, "positions can be switched off");

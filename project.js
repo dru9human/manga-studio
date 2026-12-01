@@ -58,6 +58,9 @@
     narrationKind: "narration",
     sfxLang: "mix",
     smartPlace: true,
+    // Sound effects: the planner's words wait as hints (panel.sfxPlan) until every empty panel is drawn; then
+    // the story AI looks at the pictures and letters them. false = placed with the plan, as before V6.11.
+    sfxAfter: true,
     // Consistency between panels: one seed per scene for the first drawing, and fixed sides
     // (NovelAI character positions) when two or more characters share a panel.
     sceneSeed: true,
@@ -132,7 +135,13 @@
         ])
       : B.normalizeCast(obj.globals.cast);
     const scenes = B.normalizeScenes(obj.scenes).map((s) => ({ ...s, seed: s.seed ?? randomSeed() }));
-    const letteringKinds = { thought: obj.settings?.thoughtKind, narration: obj.settings?.narrationKind };
+    const letteringKinds = { thought: obj.settings?.thoughtKind, narration: obj.settings?.narrationKind },
+      sfxLater = obj.settings?.sfxAfter !== false,
+      words = (list) =>
+        (Array.isArray(list) ? list : [])
+          .map((w) => String(w ?? "").trim().slice(0, 16))
+          .filter(Boolean)
+          .slice(0, 3);
     const pages = obj.pages.map((source, pi) => {
       const panels = Array.isArray(source) ? source : source?.panels;
       if (!Array.isArray(panels) || !panels.length || panels.length > 8)
@@ -166,8 +175,13 @@
         v.image = safeImage(p.image || obj.images?.[`${pi + 1}-${ci + 1}`]);
         // Balloons and SFX. Planner output (lines/sfx) and the older single "dialogue" memo are
         // converted once; they start unplaced and get positions when the page geometry is known.
+        // The planner's sound effects wait as hints when they are to be lettered after the pictures.
+        v.sfxPlan = words(p.sfxPlan);
         if (Array.isArray(p.texts)) v.texts = T.normalizeItems(p.texts);
-        else if (Array.isArray(p.lines) || Array.isArray(p.sfx)) v.texts = T.fromPlan(p.lines, p.sfx, letteringKinds);
+        else if (Array.isArray(p.lines) || Array.isArray(p.sfx)) {
+          v.texts = T.fromPlan(p.lines, sfxLater ? [] : p.sfx, letteringKinds);
+          if (sfxLater) v.sfxPlan = words(p.sfx);
+        }
         else {
           const memo = typeof p.dialogue === "string" ? p.dialogue.trim().slice(0, 300) : "";
           v.texts = memo ? T.fromPlan([{ speaker: 1, text: memo, tone: "speech" }], []) : [];
@@ -221,6 +235,7 @@
     settings.narrationKind = obj.settings?.narrationKind === "caption" ? "caption" : "narration";
     settings.sfxLang = ["ko", "ja", "mix"].includes(obj.settings?.sfxLang) ? obj.settings.sfxLang : "mix";
     settings.smartPlace = obj.settings?.smartPlace !== false;
+    settings.sfxAfter = obj.settings?.sfxAfter !== false;
     settings.sceneSeed = obj.settings?.sceneSeed !== false;
     settings.useCoords = obj.settings?.useCoords !== false;
     settings.cameraFilter = obj.settings?.cameraFilter !== false;

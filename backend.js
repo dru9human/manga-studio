@@ -341,7 +341,7 @@
   const PANEL_SCHEMA = objectSchema({
     summary: STR,
     scene: INT,
-    actors: listOf(objectSchema({ id: INT, tags: STR, states: listOf(objectSchema({ slot: pick(STATE_SLOTS), tags: STR, status: pick(STATE_STATUS) })), side: pick(SIDES) })),
+    actors: listOf(objectSchema({ id: INT, expression: STR, action: STR, tags: STR, states: listOf(objectSchema({ slot: pick(STATE_SLOTS), tags: STR, status: pick(STATE_STATUS) })), side: pick(SIDES) })),
     lines: listOf(objectSchema({ speaker: INT, text: STR, tone: pick(LINE_TONES) })),
     sfx: listOf(STR),
     ...Object.fromEntries(PANEL_TEXT.filter((k) => k !== "summary").map((k) => [k, STR])),
@@ -366,7 +366,7 @@
   const PAGE_SCHEMA = objectSchema({
     panels: listOf(
       objectSchema({
-        actors: listOf(objectSchema({ id: INT, tags: STR })),
+        actors: listOf(objectSchema({ id: INT, expression: STR, action: STR, tags: STR })),
         lines: listOf(objectSchema({ speaker: INT, text: STR, tone: pick(LINE_TONES) })),
         sfx: listOf(STR),
         ...Object.fromEntries(PANEL_TEXT.filter((k) => k !== "summary").map((k) => [k, STR])),
@@ -453,8 +453,11 @@ ${CAST_RULES}`;
 - name: short Korean name. tags: 3 to 5 compact English tags for the location, time of day, weather and light. They are added to every panel of that scene, so the background and colours stay the same.`;
   const F_SUMMARY = `- summary: one concise Korean sentence. Name who acts and who is acted upon.`;
   const F_SCENE = `- scene: the id of the scene this panel belongs to.`;
-  const F_ACTORS = `- actors: the cast members visible in this panel, each {id, tags, states, side}. Use cast ids only. At most 3 actors of kind character in one panel; when more are present, name the most important three and put the others in common as a crowd (e.g. "crowd in background"). Use [] for a panel with nobody in it.`;
-  const F_ACTOR_TAGS = `  - tags: what is true for THIS panel only: pose, action and facial expression of that actor, as compact English tags (no permanent appearance, no art style). Never swap who acts and who is acted upon. Anything the story says is visible in this panel must be here or in states: do not drop it to save tags.`;
+  const F_ACTORS = `- actors: the cast members visible in this panel, each {id, expression, action, tags, states, side}. Use cast ids only. At most 3 actors of kind character in one panel; when more are present, name the most important three and put the others in common as a crowd (e.g. "crowd in background"). Use [] for a panel with nobody in it.`;
+  // What the reader must see at once: how the actor feels and what the body does. Their own fields, so they are never left out.
+  const F_ACTOR_FEELING = `  - expression: the face in THIS panel, 1 or 2 compact English tags, as readable as a manga reaction and true to the feeling of the moment in the story: e.g. happy, smile, laughing, sad, teary eyes, crying, angry, clenched teeth, surprised, open mouth, scared, worried, embarrassed, blush, smug, determined, serious, sleepy, confused. "" only when the face cannot be seen (from behind, covered) or for a prop.
+  - action: what the body does in THIS panel, 1 or 2 compact English tags: e.g. running, walking, sitting, standing, jumping, falling, hugging, pointing, waving, reaching out, holding hands, eating, sleeping, fighting. "" only for a prop or a body that does nothing the story mentions.`;
+  const F_ACTOR_TAGS = `  - tags: anything else true for THIS panel only: gaze, gestures, hands, small details of pose, as compact English tags (no permanent appearance, no art style, nothing already in expression or action). Never swap who acts and who is acted upon. Anything the story says is visible in this panel must be here or in states: do not drop it to save tags.`;
   const F_ACTOR_STATES = `  - states: the actor's CONTINUING conditions, things that stay true over several panels. Each is {slot, tags, status}.
     slot: outfit = a COMPLETE change of clothes: the full outfit worn now; it replaces the cast outfit (e.g. "white swimsuit", "blue pajamas"). added = something put on in addition to the current clothes (a hat, a scarf, a backpack, glasses): the rest of the clothes stay as they are. removed = pieces of the current clothes that were taken off (jacket, shoes): name the piece, the rest stays. held = things in the hands or carried. body = condition of the body: wet, injured, bandaged, dirty, transformed, a changed colour or shape. face = a lasting facial condition: mouth held open, eyes closed, tears, blush. posture = a lasting position: sitting, lying, tied up, riding. other = anything else.
     When only part of something changes, change only that part: a hat put on is "added", not a new outfit; someone who picks up a second thing holds both ("fishing rod, bucket").
@@ -501,6 +504,7 @@ ${CAST_RULES}`;
       F_SUMMARY,
       F_SCENE,
       F_ACTORS,
+      F_ACTOR_FEELING,
       F_ACTOR_TAGS,
       F_ACTOR_STATES,
       F_ACTOR_SIDE,
@@ -523,7 +527,7 @@ ${story}
 </story>`;
   }
   const PLAN_SHAPE =
-    '{"cast":[{"id":1,"name":"","kind":"character","look":"","outfit":""}],"scenes":[{"id":1,"name":"","tags":""}],"pages":[{"panels":[{"summary":"","scene":1,"actors":[{"id":1,"tags":"","states":[{"slot":"held","tags":"","status":"start"}],"side":"auto"}],"lines":[{"speaker":1,"text":"","tone":"speech"}],"sfx":[""],"interaction":"","camera":"","composition":"","mood":"","setting":"","common":"","importance":2,"beat":"dialogue","aspect":"square","reason":"","blocking":""}]}]}';
+    '{"cast":[{"id":1,"name":"","kind":"character","look":"","outfit":""}],"scenes":[{"id":1,"name":"","tags":""}],"pages":[{"panels":[{"summary":"","scene":1,"actors":[{"id":1,"expression":"","action":"","tags":"","states":[{"slot":"held","tags":"","status":"start"}],"side":"auto"}],"lines":[{"speaker":1,"text":"","tone":"speech"}],"sfx":[""],"interaction":"","camera":"","composition":"","mood":"","setting":"","common":"","importance":2,"beat":"dialogue","aspect":"square","reason":"","blocking":""}]}]}';
   /* Same job, but for pasting into any chat AI (Claude, ChatGPT, Gemini app) — no API key needed. */
   function chatPlanPrompt(story, pages, minCuts, maxCuts, direction = "rtl", globals = {}, options = {}) {
     return `${planRules(pages, minCuts, maxCuts, direction, globals, options)}
@@ -569,7 +573,7 @@ ${story}
   const OUTLINE_SHAPE =
     '{"cast":[{"id":1,"name":"","kind":"character","look":"","outfit":""}],"scenes":[{"id":1,"name":"","tags":""}],"pages":[{"panels":[{"summary":"","scene":1,"actors":[{"id":1,"states":[{"slot":"held","tags":"","status":"start"}],"side":"auto"}],"from":1,"to":1}]}]}';
   const PAGE_SHAPE =
-    '{"panels":[{"actors":[{"id":1,"tags":""}],"lines":[{"speaker":1,"text":"","tone":"speech"}],"sfx":[""],"interaction":"","camera":"","composition":"","mood":"","setting":"","common":"","importance":2,"beat":"dialogue","aspect":"square","reason":"","blocking":""}]}';
+    '{"panels":[{"actors":[{"id":1,"expression":"","action":"","tags":""}],"lines":[{"speaker":1,"text":"","tone":"speech"}],"sfx":[""],"interaction":"","camera":"","composition":"","mood":"","setting":"","common":"","importance":2,"beat":"dialogue","aspect":"square","reason":"","blocking":""}]}';
   const answerRule = (schema, shape) => (schema ? "Return ONLY JSON matching the supplied schema." : `Output format: reply with ONE JSON code block and nothing else. Shape:\n${shape}`);
   /* Step 1: the storyboard. */
   function outlinePrompt(blocks, pages, minCuts, maxCuts, direction = "rtl", globals = {}, schema = true) {
@@ -625,7 +629,8 @@ ${story}
       DRAWN_APART,
       "",
       "Fields to write for each panel:",
-      '- actors: one {id, tags} for every actor the storyboard lists for the panel: the same ids, nobody added, nobody left out. [] when the storyboard lists nobody. People the story shows beyond those go into common as a crowd (e.g. "crowd in background").',
+      '- actors: one {id, expression, action, tags} for every actor the storyboard lists for the panel: the same ids, nobody added, nobody left out. [] when the storyboard lists nobody. People the story shows beyond those go into common as a crowd (e.g. "crowd in background").',
+      F_ACTOR_FEELING,
       F_ACTOR_TAGS,
       "  The storyboard gives the continuing states each actor has in the panel (states: clothes changed, things held, the condition of the body and so on). The editor adds them to the picture by itself: do not repeat them in tags, and never contradict them (someone holding a fishing rod does not have empty hands; a jacket that was taken off is not worn).",
       F_LINES,
@@ -747,12 +752,26 @@ ${story}
     }
     return withStatus ? out : STATE_SLOTS.flatMap((slot) => out.filter((o) => o.slot === slot));
   }
+  /* The planner writes an actor's expression and action in their own fields; in the project they lead the
+     panel's own tags, where the editor shows them and the picture prompt gives them weight. */
+  function feelingFirst(a) {
+    if (!a || typeof a !== "object" || !("expression" in a || "action" in a)) return cleanText(a?.tags, 2000);
+    const seen = new Set(),
+      out = [];
+    for (const raw of [a.expression, a.action, a.tags].flatMap((v) => splitTags(cleanText(v, 2000)))) {
+      const key = tagKey(raw);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(raw);
+    }
+    return out.join(", ").slice(0, 2000);
+  }
   function normalizeActors(list, withStatus = false) {
     const out = [];
     for (const a of Array.isArray(list) ? list : []) {
       const id = positiveInt(typeof a === "object" && a ? a.id : a);
       if (!id || out.some((o) => o.id === id)) continue;
-      out.push({ id, tags: cleanText(a?.tags, 2000), states: normalizeStates(a?.states ?? a?.state, withStatus), side: SIDES.includes(a?.side) ? a.side : "auto" });
+      out.push({ id, tags: feelingFirst(a), states: normalizeStates(a?.states ?? a?.state, withStatus), side: SIDES.includes(a?.side) ? a.side : "auto" });
       if (out.length >= MAX_CAST) break;
     }
     return out;
@@ -2007,8 +2026,9 @@ ${panels
       if (extras.length) put(parts, extras.join(", "), `이어지는 상태 · ${SLOT_NAMES.added}`, owner, { hidden: hiddenHere, emphasis: true });
       // 3. the other continuing states
       for (const v of a.states) if (!["outfit", "added", "removed"].includes(v.slot)) put(parts, v.tags, `이어지는 상태 · ${SLOT_NAMES[v.slot]}`, owner, { emphasis: true });
-      // 4. this panel only
-      put(parts, a.tags, "이 컷 동작", owner);
+      // 4. this panel only: expression and action lead these tags. They are what the reader must see at once,
+      // yet come last after the look and the clothes, so they get the same weight as the continuing states.
+      put(parts, a.tags, "이 컷 동작", owner, { emphasis: member.kind !== "prop" });
       if (!parts.length) continue;
       const lasting = tagKeys(member.look).filter((key) => PASSING_WORDS.test(key));
       if (lasting.length) warnings.push(`‘${owner}’의 고정 외형에 한때만 맞는 태그가 있어: ${lasting.join(", ")}. 모든 컷에 들어가니까 상태나 컷 동작으로 옮겨 줘.`);

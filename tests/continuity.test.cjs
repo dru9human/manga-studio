@@ -56,14 +56,14 @@ const globals = { base: "anime", cast, model: "nai-diffusion-5-full", width: 832
 const panels = plan.pages.flatMap((pg) => pg.panels);
 const compose = (i, extra = {}) => B.composePrompt({ globals, panel: panels[i], scene: plan.scenes.find((s) => s.id === panels[i].scene), ...extra });
 const caption = (i, extra) => compose(i, extra).characters[0].caption;
-eq(caption(0), "boy, short brown hair, green eyes, black jacket, white shirt, blue jeans, white sneakers, walking", "1 look, 2 default outfit, 4 this panel: nothing else");
-eq(caption(1), "boy, short brown hair, green eyes, black jacket, white shirt, blue jeans, {{wet}}, {{wet hair}}, shivering", "3 a state is emphasised and sits between the outfit and the action; shoes are out of a medium shot");
-eq(caption(2), "boy, short brown hair, green eyes, black jacket, white shirt, {{red umbrella}}, {{wet}}, {{wet hair}}, surprised", "close-up: trousers and shoes are not described, the states still are");
-eq(caption(2, { cameraFilter: false }), "boy, short brown hair, green eyes, black jacket, white shirt, blue jeans, white sneakers, {{red umbrella}}, {{wet}}, {{wet hair}}, surprised", "the camera filter can be switched off");
-eq(caption(4), "boy, short brown hair, green eyes, {{grey pajamas}}, {{white towel around neck}}, {{wet hair}}, standing", "a change of clothes replaces the default outfit completely; the umbrella is gone");
-eq(caption(5), "boy, short brown hair, green eyes, {{grey pajamas}}, {{white towel around neck}}, {{open mouth}}, smiling", "the dry body state has ended; a tag given twice is sent once");
-eq(caption(6), "boy, short brown hair, {{grey pajamas}}, {{white towel around neck}}, {{sitting}}, looking out the window", "from behind: no eye colour; the open mouth has ended");
-eq(caption(7), "boy, short brown hair, green eyes, black jacket, white shirt, blue jeans, white sneakers, walking", "next scene: back to the default outfit, no leftovers");
+eq(caption(0), "boy, short brown hair, green eyes, black jacket, white shirt, blue jeans, white sneakers, {{walking}}", "1 look, 2 default outfit, 4 this panel: nothing else");
+eq(caption(1), "boy, short brown hair, green eyes, black jacket, white shirt, blue jeans, {{wet}}, {{wet hair}}, {{shivering}}", "3 a state is emphasised and sits between the outfit and the action; shoes are out of a medium shot");
+eq(caption(2), "boy, short brown hair, green eyes, black jacket, white shirt, {{red umbrella}}, {{wet}}, {{wet hair}}, {{surprised}}", "close-up: trousers and shoes are not described, the states still are");
+eq(caption(2, { cameraFilter: false }), "boy, short brown hair, green eyes, black jacket, white shirt, blue jeans, white sneakers, {{red umbrella}}, {{wet}}, {{wet hair}}, {{surprised}}", "the camera filter can be switched off");
+eq(caption(4), "boy, short brown hair, green eyes, {{grey pajamas}}, {{white towel around neck}}, {{wet hair}}, {{standing}}", "a change of clothes replaces the default outfit completely; the umbrella is gone");
+eq(caption(5), "boy, short brown hair, green eyes, {{grey pajamas}}, {{white towel around neck}}, {{open mouth}}, {{smiling}}", "the dry body state has ended; a tag given twice is sent once");
+eq(caption(6), "boy, short brown hair, {{grey pajamas}}, {{white towel around neck}}, {{sitting}}, {{looking out the window}}", "from behind: no eye colour; the open mouth has ended");
+eq(caption(7), "boy, short brown hair, green eyes, black jacket, white shirt, blue jeans, white sneakers, {{walking}}", "next scene: back to the default outfit, no leftovers");
 eq(compose(3).scene, "anime, medium shot, street, rain, evening", "scene tags come from the scene, once");
 ok(!/umbrella|wet|pajamas|open mouth/.test(JSON.stringify(compose(7).characters)), "nothing from earlier scenes is left in the last panel");
 const drops = (i) => compose(i).dropped.map((d) => `${d.tag} ← ${d.source}: ${d.reason}`);
@@ -83,13 +83,13 @@ const messy = { ...globals, cast: [{ id: 1, name: "지호", look: "boy, brown ha
 let c = B.composePrompt({ globals: messy, panel: { camera: "medium shot", setting: "indoors, night", common: "outdoors", actors: [
   { id: 1, tags: "closed mouth, standing", states: [{ slot: "outfit", tags: "white swimsuit" }, { slot: "face", tags: "open mouth" }, { slot: "posture", tags: "sitting" }] },
   { id: 2, tags: "no hat, barefoot", states: [{ slot: "body", tags: "wet" }, { slot: "other", tags: "dry" }] }] } });
-eq(c.characters[0].caption, "boy, brown hair, holding sword, smiling, {{white swimsuit}}, {{open mouth}}, {{sitting}}, closed mouth, standing", "clothes that were written into the look are left out when the outfit changes");
+eq(c.characters[0].caption, "boy, brown hair, holding sword, smiling, {{white swimsuit}}, {{open mouth}}, {{sitting}}, {{closed mouth}}, {{standing}}", "clothes that were written into the look are left out when the outfit changes");
 ok(c.dropped.some((d) => d.tag === "black jacket" && /고정 외형에 섞여 있던 옷 태그/.test(d.reason)), "and that is explained");
 const warned = (re) => c.warnings.some((w) => re.test(w));
 ok(warned(/‘지호’의 고정 외형에 한때만 맞는 태그가 있어: holding sword, smiling/), "passing features in the fixed look are pointed out");
-ok(warned(/^지호: 입 태그가 서로 달라 — \{\{open mouth\}\} \(이어지는 상태 · 얼굴\) ↔ closed mouth \(이 컷 동작\)/), "open against closed mouth");
-ok(warned(/^지호: 자세 태그가 서로 달라 — standing \(이 컷 동작\) ↔ \{\{sitting\}\} \(이어지는 상태 · 자세\)/), "standing against sitting");
-ok(warned(/^미나: 몸 상태 태그가 서로 달라/) && warned(/^미나: ‘no hat’ \(이 컷 동작\)와 ‘red hat’ \(기본 차림\)가 서로 달라/), "wet against dry, 'no hat' against a hat");
+ok(warned(/^지호: 입 태그가 서로 달라 — \{\{open mouth\}\} \(이어지는 상태 · 얼굴\) ↔ \{\{closed mouth\}\} \(이 컷 동작\)/), "open against closed mouth");
+ok(warned(/^지호: 자세 태그가 서로 달라 — \{\{standing\}\} \(이 컷 동작\) ↔ \{\{sitting\}\} \(이어지는 상태 · 자세\)/), "standing against sitting");
+ok(warned(/^미나: 몸 상태 태그가 서로 달라/) && warned(/^미나: ‘\{\{no hat\}\}’ \(이 컷 동작\)와 ‘red hat’ \(기본 차림\)가 서로 달라/), "wet against dry, 'no hat' against a hat");
 ok(warned(/^장면: 장소 태그가 서로 달라 — indoors \(이 컷만의 배경\) ↔ outdoors \(공통 추가 태그\)/), "indoors against outdoors in the scene prompt");
 ok(warned(/인물이 2명인 컷인데 ‘solo’ \(고정 외형\) 태그가 있어/), "'solo' with two characters");
 eq(B.framingOf({ camera: "from behind, looking back" }).hidden, [], "looking back over the shoulder shows the face");
@@ -107,7 +107,7 @@ const project = P.normalizeProject({ pages: [[{ summary: "a", actors: [{ id: 1, 
 eq([project.pages[0][0].actors, project.pages[0][1].actors[0].states, project.globals.cast[0].outfit, project.settings.cameraFilter],
    [[{ id: 1, tags: "run", states: [{ slot: "other", tags: "open mouth" }], side: "left" }], [{ slot: "held", tags: "rod, fish" }, { slot: "other", tags: "x" }], "", true], "a V6.3 project opens: its free-text state becomes one state, the cast gets an empty outfit");
 eq(P.normalizeProject(JSON.parse(JSON.stringify(project))), project, "and saving and opening again changes nothing");
-eq(B.composePrompt({ globals: project.globals, panel: project.pages[0][0] }).characters[0].caption, "blue yordle, {{open mouth}}, run", "it draws the same prompt as before");
+eq(B.composePrompt({ globals: project.globals, panel: project.pages[0][0] }).characters[0].caption, "blue yordle, {{open mouth}}, {{run}}", "it draws the same prompt as before");
 // ================= V6.5: the cases found by the audit =================
 const fizz = { id: 1, name: "피즈", kind: "character", look: "small yordle, blue skin, short hair, fin ears, webbed hands", outfit: "brown shorts, black jacket" };
 const one = (states, extra = {}, member = fizz) => B.composePrompt({ globals: { ...globals, cast: [member] }, panel: { camera: "full body", actors: [{ id: 1, tags: "standing", states }], ...extra } });
@@ -115,23 +115,23 @@ const text = (c) => c.characters[0].caption;
 
 // ---- putting on or taking off one piece keeps the rest of the clothes
 c = one([{ slot: "added", tags: "straw hat" }]);
-eq(text(c), "small yordle, blue skin, short hair, fin ears, webbed hands, brown shorts, black jacket, {{straw hat}}, standing", "something put on is added to the default outfit");
+eq(text(c), "small yordle, blue skin, short hair, fin ears, webbed hands, brown shorts, black jacket, {{straw hat}}, {{standing}}", "something put on is added to the default outfit");
 c = one([{ slot: "outfit", tags: "straw hat, red scarf" }]);
-eq(text(c), "small yordle, blue skin, short hair, fin ears, webbed hands, brown shorts, black jacket, {{straw hat}}, {{red scarf}}, standing", "an outfit state that only lists accessories does not strip the clothes");
+eq(text(c), "small yordle, blue skin, short hair, fin ears, webbed hands, brown shorts, black jacket, {{straw hat}}, {{red scarf}}, {{standing}}", "an outfit state that only lists accessories does not strip the clothes");
 c = one([{ slot: "removed", tags: "jacket" }]);
-eq([text(c), c.characters[0].negative], ["small yordle, blue skin, short hair, fin ears, webbed hands, brown shorts, standing", "jacket"], "something taken off leaves the rest, and goes to the character's own negative prompt");
+eq([text(c), c.characters[0].negative], ["small yordle, blue skin, short hair, fin ears, webbed hands, brown shorts, {{standing}}", "jacket"], "something taken off leaves the rest, and goes to the character's own negative prompt");
 ok(c.dropped.some((d) => d.tag === "black jacket" && d.reason === "이 컷에서 벗은 옷이라 뺐어"), "with the reason listed");
 c = one([{ slot: "outfit", tags: "jacket removed" }]);
-eq([text(c), c.characters[0].negative], ["small yordle, blue skin, short hair, fin ears, webbed hands, brown shorts, standing", "jacket"], "'jacket removed' written as an outfit means the same");
+eq([text(c), c.characters[0].negative], ["small yordle, blue skin, short hair, fin ears, webbed hands, brown shorts, {{standing}}", "jacket"], "'jacket removed' written as an outfit means the same");
 c = one([{ slot: "outfit", tags: "black wetsuit, no shoes" }, { slot: "added", tags: "goggles" }]);
-eq([text(c), c.characters[0].negative], ["small yordle, blue skin, short hair, fin ears, webbed hands, {{black wetsuit}}, {{goggles}}, standing", "shoes"], "a full change of clothes still replaces everything, with extras on top");
+eq([text(c), c.characters[0].negative], ["small yordle, blue skin, short hair, fin ears, webbed hands, {{black wetsuit}}, {{goggles}}, {{standing}}", "shoes"], "a full change of clothes still replaces everything, with extras on top");
 const sent = B.buildNovelAIPayload({ globals: { ...globals, cast: [fizz] }, panel: { actors: [{ id: 1, tags: "standing", states: [{ slot: "removed", tags: "jacket" }] }] } }).parameters;
 eq([sent.v4_negative_prompt.caption.char_captions[0].char_caption, sent.characterPrompts[0].uc], ["jacket", "jacket"], "the request carries the per-character negative");
 eq(B.buildNovelAIPayload({ globals: { ...globals, cast: [fizz] }, panel: { actors: [{ id: 1, tags: "standing", states: [] }] } }).parameters.v4_negative_prompt.caption.char_captions[0].char_caption, "", "and it is empty when nothing was taken off");
 
 // ---- the fixed look against a passing change of the same body part: the panel wins, and it is pointed out
 c = one([{ slot: "body", tags: "red skin" }]);
-eq(text(c), "small yordle, short hair, fin ears, webbed hands, brown shorts, black jacket, {{red skin}}, standing", "a changed skin colour replaces the fixed one in that panel");
+eq(text(c), "small yordle, short hair, fin ears, webbed hands, brown shorts, black jacket, {{red skin}}, {{standing}}", "a changed skin colour replaces the fixed one in that panel");
 ok(c.warnings.some((w) => /^피즈: 고정 외형 ‘blue skin’와\(과\) 이 컷의 ‘red skin’ \(이어지는 상태 · 몸 상태\)가 서로 달라 \(skin의 색\)\. 이 컷에는 ‘red skin’만 보냈어/.test(w)), `the conflict is shown as a warning: ${c.warnings}`);
 ok(c.dropped.some((d) => d.tag === "blue skin" && /^이 컷의 ‘red skin’ \(이어지는 상태 · 몸 상태\)와 부딪혀서 뺐어/.test(d.reason)), "and in the left-out list");
 c = one([{ slot: "body", tags: "long hair" }]);

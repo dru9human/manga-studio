@@ -498,8 +498,23 @@
     layout.source = "직접 편집";
     return normalize(layout, panels);
   }
-  const resolution = (box) =>
-    box.w / box.h > 1.25 ? [1216, 832] : box.w / box.h < 0.8 ? [832, 1216] : [1024, 1024];
+  /* The picture size for a panel: the panel's own shape, as near as multiples of 64 allow, at 85-100% of
+     1024×1024 pixels. NovelAI prices a picture by its pixels, not by its orientation: up to 1024×1024 pixels
+     (and 28 steps, one at a time) costs Opus nothing. Shapes longer than 2.4:1 are drawn at 2.4:1 and
+     cropped, because the image model composes badly beyond that. */
+  const MAX_PIXELS = 1024 * 1024;
+  function resolution(box) {
+    const want = clamp((box?.w || 1) / (box?.h || 1), 1 / 2.4, 2.4);
+    let best = null;
+    for (let w = 512; w <= 1536; w += 64)
+      for (let h = 512; h <= 1536; h += 64) {
+        const area = w * h;
+        if (area > MAX_PIXELS || area < MAX_PIXELS * 0.85) continue;
+        const miss = Math.abs(Math.log(w / h / want));
+        if (!best || miss < best.miss - 1e-9 || (Math.abs(miss - best.miss) <= 1e-9 && area > best.area)) best = { w, h, miss, area };
+      }
+    return [best.w, best.h];
+  }
 
   /* ------------------------------------------------------------------
    * Doujinshi-style page layouts.

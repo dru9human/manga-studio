@@ -122,7 +122,10 @@ ok(names.filter((n) => n === "save").length === names.filter((n) => n === "resto
 // ---- project model
 const project = P.normalizeProject({ pages: [[{ summary: "a", lines: [{ speaker: 1, text: "새 형식", tone: "speech" }], sfx: ["ざっ"] }, { summary: "b", dialogue: "옛 메모" }, { summary: "c", texts: [{ kind: "sfx", text: "쾅", x: 0.3, y: 0.4, rot: 10, tone: "light", manual: true }] }, { summary: "d" }]],
   settings: { fontDialogue: "nope", fontSfx: "brush", sfxLang: "ja" }, globals: { mono: true } });
-eq(project.pages[0].map((p) => p.texts.map((t) => `${t.kind}:${t.text}:${t.placed}`)), [["speech:새 형식:false", "sfx:ざっ:false"], ["speech:옛 메모:false"], ["sfx:쾅:true"], []], "planner output, old memos and saved lettering all load");
+eq(project.pages[0].map((p) => p.texts.map((t) => `${t.kind}:${t.text}:${t.placed}`)), [["speech:새 형식:false"], ["speech:옛 메모:false"], ["sfx:쾅:true"], []], "planner output, old memos and saved lettering all load");
+eq([project.settings.sfxAfter, project.pages[0].map((p) => p.sfxPlan)], [true, [["ざっ"], [], [], []]], "the planner's sound effects wait as hints until the pictures are drawn (V6.11)");
+const placedAtOnce = P.normalizeProject({ pages: [[{ summary: "a", lines: [], sfx: ["ざっ", " ", "쾅쾅쾅쾅쾅쾅쾅쾅쾅쾅쾅쾅쾅쾅쾅쾅쾅"] }]], settings: { sfxAfter: false } });
+eq([placedAtOnce.settings.sfxAfter, placedAtOnce.pages[0][0].texts.map((t) => `${t.kind}:${t.text}:${t.ai}`), placedAtOnce.pages[0][0].sfxPlan], [false, ["sfx:ざっ:true", "sfx:쾅쾅쾅쾅쾅쾅쾅쾅쾅쾅쾅쾅쾅쾅쾅쾅:true"], []], "switched off, they are lettered with the plan as before");
 eq([project.settings.fontDialogue, project.settings.fontSfx, project.settings.sfxLang, project.globals.mono], ["jua", "brush", "ja", true], "lettering settings load with safe defaults");
 const again = P.normalizeProject(JSON.parse(JSON.stringify(project)));
 eq(again.pages[0].map((p) => p.texts), project.pages[0].map((p) => p.texts), "saving and loading keeps lettering exactly");

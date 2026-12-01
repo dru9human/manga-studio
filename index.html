@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko" data-version="6.10.0" data-updated="2026-12-01T11:02:55+09:00">
+<html lang="ko" data-version="6.11.0" data-updated="2026-12-01T12:55:53+09:00">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -7,18 +7,18 @@
 <meta name="robots" content="noindex">
 <title>Manga Tag Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23bba4ff%22/%3E%3Cpath d=%22M8 7h7v18H8zM17 7h7v8h-7zM17 17h7v8h-7z%22 fill=%22%2322202b%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=6.10.0">
-<script defer src="vendor/fflate.js?v=6.10.0"></script>
-<script defer src="layout.js?v=6.10.0"></script>
-<script defer src="bubbles.js?v=6.10.0"></script>
-<script defer src="backend.js?v=6.10.0"></script>
-<script defer src="project.js?v=6.10.0"></script>
-<script defer src="app.js?v=6.10.0"></script>
+<link rel="stylesheet" href="styles.css?v=6.11.0">
+<script defer src="vendor/fflate.js?v=6.11.0"></script>
+<script defer src="layout.js?v=6.11.0"></script>
+<script defer src="bubbles.js?v=6.11.0"></script>
+<script defer src="backend.js?v=6.11.0"></script>
+<script defer src="project.js?v=6.11.0"></script>
+<script defer src="app.js?v=6.11.0"></script>
 </head>
 <body data-pane="story">
 <header class="topbar">
-  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.10.0</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
-  <div class="top-actions"><span id="save-state" class="save-state" role="status">준비 중</span><button id="undo" class="icon-btn" title="실행 취소 · Ctrl+Z" aria-label="실행 취소">↶</button><button id="redo" class="icon-btn" title="다시 실행 · Ctrl+Shift+Z" aria-label="다시 실행">↷</button><span class="divider"></span><button id="import-btn" class="btn subtle"><span class="wide-only">프로젝트 </span>열기</button><button id="export-btn" class="btn"><span class="wide-only">프로젝트 </span>저장</button><button id="api-settings" class="btn purple">⚙<span class="wide-only"> API 연결</span></button></div>
+  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.11.0</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
+  <div class="top-actions"><span id="save-state" class="save-state" role="status">준비 중</span><button id="undo" class="icon-btn" title="실행 취소 · Ctrl+Z" aria-label="실행 취소">↶</button><button id="redo" class="icon-btn" title="다시 실행 · Ctrl+Shift+Z" aria-label="다시 실행">↷</button><span class="divider"></span><button id="import-btn" class="btn subtle" aria-haspopup="menu">파일</button><button id="export-btn" class="btn" aria-haspopup="menu" title="페이지를 PNG 그림으로 저장">저장</button><button id="api-settings" class="btn purple">⚙<span class="wide-only"> API 연결</span></button></div>
 </header>
 <div class="workspace">
 <aside class="sidebar" data-pane-name="story">
@@ -28,6 +28,8 @@
   <div class="row between"><p id="story-count" class="story-count tiny muted" aria-live="polite"></p><button id="clear-story" class="btn small subtle" type="button">전체 지우기</button></div>
   <div class="grid3"><label>페이지 수<input id="page-count" type="number" min="1" max="20" value="2" inputmode="numeric"></label><label>최소 컷<input id="min-cut-count" type="number" min="1" max="8" value="4" inputmode="numeric"></label><label>최대 컷<input id="max-cut-count" type="number" min="1" max="8" value="6" inputmode="numeric"></label></div>
   <div class="grid2"><label>읽기 방향<select id="direction"><option value="rtl">← 우 → 좌 · 일본식</option><option value="ltr">→ 좌 → 우 · 한국식</option></select></label><label>효과음 글자<select id="sfx-lang"><option value="mix">일본어 + 한국어 섞기</option><option value="ja">일본어 (ざっ · ビクッ)</option><option value="ko">한국어 (저벅 · 움찔)</option></select></label></div>
+  <label class="check"><input type="checkbox" id="sfx-after"> 효과음은 그림을 다 그린 뒤 그림 보고 넣기</label>
+  <p class="hint">켜 두면 컷 나눌 때는 효과음을 붙이지 않고 후보로만 들고 있어. 빈 컷을 다 그리면 컷 나누기 AI가 그림을 보고 효과음과 효과(땀·떨림 등)를 넣어. 끄면 예전처럼 컷 나눌 때 바로 붙여.</p>
   <label class="field-label">AI가 컷 나누는 방식<select id="plan-split"><option value="auto">빠르게 · 콘티 → 페이지별 동시</option><option value="once">한 번에 · 요청 1번 (느려)</option></select></label>
   <p class="hint">‘빠르게’는 3쪽 이상일 때 콘티(누가 어느 컷에 나오는지, 이어지는 옷·소품)를 먼저 정하고, 컷마다의 태그·대사·효과음은 페이지별로 한꺼번에 받아. 결과가 마음에 안 들면 ‘한 번에’로 바꿔 봐.</p>
   <button id="quick-make" class="btn primary full big">✦ 뚝딱 만들기</button>
@@ -130,6 +132,7 @@
       <div class="grid2 space-top"><label>대사 글꼴<select id="font-dialogue"></select></label><label>효과음 글꼴<select id="font-sfx"></select></label></div><p class="hint">글꼴은 Google Fonts에서 불러와.</p>
     </details>
   </div>
+  <div id="cut-bar" class="cut-bar" role="group" aria-label="선택한 컷"><span id="cut-bar-label" class="cut-bar-label"></span><button id="cut-redraw" class="btn primary small" type="button">↻ 다시 그리기</button><button id="cut-open" class="btn subtle small" type="button">✎ 컷 설정</button></div>
   <div class="paper-well" id="paper-dropzone"><div class="paper" id="paper"><svg id="page-svg" viewBox="0 0 1000 1400" role="group" aria-label="편집 가능한 만화 페이지"></svg></div></div>
   <div class="canvas-caption"><span id="canvas-help"></span><span>1000 × 1400 px</span></div>
   <div class="layout-note"><span class="note-icon">✦</span><div><strong>이 페이지의 연출</strong><p id="layout-reason"></p></div></div>
@@ -214,6 +217,9 @@
     </details>
   </div>
 </aside></div>
+<div id="file-menu" class="pop-menu" role="menu" hidden><button id="open-project" type="button" role="menuitem">프로젝트 열기 <small>.json</small></button><button id="backup-project" type="button" role="menuitem">프로젝트 파일로 백업 <small>.json · 다른 기기로 옮길 때</small></button></div>
+<div id="save-menu" class="pop-menu" role="menu" hidden><button id="save-this" type="button" role="menuitem">이 페이지만</button><button id="save-all" type="button" role="menuitem">전체 페이지</button></div>
+<button id="share-ready" class="btn primary share-ready" type="button" hidden></button>
 <nav id="pane-nav" class="pane-nav" aria-label="화면 전환"><button data-pane="story" type="button"><b>✎</b>이야기</button><button data-pane="page" type="button"><b>▥</b>원고</button><button data-pane="cut" type="button"><b>▧</b><span id="pane-cut-label">컷</span></button></nav>
 
 <dialog id="keys-dialog"><form id="keys-form"><div class="row between"><div><span class="eyebrow">API CONNECTION</span><h2>API 연결</h2></div><button type="button" id="close-keys" class="icon-btn" aria-label="닫기">×</button></div>

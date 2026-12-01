@@ -28,7 +28,7 @@ const OUTLINE = {
   ],
 };
 const pageAnswer = (n, count) => ({ panels: Array.from({ length: count }, (_, i) => ({
-  actors: [{ id: 1, tags: `p${n}c${i + 1} pose` }, { id: 2, tags: "tentacles waving" }, { id: 9, tags: "nobody" }],
+  actors: [{ id: 1, expression: i ? "" : "happy", action: i ? "" : "running", tags: `p${n}c${i + 1} pose` }, { id: 2, tags: "tentacles waving" }, { id: 9, tags: "nobody" }],
   lines: i ? [] : [{ speaker: 1, text: `${n}쪽 대사`, tone: "speech" }, { speaker: 2, text: "꾸르륵", tone: "speech" }],
   sfx: ["두근", "없는말"], interaction: "", camera: i ? "close-up" : "wide shot", composition: "", mood: "calm", setting: "", common: "", importance: i ? 2 : 4, beat: "action", aspect: "wide", reason: "흐름", blocking: "",
   summary: "the page writer may not rename the panel", scene: 7,
@@ -79,7 +79,7 @@ const ask = (extra = {}) => B.planWithAI({ story: STORY, pages: 3, minCuts: 2, m
   eq(outlineText.split("\n")[0], single.split("\n")[0], "the storyboard request opens exactly like the one-request plan");
   ok(outlineText.includes("Make exactly 3 page(s), each with 2 to 3 panels") && outlineText.includes('"name":"피즈"') && outlineText.includes("- states: the actor's CONTINUING conditions") && outlineText.includes("- side: left | center | right | auto"),
     "it decides pages, cast, states and sides");
-  ok(!outlineText.includes("- lines:") && !outlineText.includes("- sfx:") && !outlineText.includes("- camera:") && !outlineText.includes("- importance:") && !outlineText.includes("  - tags: what is true for THIS panel only"),
+  ok(!outlineText.includes("- lines:") && !outlineText.includes("- sfx:") && !outlineText.includes("- camera:") && !outlineText.includes("- importance:") && !outlineText.includes("  - tags: anything else") && !outlineText.includes("  - expression:"),
     "and leaves the panels' tags, dialogue and sound effects to the second step");
   ok(outlineText.includes("[1] 1번째 문단이야.") && outlineText.includes("[12] 12번째 문단이야.") && outlineText.includes("- from, to:"), "the story is numbered, and each panel says which blocks it shows");
   ok(outlineText.length < single.length, `the storyboard request is shorter than the full one (${outlineText.length} < ${single.length})`);
@@ -99,8 +99,8 @@ const ask = (extra = {}) => B.planWithAI({ story: STORY, pages: 3, minCuts: 2, m
     "panels and their summaries are the storyboard's; a panel without a summary is dropped");
   eq(r.pages.map((pg) => pg.panels.map((p) => p.scene)), [[1, 1], [1, 1], [2, 2]], "so are the scenes");
   eq(r.pages.flatMap((pg) => pg.panels.map((p) => p.actors.map((a) => `${a.id}:${a.tags}:${a.side}`).join(" + "))),
-    ["1:p1c1 pose:left", "1:p1c2 pose:left", "1:p2c1 pose:left + 2:tentacles waving:right", "1:p2c2 pose:left", "1:p3c1 pose:auto + 2:tentacles waving:auto", ""],
-    "who is in a panel and on which side comes from the storyboard, the tags from the page; nobody is added by a page");
+    ["1:happy, running, p1c1 pose:left", "1:p1c2 pose:left", "1:happy, running, p2c1 pose:left + 2:tentacles waving:right", "1:p2c2 pose:left", "1:happy, running, p3c1 pose:auto + 2:tentacles waving:auto", ""],
+    "who is in a panel and on which side comes from the storyboard, the tags (expression and action first) from the page; nobody is added by a page");
   eq(r.pages.flatMap((pg) => pg.panels.map((p) => p.actors.find((a) => a.id === 1)?.states.map((s) => `${s.slot}=${s.tags}`).join() ?? "-")),
     ["held=fishing rod", "held=fishing rod", "held=fishing rod", "", "", "-"], "a state runs from its start to its end across pages, also where the storyboard did not repeat it");
   eq([r.cast.map((c) => `${c.id} ${c.name} ${c.look}`), r.scenes.map((s) => s.name)], [["1 피즈 blue yordle", "2 문어 red octopus"], ["부두", "바다"]], "the editor's cast entry is kept as the user wrote it; the new member and the scenes are added");
@@ -108,7 +108,8 @@ const ask = (extra = {}) => B.planWithAI({ story: STORY, pages: 3, minCuts: 2, m
     [["1:2쪽 대사", "2:꾸르륵"], ["두근"], "wide shot", 4, []], "dialogue, sound effects (known words only), camera and weight come from the page");
   eq([r.planner, r.model, r.warnings], ["gemini", "gemini-3.6-flash", []], "the result names the AI and has nothing to warn about");
   ok(ai.log.schemas[0].properties.pages.items.properties.panels.items.propertyOrdering.join() === "summary,scene,actors,from,to" && ai.log.schemas[1].propertyOrdering.join() === "panels"
-    && !("summary" in ai.log.schemas[1].properties.panels.items.properties) && !("states" in ai.log.schemas[1].properties.panels.items.properties.actors.items.properties), "each step has its own, smaller answer shape");
+    && !("summary" in ai.log.schemas[1].properties.panels.items.properties) && !("states" in ai.log.schemas[1].properties.panels.items.properties.actors.items.properties)
+    && ai.log.schemas[1].properties.panels.items.properties.actors.items.propertyOrdering.join() === "id,expression,action,tags", "each step has its own, smaller answer shape; a page writes expression and action first");
   const page2 = ai.log.prompts.find((p) => p.includes("Page 2 of 3 has 2 panel(s)")),
     page3 = ai.log.prompts.find((p) => p.includes("Page 3 of 3 has 2 panel(s)")),
     page1 = ai.log.prompts.find((p) => p.includes("Page 1 of 3 has 2 panel(s)"));
@@ -121,7 +122,7 @@ const ask = (extra = {}) => B.planWithAI({ story: STORY, pages: 3, minCuts: 2, m
   ok(page3.includes("Blocks 8 to 12 belong to this page") && page3.includes('"summary":"둘이 바다로 나간다","scene":2,"actors"'), "a page whose block numbers are unusable gets what lies after the page before it");
   ok(page2.includes('"name":"문어","kind":"character","look":"red octopus"') && page2.includes('"name":"바다","tags":"open sea, noon"') && !page2.includes("Make exactly") && !page2.includes("Existing cast:") && !page2.includes("- states: the actor's CONTINUING"),
     "it is given the finished cast and scenes, and is not asked to decide them again");
-  ok(page2.startsWith(single.split("\n")[0].replace(/ Turn the story into manga pages\.$/, "")) && ["- lines:", "- sfx:", "- camera:", "- importance:", "  - tags: what is true for THIS panel only", "Korean sound words come ONLY from this list"].every((s) => page2.includes(s)),
+  ok(page2.startsWith(single.split("\n")[0].replace(/ Turn the story into manga pages\.$/, "")) && ["- lines:", "- sfx:", "- camera:", "- importance:", "  - expression: the face in THIS panel", "  - action: what the body does", "  - tags: anything else true for THIS panel only", "Korean sound words come ONLY from this list"].every((s) => page2.includes(s)),
     "it opens with the same role and carries the rules for tags, dialogue, sound effects and rhythm");
   for (const line of single.split("\n").filter((l) => /^(- When |- KEEP TAGS SHORT|- The camera decides|- lines:|- camera:|- setting:|- importance:|- beat:|- aspect:|- reason:)/.test(l)))
     ok(page2.includes(line), `rule kept word for word in the page request: ${line.slice(0, 40)}…`);
@@ -141,7 +142,7 @@ const ask = (extra = {}) => B.planWithAI({ story: STORY, pages: 3, minCuts: 2, m
   ai = fakeAI({ page: (n, count) => (n === 2 && ++tries === 1 ? response(429, { error: { message: "quota" } }) : pageAnswer(n, count)) });
   B.configure({ fetch: ai.fetch });
   r = await ask();
-  eq([ai.log.pageOrder.filter((n) => n === 2).length, ai.log.pageOrder.filter((n) => n !== 2).length, r.pages[1].panels[0].actors[0].tags], [2, 2, "p2c1 pose"], "a busy answer (429) for one page: that page is asked for once more");
+  eq([ai.log.pageOrder.filter((n) => n === 2).length, ai.log.pageOrder.filter((n) => n !== 2).length, r.pages[1].panels[0].actors[0].tags], [2, 2, "happy, running, p2c1 pose"], "a busy answer (429) for one page: that page is asked for once more");
   let wrong = 0;
   ai = fakeAI({ page: (n, count) => pageAnswer(n, n === 1 && ++wrong <= 1 ? count + 1 : count) });
   B.configure({ fetch: ai.fetch });
@@ -171,7 +172,7 @@ const ask = (extra = {}) => B.planWithAI({ story: STORY, pages: 3, minCuts: 2, m
   B.configure({ fetch: ai.fetch });
   r = await ask();
   ok(ai.log.prompts.length === 5 && ai.log.schemas.slice(1).every((s) => s === null) && ai.log.prompts[1].includes('Output format: reply with ONE JSON code block') && ai.log.prompts[1].includes('"from":1,"to":1')
-    && ai.log.prompts[2].includes('{"panels":[{"actors":[{"id":1,"tags":""}]') && r.pages.length === 3, "after a refused schema the shape is written into the storyboard and page requests");
+    && ai.log.prompts[2].includes('{"panels":[{"actors":[{"id":1,"expression":"","action":"","tags":""}]') && r.pages.length === 3, "after a refused schema the shape is written into the storyboard and page requests");
 
   // ---- Grok: the request is handed over, the answer collected later
   B.configure({ storage: null, reset: true, retryPause: 0, pollPause: 1 });
@@ -205,7 +206,7 @@ const ask = (extra = {}) => B.planWithAI({ story: STORY, pages: 3, minCuts: 2, m
   calls.length = 0;
   B.configure({ fetch: deferredGrok({ polls: 1, answerFor: (body) => grok(body.messages[0].content.includes("This is step 1 of 2") ? OUTLINE : pageAnswer(Number(body.messages[0].content.match(/Page (\d+) of/)[1]), 2)) }) });
   r = await ask();
-  eq([calls.filter((c) => c.method === "POST").length, r.pages.length, r.pages[1].panels[0].actors[0].tags, r.planner], [4, 3, "p2c1 pose", "grok"], "two-step planning works the same way with Grok, every request handed over");
+  eq([calls.filter((c) => c.method === "POST").length, r.pages.length, r.pages[1].panels[0].actors[0].tags, r.planner], [4, 3, "happy, running, p2c1 pose", "grok"], "two-step planning works the same way with Grok, every request handed over");
   calls.length = 0;
   B.configure({ fetch: async (url, options = {}) => { calls.push(options.method || "GET"); return options.method === "POST" ? response(200, { request_id: "gone" }) : response(404, { error: "no such request" }); } });
   e = await ask({ pages: 1 }).catch((x) => x);

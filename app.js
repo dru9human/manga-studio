@@ -348,7 +348,7 @@
         )
         .catch(() => {
           $("save-state").textContent = "수동 저장 필요";
-          toast("브라우저 저장 공간이 부족해. 프로젝트 저장 버튼으로 JSON을 내려받아 줘.", true);
+          toast("브라우저 저장 공간이 부족해. 파일 → 프로젝트 파일로 백업으로 내려받아 줘.", true);
         });
     }, wait);
   }
@@ -403,6 +403,7 @@
     });
     $("sfx-lang").value = state.settings.sfxLang;
     $("plan-split").value = state.settings.planSplit;
+    $("sfx-after").checked = state.settings.sfxAfter;
     $("scene-seed").checked = state.settings.sceneSeed;
     $("use-coords").checked = state.settings.useCoords;
     $("fill-blank-cast").checked = state.settings.fillBlankCast;
@@ -578,6 +579,9 @@
     queueFonts();
     if (!drag) $("page-svg").style.touchAction = editMode === "view" ? "pan-y" : "none";
     $("pane-cut-label").textContent = `컷 ${label()}`;
+    const chosen = state.pages[selected[0]]?.[selected[1]];
+    $("cut-bar-label").textContent = `${label()} 컷`;
+    $("cut-redraw").textContent = chosen?.image ? "↻ 다시 그리기" : "✦ 이 컷 그리기";
     $("free-layout").textContent = layout().mode === "free" ? "✓ 자유 배치 사용 중" : "✥ 자유 배치로 전환";
     $("free-layout").disabled = layout().mode === "free";
     $("canvas-help").textContent =
@@ -823,7 +827,7 @@ ${story}`;
   <label class="check"><input type="checkbox" data-actor-field="on"${a ? " checked" : ""}><span class="char-dot" style="background:${castColor(c.id)}"></span> <span>${esc(c.name)}${c.kind === "prop" ? ' <span class="muted">소품</span>' : ""}</span></label>${
     a
       ? `
-  <label class="mini-label">${c.kind === "prop" ? "이 컷에서의 모습" : "동작 · 이 컷에서만"}<textarea data-actor-field="tags" class="field" spellcheck="false" placeholder="${c.kind === "prop" ? "비워도 돼" : "자세·행동·표정 태그"}">${esc(a.tags)}</textarea></label>
+  <label class="mini-label">${c.kind === "prop" ? "이 컷에서의 모습" : "표정·동작 · 이 컷에서만"}<textarea data-actor-field="tags" class="field" spellcheck="false" placeholder="${c.kind === "prop" ? "비워도 돼" : "표정, 동작 순서로 (예: sad, teary eyes, running)"}">${esc(a.tags)}</textarea></label>
   <div class="state-box" data-state-box>${stateRows(c, a)}</div>${
     c.kind === "character"
       ? `
@@ -1185,12 +1189,35 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
   /* The planner AI looks at the finished pictures and letters sound effects and effect marks that fit them
      (shivers, sweat, anger…). What an AI lettered before and nobody touched is replaced by the new choice;
      balloons and everything the user added, moved or edited stay, and the AI is told to keep clear of them. */
-  async function addEffects(pageIndexes) {
+  /* The planner's sound effects that waited as hints, lettered by rule where the story AI cannot look. */
+  function placePlannedSfx(pageIndexes) {
+    let count = 0;
+    for (const pi of pageIndexes)
+      for (const p of state.pages[pi] || []) {
+        if (!p.sfxPlan?.length || p.texts.some((t) => t.kind === "sfx")) continue;
+        const items = T.fromPlan([], p.sfxPlan).slice(0, 24 - p.texts.length);
+        p.texts.push(...items);
+        count += items.length;
+      }
+    if (count) placePending(state);
+    return count;
+  }
+  /* auto: called when the pictures are done. Without a story AI the hints are placed by rule instead of
+     opening the key dialog, and the result goes into the batch note. */
+  async function addEffects(pageIndexes, { auto = false } = {}) {
     if (busy) return;
     const ai = B.planner();
-    if (!ai.ready) return openKeys(`그림을 보고 효과음을 넣으려면 ${ai.name} 키가 필요해.`);
+    if (!ai.ready) {
+      if (!auto) return openKeys(`그림을 보고 효과음을 넣으려면 ${ai.name} 키가 필요해.`);
+      remember();
+      const placed = placePlannedSfx(pageIndexes);
+      if (!placed) return undoStack.pop();
+      changed();
+      $("batch-status").textContent += ` ${ai.name} 키가 없어서 컷 나누기 때 고른 효과음 ${placed}개를 규칙대로 놓았어.`;
+      return;
+    }
     const pages = pageIndexes.filter((pi) => state.pages[pi].some((p) => p.image));
-    if (!pages.length) return toast("그림이 들어간 컷이 없어. 그림을 먼저 그려 줘.", true);
+    if (!pages.length) return auto ? undefined : toast("그림이 들어간 컷이 없어. 그림을 먼저 그려 줘.", true);
     remember();
     setBusy(true, `${ai.i} 컷 그림을 보고 효과음을 고르는 중…`);
     let sfx = 0,
@@ -1211,7 +1238,8 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
             jpeg: await panelSnapshot(pi, ci, boxes[ci]),
             summary: p.summary,
             lines: p.texts.filter((t) => T.BALLOONS.includes(t.kind) || t.kind === "caption").map((t) => t.text.replace(/\n/g, " ")),
-            planned: p.texts.filter((t) => autoEffect(t) && t.kind === "sfx").map((t) => t.text),
+            // the story planner's words first, then what an earlier pass lettered (it is about to be replaced)
+            planned: [...new Set([...(p.sfxPlan || []), ...p.texts.filter((t) => autoEffect(t) && t.kind === "sfx").map((t) => t.text)])],
             keep: p.texts
               .filter((t) => !autoEffect(t))
               .map((t) => {
@@ -1257,7 +1285,9 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       changed();
       renderTextBar();
       const done = sfx || marks ? `효과음 ${sfx}개와 효과 ${marks}개를 그림에 맞춰 넣었어${replaced ? ` (전에 AI가 넣은 ${replaced}개는 바꿨어)` : ""}.` : "";
+      if (auto) $("batch-status").textContent += failure ? ` 효과음은 넣지 못했어: ${failure.message} 원고 화면의 ‘효과음 넣기’로 다시 할 수 있어.` : ` ${done || "그림에 어울리는 효과음은 없다고 했어."}`;
       if (failure) toast(`${done ? done + " " : ""}효과음 넣기를 멈췄어: ${failure.message}`, true);
+      else if (auto) toast($("batch-status").textContent);
       else toast(done ? `${done} 어색한 건 끌어서 옮기거나 지워 줘. 실행 취소 한 번이면 전으로 돌아가.` : "그림에 어울리는 효과음이 없다고 했어. 조용한 컷들인가 봐.");
     }
   }
@@ -1305,6 +1335,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     }
     if (!value) clearInterval(busyTicker);
     busy = value;
+    document.body.classList.toggle("is-busy", value);
     $("busy-status").hidden = !value;
     $("busy-label").textContent = labelText;
     document.querySelector(".sidebar").inert = value;
@@ -1318,6 +1349,8 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       "relayout",
       "relayout-all",
       "generate-all",
+      "cut-redraw",
+      "cut-open",
       "mode-view",
       "mode-text",
       "add-speech",
@@ -1610,11 +1643,11 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
         }
     return project;
   }
-  async function savePage() {
-    const panels = clone(page()),
-      lay = clone(layout()),
-      settings = clone(state.settings),
-      pageIndex = selected[0];
+  /* One page as a PNG, exactly as it prints: frames, pictures, overlays, balloons, effects. */
+  async function pageBlob(pageIndex) {
+    const panels = clone(state.pages[pageIndex]),
+      lay = clone(state.layouts[pageIndex]),
+      settings = clone(state.settings);
     const canvas = document.createElement("canvas");
     canvas.width = L.W;
     canvas.height = L.H;
@@ -1622,68 +1655,123 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, L.W, L.H);
     const geo = L.geometry(lay, settings);
-    try {
-      for (let i = 0; i < panels.length; i++) {
-        const p = panels[i],
-          pts = geo.polygons[i],
-          path = () => {
-            ctx.beginPath();
-            pts.forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-            ctx.closePath();
-          };
-        ctx.save();
+    for (let i = 0; i < panels.length; i++) {
+      const p = panels[i],
+        pts = geo.polygons[i],
+        path = () => {
+          ctx.beginPath();
+          pts.forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+          ctx.closePath();
+        };
+      ctx.save();
+      path();
+      ctx.clip();
+      if (p.image) {
+        const im = await bitmap(p.image.image),
+          ir = imageRect({ width: im.width, height: im.height }, geo.boxes[i], p);
+        ctx.drawImage(im, ir.x, ir.y, ir.w, ir.h);
+      }
+      ctx.restore();
+      const width = p.border ?? settings.border;
+      if (width) {
         path();
-        ctx.clip();
-        if (p.image) {
-          const im = await bitmap(p.image.image),
-            ir = imageRect({ width: im.width, height: im.height }, geo.boxes[i], p);
-          ctx.drawImage(im, ir.x, ir.y, ir.w, ir.h);
-        }
-        ctx.restore();
-        const width = p.border ?? settings.border;
-        if (width) {
-          path();
-          ctx.lineWidth = width;
-          ctx.lineJoin = "round";
-          ctx.strokeStyle = settings.borderColor;
-          ctx.stroke();
+        ctx.lineWidth = width;
+        ctx.lineJoin = "round";
+        ctx.strokeStyle = settings.borderColor;
+        ctx.stroke();
+      }
+    }
+    // Transparent overlays are painted after ALL frames so they can cross gutters and frame borders.
+    await ensureFonts().catch(() => {});
+    for (let i = 0; i < panels.length; i++)
+      if (panels[i].breakoutImage) {
+        const p = panels[i],
+          im = await bitmap(p.breakoutImage.image),
+          ir = breakoutRect({ width: im.width, height: im.height }, geo.boxes[i], p);
+        ctx.drawImage(im, ir.x, ir.y, ir.w, ir.h);
+      }
+    // Balloons, sound effects and stickers: same geometry as on screen.
+    const fonts = fontChoice();
+    panels.forEach((p, i) => {
+      for (const group of T.groups(p.texts)) T.drawGroup(ctx, group.map((item) => T.layout(item, geo.boxes[i], measure, fonts)));
+    });
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw Error("PNG 변환에 실패했어.");
+    return blob;
+  }
+  const pageFileName = (pi) => `manga-page-${String(pi + 1).padStart(2, "0")}.png`;
+  /* iPhone and iPad keep downloads in Files, not in Photos: there the pictures go to the share sheet, whose
+     "이미지 저장" puts them into Photos. Elsewhere they are downloaded (on Android they show up in the gallery). */
+  const sharesPictures = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  async function deliverPictures(files) {
+    if (sharesPictures() && navigator.canShare?.({ files })) {
+      try {
+        await navigator.share({ files });
+        return "shared";
+      } catch (e) {
+        if (e?.name === "AbortError") return "cancelled";
+        // Drawing the pages took longer than the tap counts for: one more tap opens the share sheet.
+        if (e?.name === "NotAllowedError") {
+          offerShare(files);
+          return "offered";
         }
       }
-      // Transparent overlays are painted after ALL frames so they can cross gutters and frame borders.
-      await ensureFonts().catch(() => {});
-      for (let i = 0; i < panels.length; i++)
-        if (panels[i].breakoutImage) {
-          const p = panels[i],
-            im = await bitmap(p.breakoutImage.image),
-            ir = breakoutRect({ width: im.width, height: im.height }, geo.boxes[i], p);
-          ctx.drawImage(im, ir.x, ir.y, ir.w, ir.h);
-        }
-      // Balloons, sound effects and stickers: same geometry as on screen.
-      const fonts = fontChoice();
-      panels.forEach((p, i) => {
-        for (const group of T.groups(p.texts)) T.drawGroup(ctx, group.map((item) => T.layout(item, geo.boxes[i], measure, fonts)));
-      });
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-      if (!blob) throw Error("PNG 변환에 실패했어.");
-      download(blob, `manga-page-${pageIndex + 1}.png`);
-      toast("페이지 PNG 저장 완료. 편집 표시와 컷 번호는 제외되고, 이미지가 없는 컷은 빈칸으로 저장돼.");
+    }
+    for (const [i, file] of files.entries()) {
+      if (i) await new Promise((r) => setTimeout(r, 400)); // browsers drop downloads started in the same instant
+      download(file, file.name);
+    }
+    return "downloaded";
+  }
+  function offerShare(files) {
+    const button = $("share-ready");
+    button.hidden = false;
+    button.textContent = `📷 사진에 저장 (${files.length}장)`;
+    button.onclick = async () => {
+      button.hidden = true;
+      try {
+        await navigator.share({ files });
+      } catch (e) {
+        if (e?.name !== "AbortError") toast(`공유 창을 열지 못했어: ${e.message}`, true);
+      }
+    };
+    toast("그림이 준비됐어. 화면 아래 ‘사진에 저장’을 눌러 줘.");
+  }
+  /* 저장: the page on screen, or every page, as PNG pictures. */
+  async function savePages(which) {
+    if (busy) return;
+    $("save-menu").hidden = true;
+    const pages = which === "all" ? state.pages.map((_, pi) => pi) : [selected[0]];
+    setBusy(true, pages.length > 1 ? `페이지 ${pages.length}장을 PNG로 만드는 중…` : "페이지를 PNG로 만드는 중…");
+    try {
+      const files = [];
+      for (const [n, pi] of pages.entries()) {
+        if (pages.length > 1) $("busy-label").textContent = `페이지를 PNG로 만드는 중 ${n + 1}/${pages.length}`;
+        files.push(new File([await pageBlob(pi)], pageFileName(pi), { type: "image/png" }));
+      }
+      setBusy(false);
+      const how = await deliverPictures(files),
+        what = pages.length > 1 ? `페이지 ${pages.length}장` : `${pages[0] + 1}쪽`;
+      if (how === "downloaded") toast(`${what}을 PNG로 저장했어. 편집 표시와 컷 번호는 빼고, 그림이 없는 컷은 빈칸으로 저장돼.`);
+      if (how === "shared") toast(`${what}을 공유 창으로 보냈어. ‘이미지 저장’을 누르면 사진 앱에 들어가.`);
     } catch (e) {
       toast(e.message, true);
+    } finally {
+      if (busy) setBusy(false);
     }
   }
+  /* The page shown in the editor (the toolbar's PNG button). */
+  const savePage = () => savePages("this");
+
   async function generate() {
     if (busy) return;
     const [pi, ci] = selected,
       cutLabel = label(),
       body = generationBody();
     if (!B.keys.get("novelai")) return openKeys("NovelAI 토큰을 먼저 넣어 줘.");
-    if (
-      !confirm(
-        `${cutLabel} 컷 이미지 1장을 NovelAI로 생성할까?\n${body.globals.width} × ${body.globals.height} · 설정에 따라 Anlas가 들 수 있어.`,
-      )
-    )
-      return;
-    setBusy(true, `${cutLabel} 컷을 NovelAI로 생성 중…`);
+    // No question first: one picture, and the one it replaces comes back with ↶ (undo).
+    const had = !!state.pages[pi][ci].image;
+    setBusy(true, `${cutLabel} 컷을 NovelAI로 ${had ? "다시 " : ""}그리는 중… (${body.globals.width}×${body.globals.height})`);
     $("generate-status").textContent = `${cutLabel} 생성 요청 중…`;
     try {
       const image = await renderPanelImage(pi, ci);
@@ -1692,7 +1780,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       changed();
       renderEditor();
       $("generate-status").textContent = `${cutLabel} 생성 완료.`;
-      toast("선택 컷의 이미지가 페이지에 들어갔어.");
+      toast(had ? `${cutLabel} 컷을 다시 그렸어. 전 그림이 나으면 ↶ 실행 취소를 눌러.` : `${cutLabel} 컷을 그렸어.`);
     } catch (e) {
       $("generate-status").textContent = e.message;
       toast(e.message, true);
@@ -1723,6 +1811,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     };
     let done = 0,
       failure = null;
+    let finished = false;
     const anlasBefore = await refreshAnlas();
     remember();
     setPane("page");
@@ -1773,7 +1862,14 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
           ? `${summary} 중지했어. ‘빈 컷 모두 그리기’를 다시 누르면 이어서 그려.`
           : `${summary} 마음에 안 드는 컷은 골라서 다시 생성해 줘.`;
       toast($("batch-status").textContent, !!failure);
+      finished = !failure && !stopped && done === targets.length;
     }
+    // The pages drawn in this batch, when every empty panel got its picture.
+    return finished ? [...new Set(targets.map(([pi]) => pi))] : null;
+  }
+  /* After the pictures: the planner's sound effects, chosen and placed by looking at them (setting sfxAfter). */
+  async function effectsAfterPictures(pages) {
+    if (pages?.length && state.settings.sfxAfter) await addEffects(pages, { auto: true });
   }
   /* One button: story → panels → layout → pictures. Steps without a key are skipped. */
   async function quickMake() {
@@ -1798,7 +1894,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     )
       return;
     if ((await aiPlan({ confirmed: true })) && s.novelai) {
-      await generateAll({ confirmed: true });
+      const drawn = await generateAll({ confirmed: true });
       // With the pictures in place, let the story AI move the balloons off the faces (unless switched off).
       const moved = state.settings.smartPlace
         ? await smartPlace(
@@ -1807,6 +1903,8 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
           )
         : 0;
       if (moved) $("batch-status").textContent += ` 말풍선과 효과음 ${moved}개는 그림을 보고 자리를 잡았어.`;
+      // Last, with the balloons where they stay: the sound effects, by looking at the pictures.
+      await effectsAfterPictures(drawn);
     } else setPane("page");
   }
   function setPane(name) {
@@ -2254,7 +2352,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       await new Promise((r) => setTimeout(r, 30));
       if (!(await saveQueue.then(() => true, () => false))) {
         $("version-reload").disabled = false;
-        return toast("지금 작업이 저장되지 않아서 새로고침을 멈췄어. 프로젝트 저장으로 먼저 내려받아 줘.", true);
+        return toast("지금 작업이 저장되지 않아서 새로고침을 멈췄어. 파일 → 프로젝트 파일로 백업으로 먼저 내려받아 줘.", true);
       }
       location.replace(`${location.pathname}?v=${Date.now()}`);
     };
@@ -2556,6 +2654,10 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       state.settings.planSplit = $("plan-split").value;
       persist();
     };
+    $("sfx-after").onchange = () => {
+      state.settings.sfxAfter = $("sfx-after").checked;
+      persist();
+    };
     $("add-speech").onclick = () => addText("speech", "대사", { placed: false });
     $("add-sfx").onclick = () => addText("sfx", state.settings.sfxLang === "ko" ? "저벅" : "ざっ", { placed: false });
     $("add-title").onclick = () => addText("sfx", "제목", { tone: "light", size: 72, x: 0.5, y: 0.3, rot: -3, placed: true });
@@ -2746,7 +2848,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     $("manual-plan").onclick = manualPlan;
     $("relayout").onclick = relayout;
     $("relayout-all").onclick = relayoutAll;
-    $("generate-all").onclick = () => generateAll();
+    $("generate-all").onclick = async () => effectsAfterPictures(await generateAll());
     $("stop-batch").onclick = () => {
       if (!batch) return;
       batch.stop = true;
@@ -3183,6 +3285,12 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     window.addEventListener("pointercancel", endDrag);
     $("save-page").onclick = savePage;
     $("generate").onclick = generate;
+    $("cut-redraw").onclick = generate;
+    $("cut-open").onclick = () => {
+      setPane("cut");
+      // on a phone the panel settings replace the page: start at their top
+      if (matchMedia("(max-width: 980px)").matches) window.scrollTo(0, 0);
+    };
     $("copy-story-prep").onclick = () => {
       if (!state.story.trim()) return toast("먼저 스토리를 입력해 줘.", true);
       return copyText(storyPreparationText(), "외부 AI에 붙여넣을 스토리 정리 프롬프트를 복사했어.");
@@ -3270,8 +3378,39 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
         await insertImage(files[0], dest);
       });
     }
-    $("export-btn").onclick = exportProject;
-    $("import-btn").onclick = () => $("import-file").click();
+
+    const menus = ["file-menu", "save-menu"];
+    const toggleMenu = (id, anchor) => {
+      const menu = $(id),
+        open = menu.hidden;
+      for (const other of menus) $(other).hidden = true;
+      if (!open) return;
+      const r = anchor.getBoundingClientRect();
+      menu.style.top = `${Math.round(r.bottom + 6)}px`;
+      menu.style.right = `${Math.max(8, Math.round(innerWidth - r.right))}px`;
+      menu.hidden = false;
+    };
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".pop-menu, #import-btn, #export-btn")) for (const id of menus) $(id).hidden = true;
+    });
+    $("import-btn").onclick = () => toggleMenu("file-menu", $("import-btn"));
+    $("open-project").onclick = () => {
+      $("file-menu").hidden = true;
+      $("import-file").click();
+    };
+    $("backup-project").onclick = () => {
+      $("file-menu").hidden = true;
+      exportProject();
+    };
+    // 저장 saves pictures. With one page there is nothing to choose.
+    $("export-btn").onclick = () => {
+      if (state.pages.length < 2) return savePages("this");
+      $("save-this").textContent = `이 페이지만 (${selected[0] + 1}쪽)`;
+      $("save-all").textContent = `전체 ${state.pages.length}쪽 한꺼번에`;
+      toggleMenu("save-menu", $("export-btn"));
+    };
+    $("save-this").onclick = () => savePages("this");
+    $("save-all").onclick = () => savePages("all");
     $("import-file").onchange = async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
@@ -3573,7 +3712,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       $("save-state").textContent = "● 자동 저장 준비";
     } catch {
       $("save-state").textContent = "수동 저장 필요";
-      toast("자동 저장을 사용할 수 없어. 프로젝트 저장 버튼을 이용해 줘.", true);
+      toast("자동 저장을 사용할 수 없어. 파일 → 프로젝트 파일로 백업을 이용해 줘.", true);
     }
     bind();
     refresh();

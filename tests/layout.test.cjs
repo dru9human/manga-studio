@@ -71,7 +71,12 @@ check(!JSON.stringify(withSecrets).includes('NOT_A_REAL'),'import allowlist excl
 const box={x:20,y:30,w:200,h:100},im={width:100,height:100};
 const cover=P.imageRect(im,box,{imageFit:'cover',focusX:50,focusY:50});near(cover.x,20);near(cover.y,-20);near(cover.w,200);near(cover.h,200);
 const contain=P.imageRect(im,box,{imageFit:'contain',focusX:50,focusY:50});near(contain.x,70);near(contain.y,30);near(contain.w,100);near(contain.h,100);
-assert.deepEqual(L.resolution({w:1000,h:300}),[1216,832]);assert.deepEqual(L.resolution({w:300,h:1000}),[832,1216]);assert.deepEqual(L.resolution({w:500,h:500}),[1024,1024]);checks+=3;
+// V6.11: each panel is drawn at its own shape, never above 1024×1024 pixels (free for NovelAI Opus), sides 512-1536 in steps of 64
+assert.deepEqual([[1000,300],[300,1000],[500,500],[2000,1000],[1000,2000],[1216,832],[832,1216],[3000,100],[100,3000],[1000,1000]].map(([w,h])=>L.resolution({w,h})),
+  [[1536,640],[640,1536],[1024,1024],[1408,704],[704,1408],[1216,832],[832,1216],[1536,640],[640,1536],[1024,1024]]);checks++;
+for(let w=60;w<=2000;w+=37)for(let h=60;h<=2000;h+=41){const[x,y]=L.resolution({w,h}),want=Math.min(2.4,Math.max(1/2.4,w/h));
+  assert.ok(x%64===0&&y%64===0&&x>=512&&y>=512&&x<=1536&&y<=1536&&x*y<=1048576&&x*y>=0.85*1048576,`${w}x${h} -> ${x}x${y}`);
+  assert.ok(Math.abs(Math.log(x/y/want))<0.09,`${w}x${h} -> ${x}x${y} keeps the shape`);checks+=2;}
 // V5: preserve V4 project data, allow independent tall panels, reposition and resize.
 for(let n=1;n<=8;n++)for(const direction of ['ltr','rtl'])for(const preset of ['tall','spotlight']){
   const items=Array.from({length:n},(_,i)=>({...P.emptyPanel(),summary:`frame ${i}`}));

@@ -1679,3 +1679,85 @@ body.text-editing .toast {
 #busy-time {
   white-space: nowrap;
 }
+/* V6.11 the selected panel's quick actions on the page view; fixed above the navigation on phones */
+.cut-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 auto 10px;
+  max-width: 640px;
+}
+.cut-bar-label {
+  font-weight: 700;
+  margin-right: auto;
+  white-space: nowrap;
+}
+@media (max-width: 980px) {
+  .cut-bar {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(66px + env(safe-area-inset-bottom));
+    z-index: 35;
+    margin: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: #23232bf2;
+    box-shadow: 0 8px 24px #0006;
+  }
+  body:not([data-pane="page"]) .cut-bar,
+  body.is-busy .cut-bar {
+    display: none;
+  }
+  body[data-pane="page"] .stage {
+    padding-bottom: calc(150px + env(safe-area-inset-bottom));
+  }
+  body[data-pane="page"]:not(.is-busy) .toast {
+    bottom: calc(126px + env(safe-area-inset-bottom));
+  }
+}
+/* V6.11 header menus: 파일 (project file) and 저장 (pictures) */
+.pop-menu {
+  position: fixed;
+  z-index: 70;
+  min-width: 220px;
+  display: grid;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #23232b;
+  box-shadow: 0 12px 32px #0008;
+}
+.pop-menu[hidden] {
+  display: none;
+}
+.pop-menu button {
+  text-align: left;
+  background: none;
+  border: 0;
+  color: inherit;
+  padding: 12px 12px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.pop-menu button:hover,
+.pop-menu button:focus-visible {
+  background: #ffffff14;
+}
+.pop-menu small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 2px;
+}
+.share-ready {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(80px + env(safe-area-inset-bottom));
+  z-index: 65;
+}
