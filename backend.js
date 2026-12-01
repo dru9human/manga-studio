@@ -467,7 +467,34 @@ ${CAST_RULES}`;
     When the scene changes: what someone wears (outfit, added, removed) and the condition of their body go with them and continue until you end them, so write an end row when they are over (changed back, dried, healed, the next day). Things held, facial conditions and postures belong to the moment: they do not continue into a new scene unless you list them again with status keep.
     Use [] when the actor has no continuing condition.`;
   const F_ACTOR_SIDE = `  - side: left | center | right | auto, where the actor stands in the picture. Within one scene keep each actor on the same side unless the story moves them (two people talking: one left, one right, every panel). Use auto for a lone actor or when it does not matter.`;
-  const F_LINES = `- lines: what is said in this panel, in speaking order, at most 3. Each is {speaker, text, tone}. speaker: the cast id of who speaks, 0 for a caption with no speaker. text: natural spoken Korean, at most about 20 characters; split a longer speech into two lines with the same speaker. tone: speech | shout | thought | narration. Use [] when nobody speaks. Lines become speech balloons added by the editor; they are NOT drawn by the image model.`;
+  /* What is written in a panel. A reader has only the pictures and these lines: without a caption that says
+     where and when, and a thought now and then, the pages cannot be followed. options.narration sets how much
+     of that the planner writes: "less" | "normal" (default) | "more". */
+  const NARRATION = {
+    less: {
+      max: 3,
+      rule: `  - narration (speaker 0): a caption box. Only at the first panel of a scene, and only when the picture does not already show where and when.
+  - thought (speaker = who thinks): what someone thinks but does not say. Rarely: only when the story cannot be followed without it.`,
+    },
+    normal: {
+      max: 3,
+      rule: `  - narration (speaker 0): a caption box in the story's narrative voice. The first panel of every scene gets one that says where and when ("그날 밤, 도서관"). Add one wherever the picture alone cannot tell what is going on: time that has passed, why something happens, what was decided, what cannot be seen. Never a description of the picture.
+  - thought (speaker = who thinks): what someone feels or thinks but does not say: a doubt, a realisation, a plan. Use it wherever the reader has to know what is on someone's mind, about one panel in three; not in every panel.`,
+    },
+    more: {
+      max: 4,
+      rule: `  - narration (speaker 0): a caption box in the story's narrative voice. The first panel of every scene gets one that says where and when ("그날 밤, 도서관"), and most panels in which nobody speaks get one that tells what is happening and why. Never a description of the picture.
+  - thought (speaker = who thinks): what someone feels or thinks but does not say. Give the main character a thought in about every second panel, so the reader always knows what is on their mind.`,
+    },
+  };
+  const linesRule = (options = {}) => {
+    const n = NARRATION[options.narration] || NARRATION.normal;
+    return `- lines: what is written in this panel, in reading order, at most ${n.max}. Each is {speaker, text, tone}. speaker: the cast id of who speaks or thinks, 0 for a caption with no speaker. text: natural Korean, at most about 20 characters; split a longer one into two lines with the same speaker. tone: speech | shout | thought | narration.
+  The reader sees only the pictures and these lines, so the lines have to carry the story:
+  - speech, shout: what is said aloud.
+${n.rule}
+  Use [] when nothing is said and nothing needs telling. Lines become speech balloons and caption boxes added by the editor; they are NOT drawn by the image model.`;
+  };
   const sfxRule = (options = {}) => {
     const sfxLanguage = SFX_LANGUAGE[options.sfxLang] || SFX_LANGUAGE.mix;
     return `- sfx: 0 to 2 hand-lettered sound effects or mimetic words for this panel, each 1-4 characters, written in ${sfxLanguage}. Only real onomatopoeia or mimetic words for what is heard or felt in this very panel: a hit or a fall, a quick movement, water, footsteps, a small click or rustle, a heartbeat, a shiver, a blush, shine, silence. Never verbs, nouns or words from the dialogue (not "놀람", "달린다", "문", "휘감"). [] when the panel is quiet: better none than a weak one. Do not repeat the same word on every panel.${
@@ -508,7 +535,7 @@ ${CAST_RULES}`;
       F_ACTOR_TAGS,
       F_ACTOR_STATES,
       F_ACTOR_SIDE,
-      F_LINES,
+      linesRule(options),
       sfxRule(options),
       F_PICTURE,
       TAG_RULES,
@@ -633,7 +660,7 @@ ${story}
       F_ACTOR_FEELING,
       F_ACTOR_TAGS,
       "  The storyboard gives the continuing states each actor has in the panel (states: clothes changed, things held, the condition of the body and so on). The editor adds them to the picture by itself: do not repeat them in tags, and never contradict them (someone holding a fishing rod does not have empty hands; a jacket that was taken off is not worn).",
-      F_LINES,
+      linesRule(options),
       "  Take the lines from this panel's story blocks. What belongs to the panel before or after this page is written on that page, not here.",
       sfxRule(options),
       F_PICTURE,
@@ -1319,15 +1346,32 @@ ${story}
     );
   }
   const hasPicture = (prompt) => Array.isArray(prompt) && prompt.some((part) => part?.inline_data);
-  async function grokCall(model, prompt, schema, subject = "스토리") {
+  /* How long Grok thinks. Its newer models think "high" unless told otherwise, which is right for planning a
+     whole story and far too slow for one panel. Light jobs (fixing a panel, effects, placing balloons) ask for
+     less and go the ordinary way, without the hand-over and its waiting. A model that does not take the
+     setting answers 400: the request is sent again without it, and that model is not asked again. */
+  const EFFORTS = ["low", "medium", "high"],
+    noEffort = new Set();
+  async function grokCall(model, prompt, schema, subject = "스토리", options = {}) {
+    const effort = EFFORTS.includes(options.effort) && !noEffort.has(model) ? options.effort : "";
+    try {
+      return await grokAsk(model, prompt, schema, subject, effort);
+    } catch (e) {
+      if (!effort || ![400, 422].includes(e.status) || !/reasoning|effort/i.test(`${e.detail || ""} ${e.message || ""}`)) throw e;
+      noEffort.add(model);
+      return grokAsk(model, prompt, schema, subject, "");
+    }
+  }
+  async function grokAsk(model, prompt, schema, subject, effort) {
     const body = {
       model,
       messages: [{ role: "user", content: grokContent(prompt) }],
       temperature: 0.4,
       max_completion_tokens: 32768, // visible answer only; thinking does not count against it
       response_format: schema ? { type: "json_schema", json_schema: { name: "answer", schema: toJsonSchema(schema), strict: true } } : { type: "json_object" },
+      ...(effort ? { reasoning_effort: effort } : {}),
     };
-    const { result, handedOver } = await grokSend(body);
+    const { result, handedOver } = await grokSend(body, !!effort && effort !== "high");
     const choice = result?.choices?.[0];
     grokLastWay = handedOver ? "deferred" : "direct";
     if (!choice) throw aiRefusal("grok", "NO_ANSWER", subject);
@@ -1357,11 +1401,11 @@ ${story}
     grokLastWay = "",
     grokWaiting = 0;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  async function grokSend(body) {
+  async function grokSend(body, direct = false) {
     const headers = { "Content-Type": "application/json", Authorization: "Bearer " + keys.get("grok") },
       post = (payload) => request(`${XAI_BASE}/chat/completions`, { method: "POST", headers, body: JSON.stringify(payload) }, 900000, "Grok");
     let refused = false;
-    if (grokDeferred) {
+    if (grokDeferred && !direct) {
       const res = await post({ ...body, deferred: true });
       if (res.ok) {
         const first = await res.json().catch(() => null);
@@ -1418,7 +1462,7 @@ ${story}
   /* Uses the saved model; if none is saved or it is gone (404), picks the best available one.
      Pictures need a model that can see: a text-only saved model is passed over for those requests. */
   let grokImageModel = "";
-  async function grokJson(prompt, schema, subject) {
+  async function grokJson(prompt, schema, subject, options = {}) {
     if (!keys.get("grok")) throw new ApiError("Grok API 키를 ‘API 연결’에 먼저 넣어 줘.", { provider: "Grok" });
     const needPicture = hasPicture(prompt),
       saved = keys.get("grokModel");
@@ -1431,7 +1475,7 @@ ${story}
       }
       if (canSee) {
         try {
-          return { data: await grokCall(saved, prompt, schema, subject), model: saved };
+          return { data: await grokCall(saved, prompt, schema, subject, options), model: saved };
         } catch (e) {
           if (e.status !== 404) throw e;
           tried = saved;
@@ -1440,7 +1484,7 @@ ${story}
     }
     if (needPicture && grokImageModel && grokImageModel !== tried) {
       try {
-        return { data: await grokCall(grokImageModel, prompt, schema, subject), model: grokImageModel };
+        return { data: await grokCall(grokImageModel, prompt, schema, subject, options), model: grokImageModel };
       } catch (e) {
         if (e.status !== 404) throw e;
         grokImageModel = "";
@@ -1456,14 +1500,14 @@ ${story}
         { provider: "Grok" },
       );
     const model = available[0].id;
-    const data = await grokCall(model, prompt, schema, subject);
+    const data = await grokCall(model, prompt, schema, subject, options);
     if (needPicture) grokImageModel = model;
     else keys.set({ grokModel: model }, !!readStored().grok);
     return { data, model };
   }
   /* One door for the story AI: the chosen planner, unless the caller names one. */
-  function aiJson(prompt, schema, subject, ai = plannerId()) {
-    return ai === "grok" ? grokJson(prompt, schema, subject) : geminiJson(prompt, schema, subject);
+  function aiJson(prompt, schema, subject, ai = plannerId(), options = {}) {
+    return ai === "grok" ? grokJson(prompt, schema, subject, options) : geminiJson(prompt, schema, subject);
   }
 
   /* An answer with no panels at all is usually a quiet refusal (the schema leaves no room for words),
@@ -1482,11 +1526,11 @@ ${story}
   /* From this many pages on the plan is made in two steps: one request for all of it spends most of its time
      writing every panel in full, one after the other. split: "auto" | "once" (always one request). */
   const STEPS_FROM_PAGES = 3;
-  async function planWithAI({ story, pages, minCuts, maxCuts, direction, globals, sfxLang, fillBlank, ai = plannerId(), split = "auto", onProgress }) {
+  async function planWithAI({ story, pages, minCuts, maxCuts, direction, globals, sfxLang, narration, fillBlank, ai = plannerId(), split = "auto", onProgress }) {
     const who = AI_NAMES[ai] || AI_NAMES.gemini;
-    if (split !== "once" && pages >= STEPS_FROM_PAGES) return planInSteps({ story, pages, minCuts, maxCuts, direction, globals, sfxLang, fillBlank, who, onProgress });
-    const withSchema = storyboardPrompt(story, pages, minCuts, maxCuts, direction, globals, { sfxLang }),
-      withoutSchema = chatPlanPrompt(story, pages, minCuts, maxCuts, direction, globals, { sfxLang });
+    if (split !== "once" && pages >= STEPS_FROM_PAGES) return planInSteps({ story, pages, minCuts, maxCuts, direction, globals, sfxLang, narration, fillBlank, who, onProgress });
+    const withSchema = storyboardPrompt(story, pages, minCuts, maxCuts, direction, globals, { sfxLang, narration }),
+      withoutSchema = chatPlanPrompt(story, pages, minCuts, maxCuts, direction, globals, { sfxLang, narration });
     for (let attempt = 1; ; attempt++) {
       try {
         const { data, model } = schemaRefused[who.id] ? await aiJson(withoutSchema, null, "스토리", who.id) : await aiJson(withSchema, PLAN_SCHEMA, "스토리", who.id);
@@ -1598,7 +1642,7 @@ ${story}
     }));
     return { plan: { cast: outline.cast, scenes: outline.scenes, pages }, missing };
   }
-  async function planInSteps({ story, pages, minCuts, maxCuts, direction, globals, sfxLang, fillBlank, who, onProgress }) {
+  async function planInSteps({ story, pages, minCuts, maxCuts, direction, globals, sfxLang, narration, fillBlank, who, onProgress }) {
     const blocks = storyBlocks(story),
       say = (event) => {
         try {
@@ -1642,7 +1686,7 @@ ${story}
       try {
         const { value } = await askPlanner(
           who,
-          (schema) => pagePrompt(blocks, job, direction, seen.cast || [], seen.scenes, { sfxLang }, schema),
+          (schema) => pagePrompt(blocks, job, direction, seen.cast || [], seen.scenes, { sfxLang, narration }, schema),
           PAGE_SCHEMA,
           (data, last) => {
             const list = panelList(pageList(data)[0]).filter(isObject);
@@ -1723,7 +1767,7 @@ ${panels.map((p) => `Panel ${p.panel}: ${JSON.stringify(p.items)}`).join("\n")}`
       }),
     },
   });
-  function effectsPrompt(panels, sfxLang) {
+  function effectsPrompt(panels, sfxLang, more = false) {
     const language = SFX_LANGUAGE[sfxLang] || SFX_LANGUAGE.mix;
     return `You are the sound-effect artist of a general-audience manga. For each panel picture below, add hand-lettered sound effects and small effect marks that fit what is DRAWN in that picture.
 Coordinates are fractions of that panel picture: x 0 = left edge, 1 = right edge; y 0 = top, 1 = bottom.
@@ -1737,7 +1781,7 @@ Effect marks (marks): small drawn symbols beside a character, only where the dra
 shake = trembling lines beside a shivering body or a shaking thing; sweat = drops by the head (nervous, embarrassed, working hard); surprise = shock lines above a head; anger = anger mark by the head; sparkle = shine, joy or something special; heart = affection or delight; gloom = lines hanging over a gloomy head; motion = speed lines behind something moving fast (rotation along the movement); impact = burst lines where something hits; note = humming or cheerfulness.
 - size: "L", "M" or "S". Beside the head or the body, never on the face. rotation: -30 to 30.
 background (both kinds): "dark" if the picture under it is dark, otherwise "light".
-Return ONLY JSON matching the schema, with one entry per panel listed: {"panels":[{"panel":1,"sfx":[{"text":"","x":0.5,"y":0.5,"size":"M","rotation":0,"vertical":false,"background":"light"}],"marks":[{"mark":"shake","x":0.5,"y":0.5,"size":"M","rotation":0,"background":"light"}]}]}
+${more ? `ADD MORE: the effects a panel has now are listed as already there, and they stay. Add 1 or 2 NEW ones per panel that are not there yet: another word for another sound or movement in the picture, at another spot. Never a word that is already there.\n` : ""}Return ONLY JSON matching the schema, with one entry per panel listed: {"panels":[{"panel":1,"sfx":[{"text":"","x":0.5,"y":0.5,"size":"M","rotation":0,"vertical":false,"background":"light"}],"marks":[{"mark":"shake","x":0.5,"y":0.5,"size":"M","rotation":0,"background":"light"}]}]}
 ${panels
   .map(
     (p) =>
@@ -1745,12 +1789,12 @@ ${panels
   )
   .join("\n")}`;
   }
-  async function effectsWithAI({ panels, sfxLang, ai = plannerId() }) {
+  async function effectsWithAI({ panels, sfxLang, more = false, effort, ai = plannerId() }) {
     const usable = (panels || []).filter((p) => p.jpeg);
     if (!usable.length) return { panels: [] };
-    const parts = [{ text: effectsPrompt(usable, sfxLang) }];
+    const parts = [{ text: effectsPrompt(usable, sfxLang, more) }];
     for (const p of usable) parts.push({ text: `Panel ${p.panel} picture:` }, { inline_data: { mime_type: "image/jpeg", data: p.jpeg } });
-    const { data, model } = await aiJson(parts, EFFECTS_SCHEMA, "컷 그림", ai);
+    const { data, model } = await aiJson(parts, EFFECTS_SCHEMA, "컷 그림", ai, { effort });
     // A missing coordinate (null, "") is no place at all, not the corner 0.
     const unit = (v) => ((typeof v === "number" || (typeof v === "string" && v.trim())) && Number.isFinite(Number(v)) ? Math.max(0.04, Math.min(0.96, Number(v))) : null),
       size = (v) => (["S", "M", "L"].includes(v) ? v : "M"),
@@ -1783,12 +1827,12 @@ ${panels
     }
     return { panels: out, model };
   }
-  async function placeTexts({ panels, direction, globals, ai = plannerId() }) {
+  async function placeTexts({ panels, direction, globals, effort, ai = plannerId() }) {
     const usable = (panels || []).filter((p) => p.jpeg && p.items?.length);
     if (!usable.length) return { panels: [] };
     const parts = [{ text: placementPrompt(usable, direction, globals) }];
     for (const p of usable) parts.push({ text: `Panel ${p.panel} picture:` }, { inline_data: { mime_type: "image/jpeg", data: p.jpeg } });
-    const { data, model } = await aiJson(parts, PLACE_SCHEMA, "컷 그림", ai);
+    const { data, model } = await aiJson(parts, PLACE_SCHEMA, "컷 그림", ai, { effort });
     const unit = (v, fallback) => (Number.isFinite(Number(v)) ? Math.max(0, Math.min(1, Number(v))) : fallback);
     const out = [];
     for (const entry of Array.isArray(data?.panels) ? data.panels : []) {
@@ -1820,20 +1864,41 @@ ${panels
      everybody, a sentence where tags were needed, more in one frame than one picture can hold. The story AI is
      shown the panel (and, if allowed, the picture), told what the user wants, and rewrites the panel's OWN
      fields only: camera, composition, the other scene fields, who is in the frame and what each one does.
-     The cast, the continuing states, the scene, the dialogue and the panel's shape stay as they are, so the
-     panels around it still fit. */
+     On request it also rewrites what is written in the panel (dialogue, thoughts, narration), what happens in
+     it, and adds a panel or two next to it (a close-up, a reaction). The cast, the continuing states, the
+     scene and the panel's shape stay as they are, so the panels around it still fit. */
   const FIX_FIELDS = ["camera", "composition", "interaction", "mood", "setting", "common"];
   const FIX_LABELS = { camera: "카메라", composition: "컴포지션", interaction: "상호작용", mood: "무드", setting: "이 컷만의 배경", common: "공통 추가 태그" };
   /* States of the moment (what is held, a facial condition, a posture) may be rewritten for the one panel:
      without that a pose could not be fixed. What someone wears and the condition of their body go on from
      panel to panel and are never touched here. */
   const MOMENT_SLOTS = ["held", "face", "posture"];
+  const FIX_ACTORS = listOf(objectSchema({ id: INT, expression: STR, action: STR, tags: STR, states: listOf(objectSchema({ slot: pick(MOMENT_SLOTS), tags: STR })), side: pick(SIDES) })),
+    FIX_LINES = listOf(objectSchema({ speaker: INT, text: STR, tone: pick(LINE_TONES) })),
+    FIX_PICTURE = Object.fromEntries(FIX_FIELDS.map((k) => [k, STR]));
   const FIX_SCHEMA = objectSchema({
     note: STR,
-    ...Object.fromEntries(FIX_FIELDS.map((k) => [k, STR])),
-    actors: listOf(objectSchema({ id: INT, expression: STR, action: STR, tags: STR, states: listOf(objectSchema({ slot: pick(MOMENT_SLOTS), tags: STR })), side: pick(SIDES) })),
+    summary: STR,
+    ...FIX_PICTURE,
+    actors: FIX_ACTORS,
+    lines: FIX_LINES,
+    add: listOf(objectSchema({ where: pick(["before", "after"]), summary: STR, ...FIX_PICTURE, actors: FIX_ACTORS, lines: FIX_LINES })),
     advice: STR,
   });
+  const FIX_ADD_MAX = 2;
+  /* Lines as the planner writes them: {speaker (cast id, 0 = nobody), text, tone}. */
+  function fixLines(raw, cast) {
+    return (Array.isArray(raw) ? raw : [])
+      .map((l) => (typeof l === "string" ? { speaker: 0, text: l, tone: "speech" } : l))
+      .filter((l) => isObject(l) && cleanText(l.text))
+      .slice(0, 4)
+      .map((l) => {
+        const speaker = cast.some((m) => m.id === positiveInt(l.speaker)) ? positiveInt(l.speaker) : 0;
+        return { speaker, text: cleanText(l.text, 120), tone: LINE_TONES.includes(l.tone) ? l.tone : speaker ? "speech" : "narration" };
+      });
+  }
+  const TONE_NAMES = { speech: "", shout: "(외침) ", thought: "(속마음) ", narration: "[나레이션] " };
+  const linesText = (lines, nameOf) => lines.map((l) => `${TONE_NAMES[l.tone]}${l.speaker ? `${nameOf(l.speaker)}: ` : ""}${l.text}`).join(" / ");
   const frameShape = (w, h) => (w > h * 1.15 ? "wide" : h > w * 1.15 ? "tall" : "square");
   /* context = { globals, panel, scene, width, height, request, before, after, composed, picture }
      before / after: the neighbouring panels in reading order ({ summary, camera, sameScene } or null). */
@@ -1857,8 +1922,8 @@ ${panels
           fixed_states: (a.states || []).filter((s) => !MOMENT_SLOTS.includes(s.slot)).map((s) => `${s.slot}: ${cleanText(s.tags, 200)}`),
         })),
       },
-      lines = (context.lines || []).map((l) => cleanText(String(l), 120)).filter(Boolean).slice(0, 6);
-    return `You are a picture director fixing ONE manga panel whose picture did not come out right. The picture is drawn by NovelAI Diffusion, an anime image model that reads comma-separated Danbooru-style tags, from the fields listed below. It draws every panel on its own and remembers nothing else. Rewrite this panel's own fields so that the next picture shows what the panel is meant to show.
+      lines = fixLines(context.lines, cast);
+    return `You are a manga editor and picture director fixing ONE manga panel on the user's request: usually its picture did not come out right, sometimes what is written in it should change, or a panel should be added next to it. The picture is drawn by NovelAI Diffusion, an anime image model that reads comma-separated Danbooru-style tags, from the fields listed below. It draws every panel on its own and remembers nothing else. Rewrite this panel's own fields so that the next picture shows what the panel is meant to show, and change the rest only where the user asks for it.
 
 ${
   asked
@@ -1873,7 +1938,7 @@ ${
 
 THE PANEL
 - what happens (Korean): ${cleanText(p.summary, 400) || "(not written)"}
-- dialogue (lettered by the editor afterwards, never drawn): ${lines.length ? JSON.stringify(lines) : "none"}
+- lines now (dialogue, thoughts and narration; lettered by the editor afterwards, never drawn): ${JSON.stringify(lines)}
 - picture size: ${width && height ? `${width}x${height} (${frameShape(width, height)})` : "unknown"}. It is fixed; compose for this shape.
 - scene (its tags are added to every panel of the scene; fixed): ${scene ? `${cleanText(scene.name, 80) || "unnamed"}: ${cleanText(scene.tags, 400) || "(no tags)"}` : "none"}
 ${near("before", before)}
@@ -1891,6 +1956,7 @@ ${
 
 WHAT YOU RETURN
 - note: Korean, 1 to 3 short sentences in casual speech (반말): what kept the picture from coming out right, and what you changed.
+- summary: Korean, one sentence: what happens in this panel. Copy it unchanged unless the request changes what happens.
 - camera: ONE shot size (close-up, portrait, upper body, cowboy shot, full body, wide shot) and at most one angle (from above, from below, from side, from behind, dutch angle, pov).
 - composition: how the frame is arranged, e.g. "two-shot", "over the shoulder", "sign in background", "depth of field", "centered".
 - interaction: ONLY what actors do together or to each other, written once, e.g. "holding hands", "eye contact", "back-to-back". "" when each simply does their own thing.
@@ -1899,6 +1965,8 @@ WHAT YOU RETURN
   - expression: the face, 1 or 2 tags. action: what the body does, 1 or 2 tags. tags: gaze, hands, small details of the pose for this panel only.
   - states: this actor's states of the moment in THIS panel, each {slot, tags} with slot held | face | posture. Return the rows as they should be now: copy a row to keep it, rewrite it as proper tags, change it to fit the picture you are directing (a posture that fights the action, a thing no longer held), or leave it out to drop it. [] when there is none. The fixed_states stay whatever you write.
   - side: left | center | right | auto. Two or more characters in the frame get different sides that match where the story puts them; auto for one alone.
+- lines: what is written in this panel as it should read now, in reading order, at most 4, each {speaker, text, tone}. speaker: the cast id of who speaks or thinks, 0 for narration. text: natural Korean, about 20 characters at most. tone: speech | shout | thought (unspoken) | narration (a caption box). COPY the lines now exactly, unless the user asks to change what is said, or asks for narration or a thought.
+- add: [] unless the user asks for another panel ("컷 추가해서 클로즈업", "리액션 컷 하나 더"). Then at most ${FIX_ADD_MAX} new panels, each {where, summary, camera, composition, interaction, mood, setting, common, actors, lines}. where: before | after this panel in reading order. summary: Korean, one sentence. Everything else by the same rules as for this panel. A new panel is a moment of its own beside this one (a close-up of a face or a hand, a reaction, the beat just before or after), not this panel again. A line goes into a new panel only when it belongs to that moment; then leave it out of this panel's lines.
 - advice: Korean, casual speech. Only when the cause is something you may not change (see rule 9): say exactly what the user should change by hand. Otherwise "".
 
 RULES
@@ -1910,13 +1978,17 @@ RULES
 6. The camera decides what can be seen: no feet in a close-up, no face from behind. Give the important actor room in the frame.
 7. Writing cannot be drawn: for a sign, a label or a screen write the object only ("sign"), and say in advice that the lettering is added in the editor.
 8. Keep the story: the same people doing what "what happens" says, unless the user asks otherwise. Add no event, person, object or content that neither the panel nor the request calls for. When the user asks for one thing ("closer"), change what that needs and copy the other fields as they are.
-9. You may NOT change the cast's look and outfit, the fixed_states, the scene tags or the dialogue. When one of them is the cause (two actors whose looks are the same, so the model mixes them up; a fixed state that says what is not there, or that fights the request), keep your fields consistent with them and explain the fix in advice.
+9. You may NOT change the cast's look and outfit, the fixed_states or the scene tags. When one of them is the cause (two actors whose looks are the same, so the model mixes them up; a fixed state that says what is not there, or that fights the request), keep your fields consistent with them and explain the fix in advice.
 
-Return ONLY JSON matching the schema: {"note":"","camera":"","composition":"","interaction":"","mood":"","setting":"","common":"","actors":[{"id":1,"expression":"","action":"","tags":"","states":[{"slot":"posture","tags":""}],"side":"auto"}],"advice":""}`;
+Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","composition":"","interaction":"","mood":"","setting":"","common":"","actors":[{"id":1,"expression":"","action":"","tags":"","states":[{"slot":"posture","tags":""}],"side":"auto"}],"lines":[{"speaker":1,"text":"","tone":"speech"}],"add":[],"advice":""}`;
   }
-  /* Puts the answer into a copy of the panel and lists what changed. options = { cast, earlier }:
+  /* Puts the answer into a copy of the panel and lists what changed.
+     options = { cast, earlier, lines, keepLines, room }:
      earlier[id] = { states, sameScene } from the panel where that cast member was last seen, for one the AI
-     brings into the frame. Throws when the answer has nothing in it. */
+     brings into the frame; lines = what is written in the panel now; keepLines = leave them alone whatever
+     the answer says (no request was made); room = how many panels may be added (0 when the page is full).
+     Returns { panel, changes, note, advice, lines (null = unchanged), added: [{ where, panel, lines }] }.
+     Throws when the answer has nothing in it. */
   function applyFix(panel, answer, options = {}) {
     if (!isObject(answer)) throw new ApiError("AI가 컷 설정이 아닌 답을 보냈어. 다시 해 줘.", { kind: "broken" });
     const cast = normalizeCast(options.cast),
@@ -1925,11 +1997,10 @@ Return ONLY JSON matching the schema: {"note":"","camera":"","composition":"","i
       next = { ...panel },
       changes = [],
       change = (label, before, after) => changes.length < 30 && changes.push({ label, before: cleanText(before, 600), after: cleanText(after, 600) });
-    for (const k of FIX_FIELDS) next[k] = typeof answer[k] === "string" ? cleanText(answer[k], 400) : cleanText(panel?.[k], 400);
-    let actors = old.map((a) => ({ ...a }));
-    if (Array.isArray(answer.actors)) {
-      actors = [];
-      for (const raw of answer.actors) {
+    // Who is in a frame: cast ids once each, states of the moment from the answer, everything else as it was.
+    const frame = (rawActors) => {
+      const actors = [];
+      for (const raw of rawActors) {
         const id = positiveInt(raw?.id),
           member = cast.find((c) => c.id === id),
           was = old.find((a) => a.id === id);
@@ -1939,24 +2010,47 @@ Return ONLY JSON matching the schema: {"note":"","camera":"","composition":"","i
           // someone brought into the frame arrives as they were last seen: everything inside the same scene,
           // only clothes and body conditions from another one
           had = normalizeStates(was ? was.states : seen?.sameScene ? seen.states : (seen?.states || []).filter((s) => CARRIED_ACROSS_SCENES.includes(s.slot))),
-          // the moment's states as the answer has them; everything else as it was
           states = Array.isArray(raw.states)
             ? normalizeStates([...had.filter((s) => !MOMENT_SLOTS.includes(s.slot)), ...raw.states.filter((s) => MOMENT_SLOTS.includes(s?.slot)).map((s) => ({ slot: s.slot, tags: s.tags }))]).slice(0, MAX_STATES)
             : had;
         actors.push({ id, tags: feelingFirst({ expression: raw.expression, action: raw.action, tags: raw.tags }), states, side: SIDES.includes(raw.side) ? raw.side : was?.side || "auto" });
       }
-      actors.sort((x, y) => cast.findIndex((c) => c.id === x.id) - cast.findIndex((c) => c.id === y.id));
+      return actors.sort((x, y) => cast.findIndex((c) => c.id === x.id) - cast.findIndex((c) => c.id === y.id));
+    };
+    // Rule 3, enforced: a tag an actor of the panel carries is not also said for the whole picture.
+    const tidy = (fields, actors) => {
+      const owned = new Set(actors.filter((a) => cast.find((c) => c.id === a.id)?.kind === "character").flatMap((a) => tagKeys(a.tags)));
+      for (const k of ["interaction", "composition", "common"]) {
+        const all = splitTags(fields[k]),
+          kept = all.filter((t) => !owned.has(tagKey(t)));
+        if (kept.length !== all.length) fields[k] = kept.join(", ");
+      }
+    };
+    for (const k of FIX_FIELDS) next[k] = typeof answer[k] === "string" ? cleanText(answer[k], 400) : cleanText(panel?.[k], 400);
+    const actors = Array.isArray(answer.actors) ? frame(answer.actors) : old.map((a) => ({ ...a }));
+    // panels to add beside this one
+    const added = [];
+    for (const raw of Array.isArray(answer.add) ? answer.add : []) {
+      if (added.length >= Math.min(FIX_ADD_MAX, options.room ?? FIX_ADD_MAX)) break;
+      if (!isObject(raw)) continue;
+      const extra = { summary: cleanText(raw.summary, 400), ...Object.fromEntries(FIX_FIELDS.map((k) => [k, cleanText(raw[k], 400)])), actors: frame(Array.isArray(raw.actors) ? raw.actors : []), scene: panel?.scene || 0 };
+      if (!extra.summary && !extra.camera && !extra.actors.length) continue;
+      tidy(extra, extra.actors);
+      added.push({ where: raw.where === "before" ? "before" : "after", panel: extra, lines: fixLines(raw.lines, cast) });
     }
-    if (!FIX_FIELDS.some((k) => next[k]) && !actors.length && (old.length || FIX_FIELDS.some((k) => cleanText(panel?.[k]))))
+    // what is written in the panel
+    const linesNow = fixLines(options.lines, cast),
+      linesNew = Array.isArray(answer.lines) && !options.keepLines ? fixLines(answer.lines, cast) : null,
+      lines = linesNew && JSON.stringify(linesNew) !== JSON.stringify(linesNow) ? linesNew : null,
+      summary = typeof answer.summary === "string" && cleanText(answer.summary, 400) ? cleanText(answer.summary, 400) : cleanText(panel?.summary, 400);
+    if (!FIX_FIELDS.some((k) => next[k]) && !actors.length && !added.length && !lines && (old.length || FIX_FIELDS.some((k) => cleanText(panel?.[k]))))
       throw new ApiError("AI가 빈 답을 보냈어. 컷은 그대로 뒀어. 요청을 조금 바꿔서 다시 해 줘.", { kind: "empty" });
-    // Rule 3, enforced: a tag an actor of this panel carries is not also said for the whole picture.
-    const owned = new Set(actors.filter((a) => cast.find((c) => c.id === a.id)?.kind === "character").flatMap((a) => tagKeys(a.tags)));
-    for (const k of ["interaction", "composition", "common"]) {
-      const all = splitTags(next[k]),
-        kept = all.filter((t) => !owned.has(tagKey(t)));
-      if (kept.length !== all.length) next[k] = kept.join(", ");
-    }
+    tidy(next, actors);
     next.actors = actors;
+    if (summary !== cleanText(panel?.summary, 400)) {
+      change("이 컷의 이야기", panel?.summary, summary);
+      next.summary = summary;
+    }
     for (const k of FIX_FIELDS) if (next[k] !== cleanText(panel?.[k], 400)) change(FIX_LABELS[k], panel?.[k], next[k]);
     for (const a of actors) {
       const was = old.find((o) => o.id === a.id);
@@ -1972,19 +2066,23 @@ Return ONLY JSON matching the schema: {"note":"","camera":"","composition":"","i
       }
     }
     for (const was of old) if (!actors.some((a) => a.id === was.id)) change(`${nameOf(was.id)} · 이 컷 그림에서 뺌`, was.tags || "(동작 없음)", "");
-    return { panel: next, changes, note: cleanText(answer.note, 400), advice: cleanText(answer.advice, 500) };
+    if (lines) change("대사·나레이션", linesText(linesNow, nameOf), linesText(lines, nameOf) || "(없음)");
+    for (const extra of added)
+      change(`컷 추가 · 이 컷 ${extra.where === "before" ? "앞" : "뒤"}`, "", [extra.panel.summary, extra.panel.camera, extra.lines.length ? `글: ${linesText(extra.lines, nameOf)}` : ""].filter(Boolean).join(" · "));
+    return { panel: next, changes, note: cleanText(answer.note, 400), advice: cleanText(answer.advice, 500), lines, added };
   }
   const SIDE_NAMES = { auto: "자동", left: "왼쪽", center: "가운데", right: "오른쪽" };
-  /* input = { body (what generateImage would get: globals, panel, scene …), request, jpeg, lines, before, after,
-     earlier, ai }. Returns { panel, changes, note, advice, model, sawPicture }. */
+  /* input = { body (what generateImage would get: globals, panel, scene …), request, jpeg, lines ([{speaker,
+     text, tone}]), before, after, earlier, room, effort, ai }.
+     Returns { panel, changes, note, advice, lines, added, model, sawPicture }. */
   async function fixPanel(input = {}) {
     const body = input.body || {},
       g = body.globals || {},
       composed = composePrompt(body),
       text = fixPrompt({ globals: g, panel: body.panel, scene: body.scene, width: g.width, height: g.height, request: input.request, lines: input.lines, before: input.before, after: input.after, composed, picture: !!input.jpeg }),
       prompt = input.jpeg ? [{ text }, { text: "The panel's current picture:" }, { inline_data: { mime_type: "image/jpeg", data: input.jpeg } }] : text,
-      { data, model } = await aiJson(prompt, FIX_SCHEMA, "컷", input.ai || plannerId());
-    return { ...applyFix(body.panel, data, { cast: g.cast, earlier: input.earlier }), model, sawPicture: !!input.jpeg };
+      { data, model } = await aiJson(prompt, FIX_SCHEMA, "컷", input.ai || plannerId(), { effort: input.effort });
+    return { ...applyFix(body.panel, data, { cast: g.cast, earlier: input.earlier, lines: input.lines, keepLines: !cleanText(input.request), room: input.room }), model, sawPicture: !!input.jpeg };
   }
 
   /* ---------------- NovelAI ---------------- */
@@ -2269,7 +2367,27 @@ Return ONLY JSON matching the schema: {"note":"","camera":"","composition":"","i
         c.center = { x: SIDE_X[side][Math.min(taken[side]++, 1)], y: 0.5 };
       }
     }
-    return { scene: sceneParts.map((t) => t.tag).join(", "), sceneParts, characters, dropped, warnings, framing, useCoords, negative: cleanText(g.negative, 20000) };
+    // 기본으로 보기: a prompt box the user rewrote by hand (panel.custom) is sent as written, whatever the
+    // fields say. The automatic text stays at hand (autoScene, autoCaption) so the box can be given back.
+    const custom = normalizeCustom(p.custom),
+      autoScene = sceneParts.map((t) => t.tag).join(", ");
+    for (const c of characters) {
+      c.autoCaption = c.caption;
+      const own = custom?.characters?.[c.id];
+      if (own) ((c.caption = own), (c.custom = true));
+    }
+    return { scene: custom?.scene || autoScene, autoScene, customScene: !!custom?.scene, sceneParts, characters, dropped, warnings, framing, useCoords, negative: cleanText(g.negative, 20000) };
+  }
+  /* panel.custom = { scene?: text, characters?: { [cast id]: text } }: only the boxes that were rewritten. */
+  function normalizeCustom(raw) {
+    if (!isObject(raw)) return null;
+    const out = {},
+      scene = cleanText(raw.scene, 6000),
+      characters = {};
+    if (scene) out.scene = scene;
+    for (const [id, text] of Object.entries(isObject(raw.characters) ? raw.characters : {}).slice(0, 24)) if (positiveInt(id) && cleanText(text, 4000)) characters[positiveInt(id)] = cleanText(text, 4000);
+    if (Object.keys(characters).length) out.characters = characters;
+    return Object.keys(out).length ? out : null;
   }
   function buildNovelAIPayload({ globals: g = {}, panel: p = {}, scene: sceneInfo = null, coords = true, cameraFilter = true, reference = null, seed: forcedSeed, variant = "modern" } = {}) {
     const model = MODELS[g.model] ? g.model : DEFAULT_MODEL,
@@ -2965,6 +3083,10 @@ Return ONLY JSON matching the schema: {"note":"","camera":"","composition":"","i
     FIX_SCHEMA,
     FIX_FIELDS,
     MOMENT_SLOTS,
+    normalizeCustom,
+    FIX_ADD_MAX,
+    EFFORTS,
+    NARRATION,
     MARKS,
     SFX_BANK,
     sfxKnown,

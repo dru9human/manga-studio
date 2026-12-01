@@ -375,6 +375,7 @@ def state(page):
 
 def wait_idle(page, quiet=1200, timeout=90000):
     """Until nothing has been running for `quiet` ms: one job can follow another (drawing, then sound effects)."""
+    page.evaluate("window.__idleSince = 0")  # a quiet spell seen by an earlier wait does not count
     page.wait_for_function("""(quiet) => { const now = Date.now(), busy = !document.querySelector('#busy-status').hidden;
         if (busy || !window.__idleSince) window.__idleSince = busy ? 0 : now; return !busy && now - window.__idleSince >= quiet; }""", arg=quiet, timeout=timeout, polling=100)
 
@@ -385,8 +386,18 @@ def settle(page, ms=700):
 
 def check_lettering_after_quick_make(page, s, mocks):
     texts = [[panel["texts"] for panel in p] for p in s["pages"]]
-    # V6.11: the planner's lines become balloons; its sound effects wait as hints until every panel is drawn,
-    # then one picture-reading pass per page letters a sound effect and a mark into each panel.
+    # V6.14: the planner's lines become balloons; its sound effects wait as hints. Nothing letters them until the
+    # user asks: then one picture-reading pass per page letters a sound effect and a mark into each panel.
+    note = page.inner_text("#batch-status")
+    ok([len(t) for t in texts[0]] == [0, 2, 0, 2, 0] and not mocks.effect_requests and "말풍선 8개" in note and "효과음은 컷을 다 고친 뒤" in note and "♪ 효과음 한꺼번에 넣기" in note,
+       f"quick make stops before the sound effects and says how to add them: {note}")
+    page.click("#effects-batch")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('그림에 맞춰 넣었어')", timeout=30000)
+    wait_idle(page)
+    ok("효과음 10개와 효과 10개를 그림에 맞춰 넣었어" in page.inner_text("#toast"), page.inner_text("#toast"))
+    settle(page)
+    s = state(page)
+    texts = [[panel["texts"] for panel in p] for p in s["pages"]]
     ok([len(t) for t in texts[0]] == [2, 4, 2, 4, 2], f"planner lines became balloons, and each drawn panel got its effects: {[len(t) for t in texts[0]]}")
     cut = texts[0][1]
     ok([t["kind"] for t in cut] == ["speech", "speech", "sfx", "symbol"] and cut[0]["text"] == "이제 막 온\n거잖아!" and cut[2]["text"] == "쾅" and cut[3]["symbol"] == "shake",
@@ -412,8 +423,6 @@ def check_lettering_after_quick_make(page, s, mocks):
     ok(cut[0]["x"] > cut[1]["x"] and abs(cut[0]["y"] - cut[1]["y"]) < 0.2 and cut[0]["y"] < 0.4, "balloons moved to the suggested top row")
     ok(0.5 < cut[0]["tailAngle"] < 2.7, f"tail points down towards the speaker ({cut[0]['tailAngle']:.2f})")
     ok(page.locator("#page-svg [data-text]").count() == 14, f"page 1 draws its 14 lettering items ({page.locator('#page-svg [data-text]').count()})")
-    note = page.inner_text("#batch-status")
-    ok("말풍선과 효과음 8개" in note and "효과음 10개와 효과 10개를 그림에 맞춰 넣었어" in note, note)
     plan = [g for g in mocks.gemini if g["body"] and "<story>" in g["body"]][-1]["body"]
     ok("lines" in plan and "sfx" in plan and "Japanese kana for physical sounds" in plan, "planning prompt asks for dialogue lines and mixed-language sound effects")
     ok(any("Jua" in u for u in mocks.fonts) and any("Gaegu" in u and "700" in u for u in mocks.fonts) and any("Yusei+Magic" in u for u in mocks.fonts),
@@ -601,7 +610,7 @@ def run_desktop(browser, url, mocks):
     page.fill("#story", "바닷가에 사는 무언가가 낚시를 하다가 상어를 만난다. 둘은 친구가 된다.")
     page.fill("#page-count", "2")
     page.click("#quick-make")
-    page.wait_for_function("document.querySelector('#batch-status').textContent.includes('그림에 맞춰 넣었어')", timeout=90000)
+    page.wait_for_function("document.querySelector('#batch-status').textContent.includes('효과음은 컷을 다 고친 뒤')", timeout=90000)
     page.wait_for_selector("#busy-status", state="hidden")
     settle(page)
     s = state(page)
@@ -1113,9 +1122,10 @@ def run_desktop(browser, url, mocks):
     # --- one-click with the picture-reading step switched off: rule placement only, no picture leaves for Gemini
     sent_before = len(mocks.placements)
     ok(not page.is_checked("#smart-auto"), "the switch is still off")
+    page.evaluate("document.querySelector('#batch-status').textContent = ''")  # the note of the run before
     page.click("#quick-make")
     page.wait_for_function("document.querySelector('#batch-status').textContent.includes('10/10')", timeout=90000)
-    wait_idle(page)  # V6.11: after drawing, the sound effects are put in by looking at the pictures
+    wait_idle(page)
     settle(page)
     s = state(page)
     ok(len(mocks.placements) == sent_before, f"no panel picture is sent when the switch is off ({len(mocks.placements) - sent_before} requests)")
@@ -1732,7 +1742,7 @@ def run_phone_tools(browser, url, mocks):
     bar, nav = page.locator("#cut-bar").bounding_box(), page.locator("#pane-nav").bounding_box()
     ok(visible("#cut-bar") and page.inner_text("#cut-bar-label") == "1-2 컷" and page.inner_text("#cut-redraw") == "✦ 이 컷 그리기" and bar["y"] + bar["height"] <= nav["y"] + 1 and bar["height"] >= 44,
        f"the selected panel's bar sits just above the navigation on the page view ({page.inner_text('#cut-bar-label')}, {bar})")
-    small = page.evaluate("""() => [...document.querySelectorAll('#cut-bar button')].filter(e => e.getBoundingClientRect().height < 38).map(e => e.id)""")
+    small = page.evaluate("""() => [...document.querySelectorAll('#cut-bar button')].filter(e => !e.hidden && e.getBoundingClientRect().height < 38).map(e => e.id)""")
     ok(not small, f"its buttons are finger sized: {small}")
     page.screenshot(path=str(SHOTS / "phone_7_cut_bar.png"))
     before = len(mocks.novelai)
@@ -2156,7 +2166,7 @@ def run_fix(browser, url, mocks):
     ok(len(mocks.novelai) == drawn + 1 and after["image"]["image"] != before["image"]["image"] and after["fix"]["drawn"] and after["fix"]["sawPicture"]
        and "upper body" in request["input"] and "{{standing}}" in request["parameters"]["v4_prompt"]["caption"]["char_captions"][0]["char_caption"] and len(request["parameters"]["v4_prompt"]["caption"]["char_captions"]) == 1,
        "the panel is drawn again once, from the fixed settings")
-    ok("고치고 다시 그렸어" in page.inner_text("#toast") and "아직 다시 안 그렸어" not in page.inner_text("#fix-result"), "the screen says it was fixed and drawn")
+    ok("고치고 (설정) 다시 그렸어" in page.inner_text("#toast") and "아직 다시 안 그렸어" not in page.inner_text("#fix-result"), f"the screen says it was fixed and drawn: {page.inner_text('#toast')}")
     page.click("#undo")
     s = state_now(page)
     ok(cut(s, (0, 1)) == before, "one undo brings back the old settings and the old picture together")
@@ -2198,6 +2208,60 @@ def run_fix(browser, url, mocks):
     wait_idle(page)
     ok("바꿀 게 없다고" in page.inner_text("#toast") and "지금 설정이 맞아." in page.inner_text("#toast") and cut(state_now(page), (0, 5)) == before and page.is_disabled("#undo") == undo_off,
        "an answer that changes nothing leaves no undo step")
+    # ---- V6.14: on request the fix also changes what is written, and adds a panel beside the panel ----
+    def unchanged(panel):
+        """The answer of an AI that leaves the picture settings as they are."""
+        return {"note": "", "summary": panel["summary"], **{k: panel[k] for k in ["camera", "composition", "interaction", "mood", "setting", "common"]},
+                "actors": [{"id": a["id"], "expression": "", "action": "", "tags": a["tags"], "states": [x for x in a["states"] if x["slot"] in ("held", "face", "posture")], "side": a["side"]} for a in panel["actors"]],
+                "lines": [], "add": [], "advice": ""}
+    page.click("#page-svg .panel-group[data-cut='1']")
+    before = cut(state_now(page), (0, 1))
+    said = next(x for x in before["texts"] if x["kind"] == "speech")
+    mocks.fix_answers.append({**unchanged(before), "note": "언제 어디인지 나레이션을 넣고 하람의 속마음을 붙였어.",
+                              "lines": [{"speaker": 0, "text": "그날 저녁, 옥상", "tone": "narration"}, {"speaker": 1, "text": "이거, 받아.", "tone": "speech"}, {"speaker": 2, "text": "갑자기 왜…?", "tone": "thought"}]})
+    drawn = len(mocks.novelai)
+    page.click("#cut-fix")
+    page.click("[data-fix-chip='상황을 알려 주는 나레이션 넣기']")
+    page.check("#fix-redraw")
+    page.click("#fix-go")
+    wait_idle(page)
+    sent = mocks.fix_requests[-1]["prompt"]
+    after = cut(state_now(page), (0, 1))
+    talk = [(x["kind"], x["speaker"], x["text"].replace("\n", " ")) for x in after["texts"] if x["kind"] not in ("sfx", "symbol")]
+    ok('"""상황을 알려 주는 나레이션 넣기"""' in sent and 'lines now (dialogue, thoughts and narration; lettered by the editor afterwards, never drawn): [{"speaker":1,"text":"이거, 받아.","tone":"speech"}]' in sent,
+       "the AI is shown the lines as they are, with who says them and how")
+    ok(talk == [("narration", 0, "그날 저녁, 옥상"), ("speech", 1, "이거, 받아."), ("thought", 2, "갑자기 왜…?")] and all(x["placed"] for x in after["texts"]), f"the panel is lettered with the new lines, each placed: {talk}")
+    kept = next(x for x in after["texts"] if x["kind"] == "speech")
+    ok(kept["id"] == said["id"] and [x for x in after["texts"] if x["kind"] in ("sfx", "symbol")] == [x for x in before["texts"] if x["kind"] in ("sfx", "symbol")], "a line that stays keeps its balloon; sound effects are not touched")
+    ok(len(mocks.novelai) == drawn and after["image"] == before["image"] and after["fix"]["drawn"] and "글을 고쳤어. 그림은 그대로야" in page.inner_text("#toast")
+       and [c["label"] for c in after["fix"]["changes"]] == ["대사·나레이션"] and "아직 다시 안 그렸어" not in page.inner_text("#fix-result"),
+       f"only the words changed, so nothing is drawn again: {page.inner_text('#toast')}")
+    ok("[나레이션] 그날 저녁, 옥상" in page.inner_text("#fix-result .fix-changes") or page.locator("#fix-result summary").count() == 1, "the result lists the lines before and after")
+    page.click("[data-fix-undo]")
+    ok(cut(state_now(page), (0, 1)) == before, "and it can be taken back")
+    mocks.fix_answers.append({**unchanged(before), "note": "카메라를 건네는 손을 클로즈업으로 한 컷 더 넣었어.", "lines": [{"speaker": 1, "text": "이거, 받아.", "tone": "speech"}],
+                              "add": [{"where": "after", "summary": "카메라를 쥔 손 클로즈업", "camera": "close-up", "composition": "centered", "interaction": "", "mood": "", "setting": "", "common": "",
+                                       "actors": [{"id": 3, "expression": "", "action": "", "tags": "in hands", "states": [], "side": "auto"}], "lines": [{"speaker": 0, "text": "낡은 카메라였다.", "tone": "narration"}]}]})
+    pages_before = state_now(page)
+    drawn = len(mocks.novelai)
+    page.click("#cut-fix")
+    page.click("[data-fix-chip='이 컷 뒤에 클로즈업 컷 추가']")
+    page.click("#fix-go")
+    wait_idle(page)
+    s = state_now(page)
+    new = s["pages"][0][2]
+    ok(len(s["pages"][0]) == 7 and new["summary"] == "카메라를 쥔 손 클로즈업" and new["camera"] == "close-up" and new["scene"] == before["scene"] and [a["id"] for a in new["actors"]] == [3]
+       and [(x["kind"], x["text"].replace("\n", " "), x["placed"]) for x in new["texts"]] == [("narration", "낡은 카메라였다.", True)] and s["pages"][0][1]["uid"] == before["uid"] and s["pages"][0][3]["uid"] == pages_before["pages"][0][2]["uid"],
+       f"the new panel sits right after the fixed one, in its scene, with its own line: {new['summary']} / {new['camera']} / {new['scene']} / {new['actors']} / {[(x['kind'], x['text'], x['placed']) for x in new['texts']]} / {len(s['pages'][0])}")
+    ok(page.locator("#page-svg .panel-group").count() == 7 and len(s["layouts"][0]["rects"]) == 7 and page.inner_text("#selected-title") == "1-2 컷", "the page is laid out again for seven panels and the fixed panel stays selected")
+    request = mocks.novelai[-1]
+    ok(len(mocks.novelai) == drawn + 1 and new["image"] and "close-up" in request["input"] and s["pages"][0][1]["image"] == before["image"] and "컷 1개 추가" in page.inner_text("#toast"),
+       f"only the new panel is drawn; the fixed panel keeps its picture: {page.inner_text('#toast')}")
+    ok("컷 추가 · 이 컷 뒤" in [c["label"] for c in s["pages"][0][1]["fix"]["changes"]], "the added panel is in the list of changes")
+    page.click("[data-fix-undo]")
+    s = state_now(page)
+    ok(len(s["pages"][0]) == 6 and s["layouts"] == pages_before["layouts"] and cut(s, (0, 1)) == before, "one step back removes the panel and restores the layout")
+
     # ---- the record stays with the project ----
     page.click("#page-svg .panel-group[data-cut='1']")
     page.click("#cut-fix")
@@ -2235,9 +2299,9 @@ def run_fix(browser, url, mocks):
     box = page.locator("#page-svg .panel-group[data-cut='1'] polygon.panel-frame").bounding_box()
     page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     bar = page.locator("#cut-bar").bounding_box()
-    buttons = page.evaluate("""() => [...document.querySelectorAll('#cut-bar button')].map(e => { const r = e.getBoundingClientRect(); return [e.id, Math.round(r.left), Math.round(r.right), Math.round(r.height), e.scrollWidth > e.clientWidth + 1]; })""")
-    ok([b[0] for b in buttons] == ["cut-redraw", "cut-fix", "cut-open"] and all(b[1] >= bar["x"] and b[2] <= bar["x"] + bar["width"] + 1 and b[3] >= 38 and not b[4] for b in buttons)
-       and page.locator("#cut-bar-label").bounding_box()["width"] > 30, f"the bar holds draw, fix and settings, finger sized, inside the screen: {buttons}")
+    buttons = page.evaluate("""() => [...document.querySelectorAll('#cut-bar button')].filter(e => !e.hidden).map(e => { const r = e.getBoundingClientRect(); return [e.id, Math.round(r.left), Math.round(r.right), Math.round(r.height), e.scrollWidth > e.clientWidth + 1]; })""")
+    ok([b[0] for b in buttons] == ["cut-redraw", "cut-fix", "cut-sfx", "cut-pick", "cut-open"] and all(b[1] >= bar["x"] and b[2] <= bar["x"] + bar["width"] + 1 and b[3] >= 38 and not b[4] for b in buttons)
+       and page.locator("#cut-bar-label").bounding_box()["width"] > 30, f"the bar holds draw, fix, effects, pick and settings, finger sized, inside the screen: {buttons}")
     page.tap("#cut-redraw")
     page.wait_for_function("document.querySelector('#toast').textContent.includes('컷을 그렸어')", timeout=30000)
     wait_idle(page)
@@ -2263,6 +2327,233 @@ def run_fix(browser, url, mocks):
     phone.close()
 
 
+def run_v614(browser, url, mocks):
+    """V6.14: sound effects only on request (all at once, one panel again, more for one panel); several panels
+    picked and drawn again together; the prompt shown NovelAI's way, with boxes that can be rewritten; narration
+    and thoughts from the planner; light jobs ask Grok to think less."""
+    context = browser.new_context(viewport={"width": 1280, "height": 900})
+    mocks.attach(context)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("dialog", lambda d: d.accept())
+    page.goto(url)
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    cut = lambda s, i: s["pages"][i[0]][i[1]]
+    effects = lambda p: [(x["kind"], x.get("text") or x.get("symbol")) for x in p["texts"] if x["kind"] in ("sfx", "symbol")]
+    shown = lambda sel: page.locator(sel).is_visible()
+
+    # ---- effects need a story AI (or planner words to place by rule) ----
+    page.click("#effects-batch")
+    ok(page.locator("#keys-dialog[open]").count() == 1, "without a story AI key and without planned words the effects button asks for the key")
+    page.fill("#gemini-key", GEMINI_KEY)
+    page.fill("#novelai-key", NOVELAI_TOKEN)
+    page.click("#keys-form button[type=submit]")
+    page.wait_for_selector("#keys-dialog", state="hidden")
+
+    # ---- ☑ 여러 컷: tick panels of the page, draw them again together ----
+    page.click("#page-svg .panel-group[data-cut='1']")
+    page.click("#cut-pick")
+    ok(page.inner_text("#cut-bar-label") == "1컷 고름" and not shown("#cut-fix") and not shown("#cut-sfx") and shown("#pick-all") and shown("#pick-done") and page.locator(".pick-mark[data-picked='true']").count() == 1
+       and page.locator(".pick-mark").count() == 6, "picking starts with the selected panel ticked; the bar shows only what picking needs")
+    page.click("#page-svg .panel-group[data-cut='3']")
+    page.click("#page-svg .panel-group[data-cut='4']")
+    page.click("#page-svg .panel-group[data-cut='4']")
+    ok(page.inner_text("#cut-bar-label") == "2컷 고름" and page.inner_text("#cut-redraw") == "↻ 고른 컷 다시 그리기 (2)" and page.locator(".pick-mark[data-picked='true']").count() == 2, "a click ticks a panel, another click unticks it")
+    page.click("#pick-all")
+    ok(page.inner_text("#cut-bar-label") == "6컷 고름" and page.inner_text("#pick-all") == "전부 풀기", "the whole page can be ticked at once")
+    page.click("#pick-all")
+    drawn = len(mocks.novelai)
+    page.click("#cut-redraw")
+    ok(page.inner_text("#cut-bar-label") == "컷을 눌러서 골라" and "골라 줘" in page.inner_text("#toast") and len(mocks.novelai) == drawn, "with nothing ticked nothing is drawn")
+    page.click("#page-svg .panel-group[data-cut='1']")
+    page.click("#page-svg .panel-group[data-cut='3']")
+    page.screenshot(path=str(SHOTS / "v614_pick.png"))
+    page.click("#cut-redraw")
+    page.wait_for_function("document.querySelector('#batch-status').textContent.includes('2/2컷을 그렸어')", timeout=60000)
+    wait_idle(page)
+    s = state_now(page)
+    ok(len(mocks.novelai) == drawn + 2 and [bool(p.get("image")) for p in s["pages"][0]] == [False, True, False, True, False, False] and shown("#cut-fix") and not shown("#pick-done") and not page.locator(".pick-mark").count(),
+       "the ticked panels are drawn one after another, the others are left alone, and picking ends")
+    first = cut(s, (0, 1))["image"]["image"]
+    page.click("#page-svg .panel-group[data-cut='1']")
+    page.click("#cut-pick")
+    page.click("#page-svg .panel-group[data-cut='3']")
+    page.click("#cut-redraw")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('2/2컷을 그렸어')", timeout=60000)
+    wait_idle(page)
+    s2 = state_now(page)
+    ok(len(mocks.novelai) == drawn + 4 and cut(s2, (0, 1))["image"]["image"] != first and "↶ 되돌리기 한 번" in page.inner_text("#batch-status"), "panels that have a picture are drawn again without a question")
+    page.click("#undo")
+    ok(cut(state_now(page), (0, 1))["image"]["image"] == first and cut(state_now(page), (0, 3))["image"]["image"] == cut(s, (0, 3))["image"]["image"], "one undo brings back all the pictures of the batch")
+    page.click("#cut-pick")
+    page.click("#pick-done")
+    ok(shown("#cut-fix") and not page.locator(".pick-mark").count(), "picking can be left without drawing")
+
+    # ---- ♪ 효과음: one panel again, more for one panel, the page ----
+    mocks.effect_requests.clear()
+    page.click("#page-svg .panel-group[data-cut='1']")
+    page.click("#cut-sfx")
+    ok(shown("#sfx-menu") and page.inner_text("#sfx-cut-redo") == "1-2 컷 효과음 다시 넣기" and page.inner_text("#sfx-cut-more") == "1-2 컷에 효과음 더 넣기" and page.inner_text("#sfx-page") == "1쪽 전부", "the effects menu names the panel and the page")
+    other = cut(state_now(page), (0, 3))["texts"]
+    page.click("#sfx-cut-redo")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('그림에 맞춰 넣었어')", timeout=30000)
+    wait_idle(page)
+    s = state_now(page)
+    seen = mocks.effect_requests[-1]
+    ok(len(mocks.effect_requests) == 1 and seen["panels"] == [2] and len(seen["pictures"]) == 1 and "ADD MORE" not in seen["prompt"] and effects(cut(s, (0, 1))) == [("sfx", "쾅"), ("symbol", "shake")]
+       and cut(s, (0, 3))["texts"] == other and "1-2 컷에 효과음 1개와 효과 1개를 그림에 맞춰 넣었어" in page.inner_text("#toast") and not shown("#sfx-menu"),
+       f"one panel's picture goes out and only that panel gets effects: {page.inner_text('#toast')}")
+    page.click("#cut-sfx")
+    page.click("#sfx-cut-more")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('더 넣었어')", timeout=30000)
+    wait_idle(page)
+    s = state_now(page)
+    seen = mocks.effect_requests[-1]
+    ok("ADD MORE" in seen["prompt"] and '"text":"쾅"' in seen["prompt"] and '"kind":"mark shake"' in seen["prompt"] and effects(cut(s, (0, 1))) == [("sfx", "쾅"), ("symbol", "shake"), ("symbol", "shake")]
+       and "효과음 0개와 효과 1개를 그림에 맞춰 더 넣었어" in page.inner_text("#toast"), f"more: what is there stays and is shown to the AI; a word that is already there is not lettered twice: {effects(cut(s, (0, 1)))}")
+    page.click("#page-svg .panel-group[data-cut='0']")
+    page.click("#cut-sfx")
+    page.click("#sfx-cut-redo")
+    ok("아직 그림이 없어" in page.inner_text("#toast") and len(mocks.effect_requests) == 2, "a panel without a picture has nothing to look at")
+    page.click("#cut-sfx")
+    page.click("#sfx-page")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('효과음 2개와 효과 2개')", timeout=30000)
+    wait_idle(page)
+    ok(mocks.effect_requests[-1]["panels"] == [2, 4] and effects(cut(state_now(page), (0, 1))) == [("sfx", "쾅"), ("symbol", "shake")], "the page: every drawn panel, and what an AI lettered before is replaced")
+    drawn = len(mocks.novelai)
+    page.click("#generate-all")
+    page.wait_for_function("document.querySelector('#batch-status').textContent.includes('6/6컷을 그렸어')", timeout=90000)
+    wait_idle(page)
+    ok(len(mocks.effect_requests) == 3 and "효과음" not in page.inner_text("#batch-status"), "drawing the empty panels does not add effects by itself any more")
+    page.click("#effects-batch")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('효과음 8개와 효과 8개')", timeout=30000)
+    wait_idle(page)
+    ok(len(mocks.effect_requests) == 5 and mocks.effect_requests[-2]["panels"] == [1, 2, 3, 4, 5, 6] and mocks.effect_requests[-1]["panels"] == [1, 2], "the big button letters every page at once, on request")
+
+    # ---- 기본으로 보기: the prompt NovelAI's way, with boxes that can be rewritten ----
+    page.click("#page-tabs [data-page='0']")
+    page.click("#page-svg .panel-group[data-cut='1']")
+    ok(shown("#prompt-split") and not shown("#prompt-simple") and page.get_attribute("#view-split", "aria-pressed") == "true", "the editor starts in the split view")
+    page.click("#view-simple")
+    boxes = page.locator("[data-simple-character]")
+    auto_scene, auto_first = page.input_value("#simple-scene"), boxes.nth(0).input_value()
+    ok(not shown("#prompt-split") and shown("#prompt-simple") and "medium shot" in auto_scene and "rooftop" in auto_scene and boxes.count() == 2 and "short white hair" in auto_first and "{{offering camera}}" in auto_first
+       and "short black hair" in boxes.nth(1).input_value() and not page.locator("#prompt-simple .custom-mark:visible").count(), f"one box for the whole picture and one per character, holding what is sent: {auto_first}")
+    boxes.nth(0).fill("boy, white hair, giving a camera")
+    page.fill("#simple-scene", "my base, 2boys, rooftop")
+    page.click("#selected-title")
+    s = state_now(page)
+    ok(cut(s, (0, 1))["custom"] == {"scene": "my base, 2boys, rooftop", "characters": {"1": "boy, white hair, giving a camera"}} and page.locator("#prompt-simple .custom-mark:visible").count() == 2
+       and shown("#simple-scene-reset") and page.locator("[data-simple-reset]").count() == 1 and cut(s, (0, 1))["camera"] == "medium shot", "rewritten boxes are kept with the panel and marked; the fields stay as they were")
+    page.click("#open-debug")
+    page.wait_for_selector("#debug-dialog[open]")
+    ok(page.locator("[data-debug-text='scene']").inner_text().startswith("my base, 2boys, rooftop") and page.locator("[data-debug-text='character']").first.inner_text() == "boy, white hair, giving a camera"
+       and "short black hair" in page.locator("[data-debug-text='character']").nth(1).inner_text() and "직접 고친 칸(기본 프롬프트, 민우)" in page.inner_text("[data-debug='custom']"), "the inspector shows the rewritten text and says so")
+    page.click("#close-debug")
+    page.click("#cut-redraw")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('컷을 다시 그렸어')", timeout=30000)
+    wait_idle(page)
+    sent = mocks.novelai[-1]
+    captions = [c["char_caption"] for c in sent["parameters"]["v4_prompt"]["caption"]["char_captions"]]
+    ok(sent["input"].startswith("my base, 2boys, rooftop, ") and "medium shot" not in sent["input"] and captions[0] == "boy, white hair, giving a camera" and "short black hair" in captions[1], f"NovelAI gets the rewritten boxes as written: {sent['input'][:60]}")
+    page.reload()
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    page.click("#page-svg .panel-group[data-cut='1']")
+    ok(shown("#prompt-simple") and page.input_value("#simple-scene") == "my base, 2boys, rooftop" and page.locator("[data-simple-character]").nth(0).input_value() == "boy, white hair, giving a camera", "the view and the rewritten boxes are still there after a reload")
+    page.click("#page-svg .panel-group[data-cut='2']")
+    ok("my base" not in page.input_value("#simple-scene") and not page.locator("#prompt-simple .custom-mark:visible").count(), "another panel shows its own automatic prompt")
+    page.click("#page-svg .panel-group[data-cut='1']")
+    page.click("#simple-scene-reset")
+    ok(page.input_value("#simple-scene") == auto_scene and not shown("#simple-scene-reset") and cut(state_now(page), (0, 1))["custom"] == {"characters": {"1": "boy, white hair, giving a camera"}}, "↺ gives a box back to the automatic text")
+    page.locator("[data-simple-character]").nth(0).fill("")
+    page.click("#selected-title")
+    ok("custom" not in cut(state_now(page), (0, 1)) and page.locator("[data-simple-character]").nth(0).input_value() == auto_first and not page.locator("#prompt-simple .custom-mark:visible").count(), "an emptied box goes back to automatic too")
+    page.click("#view-split")
+    ok(shown("#prompt-split") and page.evaluate("localStorage.getItem('manga-studio:prompt-view')") == "split", "and back to the split view")
+
+    # ---- the planner is told how much narration and thought to write ----
+    ok(page.input_value("#narration") == "normal" and page.input_value("#effort") == "low", "narration is normal and light jobs are quick at first")
+    page.select_option("#narration", "more")
+    page.fill("#story", "민우가 하람에게 카메라를 건넨다.")
+    page.fill("#page-count", "1")
+    page.click("#ai-plan")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('컷 나누기와 배치가 끝났어')", timeout=30000)
+    plan = [g for g in mocks.gemini if g["body"] and "<story>" in g["body"]][-1]["body"]
+    ok("in about every second panel" in plan and "The first panel of every scene gets one that says where and when" in plan and state_now(page)["settings"]["narration"] == "more", "the amount chosen reaches the planning prompt and is kept")
+
+    # ---- light jobs on Grok think less ----
+    page.click("#api-settings")
+    page.fill("#grok-key", GROK_KEY)
+    page.select_option("#planner-choice", "grok")
+    page.click("#keys-form button[type=submit]")
+    page.wait_for_selector("#keys-dialog", state="hidden")
+    page.click("#page-svg .panel-group[data-cut='0']")
+    page.click("#cut-redraw")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('컷을 그렸어')", timeout=30000)
+    wait_idle(page)
+    mocks.grok.clear()
+    page.click("#cut-sfx")
+    page.click("#sfx-cut-redo")
+    wait_idle(page)
+    asked = [g for g in mocks.grok if g["body"] and "sound-effect artist" in g["text"]]
+    ok(len(asked) == 1 and asked[0]["body"].get("reasoning_effort") == "low" and "deferred" not in asked[0]["body"], f"effects: Grok is asked to think little, on an open connection: {[(g['url'][-30:], (g['body'] or {}).get('reasoning_effort')) for g in mocks.grok]}")
+    page.click("#cut-fix")
+    page.fill("#fix-request", "더 가까이")
+    page.uncheck("#fix-picture")
+    page.uncheck("#fix-redraw")
+    page.click("#fix-go")
+    wait_idle(page)
+    asked = [g for g in mocks.grok if g["body"] and "fixing ONE manga panel" in g["text"]]
+    ok(len(asked) == 1 and asked[0]["body"].get("reasoning_effort") == "low" and "deferred" not in asked[0]["body"], "fixing a panel: the same")
+    page.select_option("#effort", "high")
+    page.click("#cut-fix")
+    page.fill("#fix-request", "더 멀리")
+    page.click("#fix-go")
+    wait_idle(page)
+    asked = [g for g in mocks.grok if g["body"] and "fixing ONE manga panel" in g["text"]]
+    ok(asked[-1]["body"].get("reasoning_effort") == "high" and asked[-1]["body"].get("deferred") is True and state_now(page)["settings"]["effort"] == "high", "‘꼼꼼하게’ thinks long and is handed over, like planning")
+    ok(not errors, f"no page errors: {errors}")
+    context.close()
+
+    # ---- on a phone ----
+    phone = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+    mocks.attach(phone)
+    page = phone.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(url)
+    page.wait_for_selector("#quick-make")
+    ok(page.locator("#narration").bounding_box()["height"] >= 38 and page.locator("#effort").bounding_box()["height"] >= 38, "the two new settings are finger sized")
+    page.tap("#pane-nav [data-pane='page']")
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    tap_cut = lambda n: (lambda b: page.touchscreen.tap(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2))(page.locator(f"#page-svg .panel-group[data-cut='{n}'] polygon.panel-frame").bounding_box())
+    tap_cut(1)
+    page.tap("#cut-sfx")
+    menu, bar = page.locator("#sfx-menu").bounding_box(), page.locator("#cut-bar").bounding_box()
+    ok(menu["y"] >= 0 and menu["y"] + menu["height"] <= bar["y"] + 12 and menu["x"] >= 0 and menu["x"] + menu["width"] <= 390
+       and all(b["height"] >= 38 for b in [page.locator(f"#{i}").bounding_box() for i in ["sfx-cut-redo", "sfx-cut-more", "sfx-page", "sfx-all"]]), f"the effects menu opens above the bar, inside the screen: {menu}")
+    page.screenshot(path=str(SHOTS / "phone_v614_sfx_menu.png"))
+    page.tap("#cut-bar-label")
+    ok(not page.locator("#sfx-menu").is_visible(), "a tap elsewhere closes the menu")
+    page.tap("#cut-pick")
+    tap_cut(2)
+    buttons = page.evaluate("""() => [...document.querySelectorAll('#cut-bar button')].filter(e => !e.hidden).map(e => { const r = e.getBoundingClientRect(); return [e.id, Math.round(r.left), Math.round(r.right), Math.round(r.height)]; })""")
+    ok(page.inner_text("#cut-bar-label") == "2컷 고름" and [b[0] for b in buttons] == ["cut-redraw", "pick-all", "pick-done"] and all(b[1] >= 0 and b[2] <= 390 and b[3] >= 38 for b in buttons)
+       and page.locator(".pick-mark[data-picked='true']").count() == 2 and page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"picking with a finger: the bar fits the screen: {buttons}")
+    page.screenshot(path=str(SHOTS / "phone_v614_pick.png"))
+    page.tap("#pick-done")
+    page.tap("#cut-open")
+    page.wait_for_selector("#view-simple")
+    page.tap("#view-simple")
+    box = page.locator("#simple-scene").bounding_box()
+    ok(page.locator("#prompt-simple").is_visible() and box["x"] >= 0 and box["x"] + box["width"] <= 390 and page.locator("#view-simple").bounding_box()["height"] >= 36
+       and page.evaluate("parseFloat(getComputedStyle(document.querySelector('#simple-scene')).fontSize)") >= 16 and page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "the simple prompt view fits a phone")
+    page.screenshot(path=str(SHOTS / "phone_v614_simple.png"))
+    ok(not errors, f"no page errors on the phone: {errors}")
+    phone.close()
+
+
 def main():
     if not CHROME:
         print("SKIP: no Chrome/Chromium found")
@@ -2281,6 +2572,7 @@ def main():
         run_helper(browser, url, mocks)
         run_look_negative(browser, url, mocks)
         run_fix(browser, url, mocks)
+        run_v614(browser, url, mocks)
         browser.close()
     server.shutdown()
     print(f"PASS: {checks} browser checks (desktop + phone, Gemini/Grok/NovelAI mocked). Screenshots in {SHOTS}")

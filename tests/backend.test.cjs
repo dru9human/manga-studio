@@ -385,8 +385,8 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
       { id: 1, tags: "surprised, gasping", side: "center", states: [{ slot: "outfit", tags: "brown coat" }, { slot: "body", tags: "dry skin, not wet" }, { slot: "posture", tags: "lying on back" }] },
       { id: 2, tags: "blank, pointing, finger at lips", side: "left", states: [{ slot: "held", tags: "book" }, { slot: "posture", tags: "gesturing at sign" }] }] };
   const fixBody = { globals: { cast: fixCast, width: 1216, height: 832 }, panel: fixPanelNow, scene: { id: 7, name: "도서관", tags: "library, bookshelf" } };
-  const fixText = B.fixPrompt({ globals: fixBody.globals, panel: fixPanelNow, scene: fixBody.scene, width: 1216, height: 832, request: "쉬잇 하는 쪽만 상반신으로", lines: ["쉬이…"], before: { summary: "앞 컷", camera: "wide shot", sameScene: true }, after: null, composed: B.composePrompt(fixBody), picture: true });
-  ok(fixText.includes('"""쉬잇 하는 쪽만 상반신으로"""') && fixText.includes("The panel's current picture is attached") && fixText.includes("- what happens (Korean): 세라가 쉬잇 하고 팻말을 가리킨다.") && fixText.includes('lettered by the editor afterwards, never drawn): ["쉬이…"]')
+  const fixText = B.fixPrompt({ globals: fixBody.globals, panel: fixPanelNow, scene: fixBody.scene, width: 1216, height: 832, request: "쉬잇 하는 쪽만 상반신으로", lines: [{ speaker: 2, text: "쉬이…", tone: "speech" }], before: { summary: "앞 컷", camera: "wide shot", sameScene: true }, after: null, composed: B.composePrompt(fixBody), picture: true });
+  ok(fixText.includes('"""쉬잇 하는 쪽만 상반신으로"""') && fixText.includes("The panel's current picture is attached") && fixText.includes("- what happens (Korean): 세라가 쉬잇 하고 팻말을 가리킨다.") && fixText.includes('lettered by the editor afterwards, never drawn): [{"speaker":2,"text":"쉬이…","tone":"speech"}]')
     && fixText.includes("- picture size: 1216x832 (wide)") && fixText.includes("도서관: library, bookshelf") && fixText.includes("- the panel before (same scene): 앞 컷; camera: wide shot") && fixText.includes("- the panel after: none"),
     "the fix prompt: the request first, then the panel, its dialogue, the picture's shape, the scene and the neighbours");
   ok(fixText.includes('"states":[{"slot":"posture","tags":"lying on back"}],"fixed_states":["outfit: brown coat","body: dry skin, not wet"]') && fixText.includes("세라 only: girl, long black hair") && fixText.includes("whole picture: wall sign, shush while pointing at the sign")
@@ -429,12 +429,63 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   const fixSent = JSON.parse(calls[0].options.body);
   ok(calls.length === 1 && fixSent.contents[0].parts.length === 3 && fixSent.contents[0].parts[2].inline_data.data === "QUJD" && fixSent.contents[0].parts[0].text.includes('"""쉬잇 하는 쪽만"""') && fixSent.contents[0].parts[0].text.includes("picture size: 1216x832")
     && fixRun.sawPicture && fixRun.panel.camera === "upper body" && fixRun.changes.length >= 6, "one request with the prompt and the picture; the answer comes back applied");
-  eq([fixSent.generationConfig.responseSchema.properties.actors.items.properties.states.items.properties.slot.enum, Object.keys(fixSent.generationConfig.responseSchema.properties)], [["held", "face", "posture"], ["note", "camera", "composition", "interaction", "mood", "setting", "common", "actors", "advice"]],
-    "the answer's shape: the note first, the panel's own fields, and only states of the moment");
+  eq([fixSent.generationConfig.responseSchema.properties.actors.items.properties.states.items.properties.slot.enum, Object.keys(fixSent.generationConfig.responseSchema.properties)], [["held", "face", "posture"], ["note", "summary", "camera", "composition", "interaction", "mood", "setting", "common", "actors", "lines", "add", "advice"]],
+    "the answer's shape: the note first, the panel's own fields with only states of the moment, then the lines and the panels to add");
   script = [answer(fixedAnswer)];
   calls.length = 0;
   await B.fixPanel({ body: fixBody, request: "x" });
   ok(JSON.parse(calls[0].options.body).contents[0].parts.length === 1 && JSON.parse(calls[0].options.body).contents[0].parts[0].text.includes("No picture is attached"), "without a picture only the text goes out");
+  // ---- V6.14: the fix also rewrites what is written, what happens, and adds panels beside the panel
+  const linesNow = [{ speaker: 2, text: "쉬이…", tone: "speech" }, { speaker: 1, text: "조용히 하란 거야?", tone: "thought" }];
+  const wordy = B.applyFix(fixPanelNow, { ...fixedAnswer, summary: "세라가 조용히 하라고 손짓한다.", lines: [{ speaker: 0, text: "그날 밤, 도서관", tone: "narration" }, { speaker: 2, text: "쉿.", tone: "speech" }, { speaker: 77, text: "누구지?", tone: "whisper" }, { speaker: 1, text: " ", tone: "speech" }, "한 줄", { speaker: 1, text: "넷", tone: "shout" }, { speaker: 1, text: "다섯", tone: "speech" }] },
+    { cast: fixCast, lines: linesNow });
+  eq(wordy.lines, [{ speaker: 0, text: "그날 밤, 도서관", tone: "narration" }, { speaker: 2, text: "쉿.", tone: "speech" }, { speaker: 0, text: "누구지?", tone: "narration" }, { speaker: 0, text: "한 줄", tone: "speech" }],
+    "new lines: at most four, empty ones dropped, an unknown speaker is nobody, an unknown tone is speech for a speaker and narration for nobody");
+  eq([wordy.panel.summary, wordy.changes.find((c) => c.label === "이 컷의 이야기"), wordy.changes.find((c) => c.label === "대사·나레이션")],
+    ["세라가 조용히 하라고 손짓한다.", { label: "이 컷의 이야기", before: "세라가 쉬잇 하고 팻말을 가리킨다.", after: "세라가 조용히 하라고 손짓한다." },
+      { label: "대사·나레이션", before: "세라: 쉬이… / (속마음) 누리: 조용히 하란 거야?", after: "[나레이션] 그날 밤, 도서관 / 세라: 쉿. / [나레이션] 누구지? / 한 줄" }],
+    "what happens and what is written change when the answer changes them, and both are listed with before and after");
+  eq([B.applyFix(fixPanelNow, { ...fixedAnswer, lines: linesNow }, { cast: fixCast, lines: linesNow }).lines, B.applyFix(fixPanelNow, { ...fixedAnswer, lines: [] }, { cast: fixCast, lines: linesNow, keepLines: true }).lines,
+    B.applyFix(fixPanelNow, fixedAnswer, { cast: fixCast, lines: linesNow }).lines, B.applyFix(fixPanelNow, { ...fixedAnswer, lines: [] }, { cast: fixCast, lines: linesNow }).lines, B.applyFix(fixPanelNow, { ...fixedAnswer, summary: " " }, { cast: fixCast }).panel.summary],
+    [null, null, null, [], "세라가 쉬잇 하고 팻말을 가리킨다."], "the same lines back, no request, or no lines in the answer leave the lettering alone; an emptied list removes it; an empty summary keeps the old one");
+  const grown = B.applyFix(fixPanelNow, { ...fixedAnswer, add: [
+    { where: "after", summary: "세라의 손가락 클로즈업", camera: "close-up", composition: "finger to mouth, centered", interaction: "", mood: "", setting: "", common: "", actors: [{ id: 2, expression: "expressionless", action: "", tags: "finger to mouth", states: [{ slot: "posture", tags: "standing" }], side: "auto" }], lines: [{ speaker: 2, text: "쉿.", tone: "speech" }] },
+    { where: "sideways", summary: "", camera: "", actors: [], lines: [] }, "junk",
+    { where: "before", summary: "누리가 올려다본다", camera: "from below", actors: [{ id: 1, expression: "surprised", action: "", tags: "looking up", side: "center" }], lines: [] },
+    { where: "after", summary: "셋째", camera: "wide shot", actors: [], lines: [] }] }, { cast: fixCast, lines: linesNow });
+  eq(grown.added.map((x) => [x.where, x.panel.summary, x.panel.camera, x.panel.composition, x.panel.scene, x.panel.actors, x.lines]), [
+    ["after", "세라의 손가락 클로즈업", "close-up", "centered", 7, [{ id: 2, tags: "expressionless, finger to mouth", states: [{ slot: "posture", tags: "standing" }], side: "auto" }], [{ speaker: 2, text: "쉿.", tone: "speech" }]],
+    ["before", "누리가 올려다본다", "from below", "", 7, [{ id: 1, tags: "surprised, looking up", states: [{ slot: "outfit", tags: "brown coat" }, { slot: "body", tags: "dry skin, not wet" }, { slot: "posture", tags: "lying on back" }], side: "center" }], []]],
+    "added panels: at most two, empty ones skipped, in the panel's scene; their actors keep the clothes and body states they have here, and a gesture an actor carries leaves the whole-picture fields");
+  eq(grown.changes.slice(-2), [{ label: "컷 추가 · 이 컷 뒤", before: "", after: "세라의 손가락 클로즈업 · close-up · 글: 세라: 쉿." }, { label: "컷 추가 · 이 컷 앞", before: "", after: "누리가 올려다본다 · from below" }], "each added panel is listed");
+  eq([B.applyFix(fixPanelNow, { ...fixedAnswer, add: grown.added.map((x) => ({ where: x.where, ...x.panel, lines: [] })) }, { cast: fixCast, room: 1 }).added.length, B.applyFix(fixPanelNow, { ...fixedAnswer, add: [{ where: "after", summary: "x", actors: [], lines: [] }] }, { cast: fixCast, room: 0 }).added.length,
+    B.applyFix(fixPanelNow, { note: "", camera: "", composition: "", interaction: "", mood: "", setting: "", common: "", actors: [], lines: [], add: [{ where: "after", summary: "새 컷", camera: "close-up", actors: [], lines: [] }], advice: "" }, { cast: fixCast }).added.length],
+    [1, 0, 1], "no more panels than the page has room for; an answer that only adds a panel is an answer");
+  const fixText2 = B.fixPrompt({ globals: fixBody.globals, panel: fixPanelNow, request: "대사를 바꿔 줘", lines: linesNow });
+  ok(fixText2.includes('- lines now (dialogue, thoughts and narration; lettered by the editor afterwards, never drawn): [{"speaker":2,"text":"쉬이…","tone":"speech"},{"speaker":1,"text":"조용히 하란 거야?","tone":"thought"}]')
+    && /COPY the lines now exactly, unless the user asks to change what is said/.test(fixText2) && /add: \[\] unless the user asks for another panel/.test(fixText2) && /at most 2 new panels/.test(fixText2) && /summary: Korean, one sentence/.test(fixText2),
+    "the fix prompt shows the lines as they are and says when they, the summary and extra panels may change");
+  // the planner writes narration and thoughts, in three amounts
+  const told = (narration) => B.storyboardPrompt("s", 1, 2, 3, "rtl", {}, { narration });
+  ok(/The first panel of every scene gets one that says where and when/.test(told()) && /about one panel in three/.test(told("normal")) && told() === told("normal") && told() === told("x") && /at most 3\. Each is \{speaker, text, tone\}/.test(told()),
+    "by default the planner is told to open every scene with a where-and-when caption and to write thoughts now and then");
+  ok(/Only at the first panel of a scene, and only when the picture does not already show/.test(told("less")) && /at most 4\. Each is/.test(told("more")) && /in about every second panel/.test(told("more")) && told("less") !== told() && told("more") !== told(),
+    "less and more narration are different instructions; more allows a fourth line");
+  ok([B.chatPlanPrompt("s", 1, 2, 3, "rtl", {}, { narration: "more" }), B.pagePrompt([{ text: "s" }], { page: 1, panels: [] }, "rtl", [], [], { narration: "more" })].every((x) => /in about every second panel/.test(String(x))), "the chat prompt and the page step say the same");
+  // more effects for a panel that has some
+  ok(/ADD MORE: the effects a panel has now are listed as already there, and they stay/.test(B.effectsPrompt([{ panel: 1, summary: "s", keep: [] }], "ko", true)) && !/ADD MORE/.test(B.effectsPrompt([{ panel: 1, summary: "s", keep: [] }], "ko")), "asking for more effects keeps what is there");
+  // a prompt box rewritten by hand is sent as written
+  const handCast = [{ id: 1, name: "A", kind: "character", look: "boy" }, { id: 2, name: "B", kind: "character", look: "girl", negative: "hat" }];
+  const hand = B.composePrompt({ globals: { cast: handCast, base: "anime" }, panel: { camera: "close-up", actors: [{ id: 1, tags: "smile", states: [], side: "left" }, { id: 2, tags: "wave", states: [], side: "right" }], custom: { scene: "  my scene, 2boys ", characters: { 2: "girl, my text", 9: "x", 1: " " } } } });
+  eq([hand.scene, hand.autoScene, hand.customScene, hand.characters.map((c) => [c.caption, c.autoCaption, !!c.custom, c.negative])], ["my scene, 2boys", "anime, close-up", true, [["boy, {{smile}}", "boy, {{smile}}", false, ""], ["girl, my text", "girl, {{wave}}", true, "hat"]]],
+    "a rewritten box replaces the automatic text of that box only; the automatic text stays at hand; the character's negative still goes along");
+  const handSent = B.buildNovelAIPayload({ globals: { cast: handCast, base: "anime", width: 1024, height: 1024 }, panel: { camera: "close-up", actors: [{ id: 2, tags: "wave", states: [], side: "auto" }], custom: { scene: "my scene", characters: { 2: "girl, my text" } } } });
+  ok(handSent.input.startsWith("my scene, ") && !handSent.input.includes("anime") && handSent.parameters.v4_prompt.caption.char_captions[0].char_caption === "girl, my text", "NovelAI gets the rewritten text (quality tags are still added)");
+  eq([B.normalizeCustom({ scene: " ", characters: { 0: "x", abc: "y" } }), B.normalizeCustom(null), B.normalizeCustom({ characters: { 3: " a " } })], [null, null, { characters: { 3: "a" } }], "empty boxes are no boxes");
+  const P = require("../project.js");
+  const savedPanel = P.normalizeProject({ settings: { narration: "more", effort: "medium" }, pages: [[{ summary: "a", custom: { scene: " s ", characters: { 1: "c", x: "bad", 2: "" } }, fix: { request: "r", note: "n", changes: [{ label: "카메라", before: "a", after: "b" }], drawn: true } }, { summary: "b", custom: { scene: "" } }]] });
+  eq([savedPanel.pages[0][0].custom, "custom" in savedPanel.pages[0][1], savedPanel.pages[0][0].fix.changes.length, savedPanel.settings.narration, savedPanel.settings.effort, P.normalizeProject({ pages: [[{ summary: "a" }]] }).settings.narration, P.normalizeProject({ settings: { effort: "x" }, pages: [[{ summary: "a" }]] }).settings.effort],
+    [{ scene: "s", characters: { 1: "c" } }, false, 1, "more", "medium", "normal", "low"], "the project keeps rewritten boxes, the fix record and the two new settings");
   // V6.9.1: Korean sound words come from a general-audience bank; pieces of verbs (휘감) are dropped
   eq(["휘감", "두근두근", "스으윽", "쏴아아", "쾅!", "두근…", "쪽쪽쪽", "꽈악", "아이", "놀람", "", "ドキッ", "저벅저벅"].map(B.sfxKnown),
     [false, true, true, true, true, true, true, true, false, false, false, true, true], "bank words, doubled, stretched or with a mark pass; made-up Korean words do not; other scripts are not judged");
@@ -497,6 +548,20 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   ok(grokBody.max_completion_tokens === 32768 && !("max_tokens" in grokBody) && grokBody.temperature === 0.4 && !("stop" in grokBody) && !("presence_penalty" in grokBody), "only parameters thinking models accept");
   eq(B.toJsonSchema({ type: "OBJECT", properties: { a: { type: "ARRAY", items: { type: "STRING", enum: ["x"] } } }, required: ["a"], propertyOrdering: ["a"] }), { type: "object", properties: { a: { type: "array", items: { type: "string", enum: ["x"] } } }, required: ["a"], additionalProperties: false }, "schema translation");
   ok(B.planWithGemini === B.planWithAI && B.castWithGemini === B.castWithAI, "the older function names still work");
+  // V6.14: light jobs ask Grok to think less and wait on an open connection; planning is left as it was
+  const bodyOf = (i) => JSON.parse(calls[i].options.body);
+  calls.length = 0;
+  script = [grokAnswer(fixedAnswer), grokAnswer(fixedAnswer), grokAnswer(fixedAnswer)];
+  await B.fixPanel({ body: fixBody, request: "x", effort: "low", ai: "grok" });
+  await B.fixPanel({ body: fixBody, request: "x", effort: "high", ai: "grok" });
+  await B.fixPanel({ body: fixBody, request: "x", ai: "grok" });
+  eq([calls.length, bodyOf(0).reasoning_effort, "deferred" in bodyOf(0), bodyOf(1).reasoning_effort, bodyOf(1).deferred, "reasoning_effort" in bodyOf(2), bodyOf(2).deferred], [3, "low", false, "high", true, false, true],
+    "low effort is asked for and sent the ordinary way; high is handed over like planning; without a setting nothing is sent");
+  calls.length = 0;
+  script = [response(400, { error: "Argument not supported on this model: reasoning_effort" }), grokAnswer(fixedAnswer), grokAnswer(fixedAnswer)];
+  const lightRun = await B.fixPanel({ body: fixBody, request: "x", effort: "low", ai: "grok" });
+  await B.effectsWithAI({ panels: [{ panel: 1, jpeg: "QUJD", summary: "s" }], effort: "low", ai: "grok" }).catch(() => null);
+  eq([calls.length, lightRun.panel.camera, "reasoning_effort" in bodyOf(1), "reasoning_effort" in bodyOf(2)], [3, "upper body", false, false], "a model that refuses the setting gets the request again without it, and is not asked again");
 
   // Grok errors, in words, with the key hidden
   for (const [status, body, words, kind, retryable] of [

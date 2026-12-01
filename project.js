@@ -75,6 +75,10 @@
     // ✦ AI로 고치기: show the story AI the panel's current picture, and draw the panel again right after the fix.
     fixPicture: true,
     fixRedraw: true,
+    // How much narration and inner thought the planner writes: "less" | "normal" | "more".
+    narration: "normal",
+    // How long the story AI thinks over light jobs (fixing a panel, effects, placing balloons): "low" | "medium" | "high".
+    effort: "low",
   };
   /* The record of the last ✦ AI로 고치기 on a panel: what was asked, what the AI said and what it changed. */
   function panelFix(f) {
@@ -86,6 +90,18 @@
         .map((c) => ({ label: c.label.slice(0, 80), before: text(c.before, 600), after: text(c.after, 600) }));
     if (!changes.length && !text(f.note, 1)) return null;
     return { request: text(f.request, 600), note: text(f.note, 400), advice: text(f.advice, 500), changes, model: text(f.model, 80), at: text(f.at, 40), sawPicture: f.sawPicture === true, drawn: f.drawn === true };
+  }
+  /* Prompt boxes rewritten by hand in the simple prompt view: { scene?, characters?: { [cast id]: text } }. */
+  function panelCustom(c) {
+    if (!c || typeof c !== "object" || Array.isArray(c)) return null;
+    const out = {},
+      scene = typeof c.scene === "string" ? c.scene.trim().slice(0, 6000) : "",
+      characters = {};
+    if (scene) out.scene = scene;
+    if (c.characters && typeof c.characters === "object" && !Array.isArray(c.characters))
+      for (const [id, text] of Object.entries(c.characters).slice(0, 24)) if (/^[1-9]\d{0,5}$/.test(id) && typeof text === "string" && text.trim()) characters[id] = text.trim().slice(0, 4000);
+    if (Object.keys(characters).length) out.characters = characters;
+    return Object.keys(out).length ? out : null;
   }
   const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
   /* Who is in a brand-new panel: the first two characters of the cast, like the two-character editor did. */
@@ -183,6 +199,8 @@
         v.raw = typeof p.raw === "string" ? p.raw.slice(0, 6000) : "";
         const fix = panelFix(p.fix);
         if (fix) v.fix = fix;
+        const custom = panelCustom(p.custom);
+        if (custom) v.custom = custom;
         v.imageFit = p.imageFit === "contain" ? "contain" : "cover";
         v.imageZoom = L.clamp(p.imageZoom ?? 1, 1, 5);
         v.focusX = L.clamp(p.focusX ?? 50, 0, 100);
@@ -259,6 +277,8 @@
     settings.planSplit = obj.settings?.planSplit === "once" ? "once" : "auto";
     settings.fixPicture = obj.settings?.fixPicture !== false;
     settings.fixRedraw = obj.settings?.fixRedraw !== false;
+    settings.narration = ["less", "normal", "more"].includes(obj.settings?.narration) ? obj.settings.narration : "normal";
+    settings.effort = ["low", "medium", "high"].includes(obj.settings?.effort) ? obj.settings.effort : "low";
     // Notes from the last planning run: which states were corrected and why.
     const info = obj.planInfo && typeof obj.planInfo === "object" ? obj.planInfo : {};
     const planInfo = {

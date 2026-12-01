@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko" data-version="6.13.0" data-updated="2026-12-01T19:54:05+09:00">
+<html lang="ko" data-version="6.14.0" data-updated="2026-12-01T23:48:12+09:00">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -7,18 +7,18 @@
 <meta name="robots" content="noindex">
 <title>Manga Tag Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23bba4ff%22/%3E%3Cpath d=%22M8 7h7v18H8zM17 7h7v8h-7zM17 17h7v8h-7z%22 fill=%22%2322202b%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=6.13.0">
-<script defer src="vendor/fflate.js?v=6.13.0"></script>
-<script defer src="layout.js?v=6.13.0"></script>
-<script defer src="bubbles.js?v=6.13.0"></script>
-<script defer src="topics.js?v=6.13.0"></script>
-<script defer src="backend.js?v=6.13.0"></script>
-<script defer src="project.js?v=6.13.0"></script>
-<script defer src="app.js?v=6.13.0"></script>
+<link rel="stylesheet" href="styles.css?v=6.14.0">
+<script defer src="vendor/fflate.js?v=6.14.0"></script>
+<script defer src="layout.js?v=6.14.0"></script>
+<script defer src="bubbles.js?v=6.14.0"></script>
+<script defer src="topics.js?v=6.14.0"></script>
+<script defer src="backend.js?v=6.14.0"></script>
+<script defer src="project.js?v=6.14.0"></script>
+<script defer src="app.js?v=6.14.0"></script>
 </head>
 <body data-pane="story">
 <header class="topbar">
-  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.13.0</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
+  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.14.0</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
   <div class="top-actions"><span id="save-state" class="save-state" role="status">준비 중</span><button id="undo" class="icon-btn" title="실행 취소 · Ctrl+Z" aria-label="실행 취소">↶</button><button id="redo" class="icon-btn" title="다시 실행 · Ctrl+Shift+Z" aria-label="다시 실행">↷</button><span class="divider"></span><button id="import-btn" class="btn subtle" aria-haspopup="menu">파일</button><button id="export-btn" class="btn" aria-haspopup="menu" title="페이지를 PNG 그림으로 저장">저장</button><button id="api-settings" class="btn purple">⚙<span class="wide-only"> API 연결</span></button></div>
 </header>
 <div class="workspace">
@@ -29,8 +29,10 @@
   <div class="row between"><p id="story-count" class="story-count tiny muted" aria-live="polite"></p><button id="clear-story" class="btn small subtle" type="button">전체 지우기</button></div>
   <div class="grid3"><label>페이지 수<input id="page-count" type="number" min="1" max="20" value="2" inputmode="numeric"></label><label>최소 컷<input id="min-cut-count" type="number" min="1" max="8" value="4" inputmode="numeric"></label><label>최대 컷<input id="max-cut-count" type="number" min="1" max="8" value="6" inputmode="numeric"></label></div>
   <div class="grid2"><label>읽기 방향<select id="direction"><option value="rtl">← 우 → 좌 · 일본식</option><option value="ltr">→ 좌 → 우 · 한국식</option></select></label><label>효과음 글자<select id="sfx-lang"><option value="mix">일본어 + 한국어 섞기</option><option value="ja">일본어 (ざっ · ビクッ)</option><option value="ko">한국어 (저벅 · 움찔)</option></select></label></div>
-  <label class="check"><input type="checkbox" id="sfx-after"> 효과음은 그림을 다 그린 뒤 그림 보고 넣기</label>
-  <p class="hint">켜 두면 컷 나눌 때는 효과음을 붙이지 않고 후보로만 들고 있어. 빈 컷을 다 그리면 컷 나누기 AI가 그림을 보고 효과음과 효과(땀·떨림 등)를 넣어. 끄면 예전처럼 컷 나눌 때 바로 붙여.</p>
+  <label class="check"><input type="checkbox" id="sfx-after"> 효과음은 컷을 다 고친 뒤에 내가 눌러서 넣기</label>
+  <p class="hint">켜 두면 컷 나눌 때는 효과음을 붙이지 않고 후보로만 들고 있어. 그림과 컷 수정이 다 끝나면 원고 화면의 <b>♪ 효과음 한꺼번에 넣기</b>를 눌러. 컷 나누기 AI가 그림을 보고 효과음과 효과(땀·떨림 등)를 넣어. 컷 하나만 다시 넣거나 더 넣는 건 컷을 고르고 <b>♪ 효과음</b>. 끄면 예전처럼 컷 나눌 때 바로 붙여.</p>
+  <div class="grid2"><label>나레이션·속마음<select id="narration"><option value="less">적게</option><option value="normal">보통</option><option value="more">많이</option></select></label><label>고치기·효과음 속도<select id="effort"><option value="low">빠르게</option><option value="medium">보통</option><option value="high">꼼꼼하게 (느려)</option></select></label></div>
+  <p class="hint"><b>나레이션·속마음</b>은 다음에 컷을 나눌 때부터 적용돼: 장면이 바뀌면 언제·어디인지 알려 주는 나레이션을 넣고, 말로 안 하는 생각은 속마음 풍선으로 써. <b>속도</b>는 ✦ AI로 고치기, 효과음 넣기, 말풍선 자리 잡기에 쓰는 Grok의 생각 깊이야. 컷 나누기는 늘 깊게 생각해.</p>
   <label class="field-label">AI가 컷 나누는 방식<select id="plan-split"><option value="auto">빠르게 · 콘티 → 페이지별 동시</option><option value="once">한 번에 · 요청 1번 (느려)</option></select></label>
   <p class="hint">‘빠르게’는 3쪽 이상일 때 콘티(누가 어느 컷에 나오는지, 이어지는 옷·소품)를 먼저 정하고, 컷마다의 태그·대사·효과음은 페이지별로 한꺼번에 받아. 결과가 마음에 안 들면 ‘한 번에’로 바꿔 봐.</p>
   <button id="quick-make" class="btn primary full big">✦ 뚝딱 만들기</button>
@@ -153,7 +155,7 @@
       <div class="grid2 space-top"><label>대사 글꼴<select id="font-dialogue"></select></label><label>효과음 글꼴<select id="font-sfx"></select></label></div><p class="hint">글꼴은 Google Fonts에서 불러와.</p>
     </details>
   </div>
-  <div id="cut-bar" class="cut-bar" role="group" aria-label="선택한 컷"><span id="cut-bar-label" class="cut-bar-label"></span><button id="cut-redraw" class="btn primary small" type="button">↻ 다시 그리기</button><button id="cut-fix" class="btn purple small" type="button">✦ AI로 고치기</button><button id="cut-open" class="btn subtle small" type="button" aria-label="컷 설정 열기">✎ 설정</button></div>
+  <div id="cut-bar" class="cut-bar" role="group" aria-label="선택한 컷"><span id="cut-bar-label" class="cut-bar-label"></span><button id="cut-redraw" class="btn primary small" type="button">↻ 다시 그리기</button><button id="cut-fix" class="btn purple small" type="button" data-short="✦ 고치기">✦ AI로 고치기</button><button id="cut-sfx" class="btn subtle small" type="button" aria-haspopup="menu" data-short="♪ 효과음">♪ 효과음</button><button id="cut-pick" class="btn subtle small" type="button" data-short="☑ 여러">☑ 여러 컷</button><button id="cut-open" class="btn subtle small" type="button" aria-label="컷 설정 열기" data-short="✎">✎ 설정</button><button id="pick-all" class="btn subtle small" type="button" data-short="전부" hidden>이 페이지 전부</button><button id="pick-done" class="btn subtle small" type="button" hidden>✕ 끝</button></div>
   <div id="fix-result" class="fix-result" role="status" hidden></div>
   <div class="paper-well" id="paper-dropzone"><div class="paper" id="paper"><svg id="page-svg" viewBox="0 0 1000 1400" role="group" aria-label="편집 가능한 만화 페이지"></svg></div></div>
   <div class="canvas-caption"><span id="canvas-help"></span><span>1000 × 1400 px</span></div>
@@ -161,7 +163,7 @@
   <div class="stage-actions"><button id="relayout" class="btn purple">✦ 동인지식 재배치 · 다른 안 보기</button><button id="relayout-all" class="btn subtle">모든 페이지 다시 배치</button></div>
   <div class="stage-actions layout-options"><label>사선<select id="doujin-slant"><option value="0">없음</option><option value="1">보통</option><option value="2">강하게</option></select></label><label class="check"><input type="checkbox" id="doujin-bleed"> 강조 컷을 종이 끝까지</label></div>
   <p class="hint centered">재배치는 컷 내용·프롬프트·이미지를 그대로 두고 칸 모양만 바꿔. 누를 때마다 다른 안이 나와. 컷의 중요도·호흡·권장 비율을 바꾸면 배치에 반영돼. AI를 쓰지 않아서 키가 필요 없어.</p>
-  <div class="stage-actions"><button id="generate-all" class="btn primary">✦ 빈 컷 모두 그리기</button><button class="anlas-chip" data-anlas type="button" title="눌러서 다시 확인" hidden></button></div>
+  <div class="stage-actions"><button id="generate-all" class="btn primary">✦ 빈 컷 모두 그리기</button><button id="effects-batch" class="btn purple" type="button">♪ 효과음 한꺼번에 넣기</button><button class="anlas-chip" data-anlas type="button" title="눌러서 다시 확인" hidden></button></div>
   <p id="batch-status" class="hint centered" role="status">NovelAI 토큰이 있으면 이미지가 없는 컷을 순서대로 그려서 넣어.</p>
   <details class="compact-detail legacy-layouts"><summary>예전 배치 방식 · 프리셋과 행 배치</summary>
     <div class="stage-actions"><button id="preset-tall" class="btn subtle">▥ 세로 강조 프리셋</button><button id="preset-spotlight" class="btn subtle">▣ 대형 강조 프리셋</button><button id="rule-layout" class="btn subtle">중요도 행 배치</button><button id="grid-layout" class="btn subtle">균등 행 배치</button></div>
@@ -172,6 +174,15 @@
   <div class="editor-tabs" role="tablist"><button id="prompt-tab" role="tab" aria-selected="true" class="active">프롬프트</button><button id="layout-tab" role="tab" aria-selected="false">크기·테두리</button></div>
   <section id="prompt-editor" role="tabpanel" aria-labelledby="prompt-tab">
     <label class="field-label">이 컷의 이야기<textarea id="edit-summary" class="field" data-panel="summary" placeholder="장면을 한국어로 설명해 줘."></textarea></label>
+    <div class="view-switch" role="group" aria-label="프롬프트 보는 방식"><button id="view-simple" type="button" aria-pressed="false">기본으로 보기</button><button id="view-split" type="button" aria-pressed="true">나눠서 보기</button></div>
+    <div id="prompt-simple" hidden>
+      <p class="hint">NovelAI 화면처럼 실제로 보내는 프롬프트야. 여기서 고친 칸은 이 컷에서 <b>고친 글 그대로</b> 보내고, 칸을 나눠서 적은 내용이나 등장인물을 바꿔도 따라 바뀌지 않아. ↺를 누르면 자동으로 돌아가.</p>
+      <label class="field-label" for="simple-scene">기본 프롬프트 <span class="muted">그림 전체</span> <span id="simple-scene-mark" class="custom-mark" hidden>직접 고침</span><button id="simple-scene-reset" class="btn tiny subtle" type="button" hidden>↺ 자동으로</button></label>
+      <textarea id="simple-scene" class="field simple-prompt" spellcheck="false"></textarea>
+      <div id="simple-characters"></div>
+      <p class="hint" id="simple-note">인물을 넣고 빼거나 옷·자세 같은 상태를 고치려면 ‘나눠서 보기’로 바꿔.</p>
+    </div>
+    <div id="prompt-split">
     <h3 class="actor-title">이 컷에 나오는 등장인물</h3>
     <div id="actor-list" class="actor-list"></div>
     <button id="state-follow" class="btn small subtle" type="button">같은 장면의 뒤 컷들을 이 컷 상태에 맞추기</button>
@@ -184,6 +195,7 @@
     </div>
     <label class="field-label">이 컷만의 배경 <span class="muted">장면 안에서 달라지는 것만</span><input data-panel="setting" placeholder="at the railing" spellcheck="false"></label>
     <label class="field-label">공통 추가 태그<textarea data-panel="common" class="field" spellcheck="false" placeholder="나머지 공통 태그"></textarea></label>
+    </div>
     <h3>배치에 쓰는 정보</h3>
     <label class="field-label">중요도 <span class="muted">1 작게 · 5 강조</span><input data-panel="importance" type="range" min="1" max="5" step="1"><output id="importance-value"></output></label>
     <div class="grid2"><label>장면의 호흡<select data-panel="beat"><option value="establish">공간 소개</option><option value="dialogue">대화</option><option value="reaction">반응</option><option value="action">액션</option><option value="pause">정적·긴장</option><option value="reveal">발견·절정</option></select></label><label>권장 비율<select data-panel="aspect"><option value="wide">가로</option><option value="square">정방형</option><option value="tall">세로</option></select></label></div>
@@ -241,6 +253,7 @@
   </div>
 </aside></div>
 <div id="file-menu" class="pop-menu" role="menu" hidden><button id="open-project" type="button" role="menuitem">프로젝트 열기 <small>.json</small></button><button id="backup-project" type="button" role="menuitem">프로젝트 파일로 백업 <small>.json · 다른 기기로 옮길 때</small></button></div>
+<div id="sfx-menu" class="pop-menu" role="menu" hidden><button id="sfx-cut-redo" type="button" role="menuitem">이 컷 효과음 다시 넣기</button><button id="sfx-cut-more" type="button" role="menuitem">이 컷에 효과음 더 넣기</button><button id="sfx-page" type="button" role="menuitem">이 페이지 전부</button><button id="sfx-all" type="button" role="menuitem">모든 페이지 한꺼번에</button></div>
 <div id="save-menu" class="pop-menu" role="menu" hidden><button id="save-this" type="button" role="menuitem">이 페이지만</button><button id="save-all" type="button" role="menuitem">전체 페이지</button></div>
 <button id="share-ready" class="btn primary share-ready" type="button" hidden></button>
 <nav id="pane-nav" class="pane-nav" aria-label="화면 전환"><button data-pane="story" type="button"><b>✎</b>이야기</button><button data-pane="page" type="button"><b>▥</b>원고</button><button data-pane="cut" type="button"><b>▧</b><span id="pane-cut-label">컷</span></button></nav>
@@ -275,11 +288,11 @@
 <dialog id="fix-dialog" class="fix-dialog"><form id="fix-form"><div class="row between"><div><span class="eyebrow">FIX THIS PANEL</span><h2 id="fix-title">AI로 컷 고치기</h2></div><button type="button" id="close-fix" class="icon-btn" aria-label="닫기">×</button></div>
   <p class="hint" id="fix-intro"></p>
   <label class="mini-label" for="fix-request">어떻게 바꿀까?</label>
-  <textarea id="fix-request" class="field" rows="3" maxlength="600" placeholder="예: 가리키는 쪽만 상반신으로 크게, 팻말은 뒤에 작게"></textarea>
-  <div id="fix-chips" class="fix-chips" role="group" aria-label="자주 쓰는 요청"><button type="button" class="state-chip" data-fix-chip="더 가까이서 크게">더 가까이</button><button type="button" class="state-chip" data-fix-chip="더 멀리서 전체가 보이게">더 멀리</button><button type="button" class="state-chip" data-fix-chip="구도를 다르게">구도 바꾸기</button><button type="button" class="state-chip" data-fix-chip="표정이 잘 보이게">표정 또렷하게</button><button type="button" class="state-chip" data-fix-chip="누가 뭘 하는지 헷갈리지 않게">동작 또렷하게</button><button type="button" class="state-chip" data-fix-chip="배경이 보이게">배경 보이게</button><button type="button" class="state-chip" data-fix-chip="가장 중요한 한 명만 그리기">한 명만</button></div>
+  <textarea id="fix-request" class="field" rows="3" maxlength="600" placeholder="예: 가리키는 쪽만 상반신으로 크게 / 대사를 더 퉁명스럽게 / 이 컷 뒤에 손 클로즈업 컷 추가"></textarea>
+  <div id="fix-chips" class="fix-chips" role="group" aria-label="자주 쓰는 요청"><button type="button" class="state-chip" data-fix-chip="더 가까이서 크게">더 가까이</button><button type="button" class="state-chip" data-fix-chip="더 멀리서 전체가 보이게">더 멀리</button><button type="button" class="state-chip" data-fix-chip="구도를 다르게">구도 바꾸기</button><button type="button" class="state-chip" data-fix-chip="표정이 잘 보이게">표정 또렷하게</button><button type="button" class="state-chip" data-fix-chip="누가 뭘 하는지 헷갈리지 않게">동작 또렷하게</button><button type="button" class="state-chip" data-fix-chip="배경이 보이게">배경 보이게</button><button type="button" class="state-chip" data-fix-chip="가장 중요한 한 명만 그리기">한 명만</button><button type="button" class="state-chip" data-fix-chip="상황을 알려 주는 나레이션 넣기">나레이션 넣기</button><button type="button" class="state-chip" data-fix-chip="속마음 풍선 넣기">속마음 넣기</button><button type="button" class="state-chip" data-fix-chip="대사를 더 자연스럽게">대사 다듬기</button><button type="button" class="state-chip" data-fix-chip="이 컷 뒤에 클로즈업 컷 추가">클로즈업 컷 추가</button></div>
   <label class="check"><input id="fix-picture" type="checkbox"> <span id="fix-picture-label">지금 그림도 보여 주기</span></label>
   <label class="check"><input id="fix-redraw" type="checkbox"> <span id="fix-redraw-label">고친 뒤 바로 다시 그리기</span></label>
-  <p class="hint">바꾸는 것: 카메라, 구도, 장면 칸, 누가 나오는지, 표정·동작, 그 컷의 자세·손에 든 것. 옷과 몸 상태, 대사, 칸 모양은 그대로 둬. 마음에 안 들면 ↶로 설정과 그림이 같이 돌아와.</p>
+  <p class="hint">알아서 바꾸는 것: 카메라, 구도, 장면 칸, 누가 나오는지, 표정·동작, 그 컷의 자세·손에 든 것. <b>말하면 바꾸는 것</b>: 대사·속마음·나레이션, 이 컷의 이야기, 앞뒤에 컷 추가(2컷까지). 옷과 몸 상태, 칸 모양은 그대로 둬. 마음에 안 들면 ↶로 전부 같이 돌아와.</p>
   <div id="fix-last" class="fix-last" hidden></div>
   <p id="fix-status" class="hint" role="status"></p>
   <button type="submit" id="fix-go" class="btn primary full">✦ 고치기</button>

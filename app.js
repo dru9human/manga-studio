@@ -26,6 +26,8 @@
   } = window.MangaProject;
   let state,
     selected = [0, 0],
+    // ☑ 여러 컷: panels of one page ticked to be drawn again together
+    pick = { on: false, page: 0, cuts: new Set() },
     busy = false,
     activeTab = "prompt",
     flow = true,
@@ -405,6 +407,8 @@
     $("sfx-lang").value = state.settings.sfxLang;
     $("plan-split").value = state.settings.planSplit;
     $("sfx-after").checked = state.settings.sfxAfter;
+    $("narration").value = state.settings.narration;
+    $("effort").value = state.settings.effort;
     $("scene-seed").checked = state.settings.sceneSeed;
     $("use-coords").checked = state.settings.useCoords;
     $("fill-blank-cast").checked = state.settings.fillBlankCast;
@@ -502,8 +506,15 @@
         });
       }
       markup += `</g><polygon class="panel-frame" points="${pts}" fill="none" stroke="${state.settings.borderColor}" stroke-width="${border}" stroke-linejoin="round"/>`;
-      if (selectedCut)
+      if (selectedCut && !pick.on)
         markup += `<polygon points="${pts}" fill="none" stroke="#a884dc" stroke-width="6" stroke-linejoin="round" pointer-events="none"/>`;
+      if (pick.on) {
+        const ticked = pick.cuts.has(ci),
+          r = Math.max(22, Math.min(34, Math.min(b.w, b.h) * 0.12));
+        markup += `<g class="pick-mark" data-picked="${ticked}" pointer-events="none">${ticked ? `<polygon points="${pts}" fill="rgba(36,207,194,.16)" stroke="#24cfc2" stroke-width="8" stroke-linejoin="round"/>` : ""}<circle cx="${b.x + r + 10}" cy="${b.y + r + 10}" r="${r}" fill="${ticked ? "#24cfc2" : "rgba(20,18,26,.72)"}" stroke="#fff" stroke-width="3"/>${
+          ticked ? `<path d="M${b.x + 10 + r * 0.55} ${b.y + 10 + r} l${r * 0.32} ${r * 0.32} l${r * 0.6} ${-r * 0.66}" fill="none" stroke="#14121a" stroke-width="${Math.max(4, r * 0.2)}" stroke-linecap="round" stroke-linejoin="round"/>` : ""
+        }</g>`;
+      }
       markup += "</g>";
     });
     // Transparent subject cutouts render above every frame; never clipped by the source panel.
@@ -581,8 +592,14 @@
     if (!drag) $("page-svg").style.touchAction = editMode === "view" ? "pan-y" : "none";
     $("pane-cut-label").textContent = `컷 ${label()}`;
     const chosen = state.pages[selected[0]]?.[selected[1]];
-    $("cut-bar-label").textContent = `${label()} 컷`;
-    $("cut-redraw").textContent = chosen?.image ? "↻ 다시 그리기" : "✦ 이 컷 그리기";
+    if (pick.on && pick.page !== selected[0]) pick = { on: true, page: selected[0], cuts: new Set() };
+    $("cut-bar").classList.toggle("picking", pick.on);
+    $("cut-bar-label").textContent = pick.on ? (pick.cuts.size ? `${pick.cuts.size}컷 고름` : "컷을 눌러서 골라") : `${label()} 컷`;
+    $("cut-redraw").textContent = pick.on ? `↻ 고른 컷 다시 그리기${pick.cuts.size ? ` (${pick.cuts.size})` : ""}` : chosen?.image ? "↻ 다시 그리기" : "✦ 이 컷 그리기";
+    $("cut-redraw").dataset.short = pick.on ? `↻ 다시 그리기${pick.cuts.size ? ` (${pick.cuts.size})` : ""}` : chosen?.image ? "↻ 다시" : "✦ 그리기";
+    for (const id of ["cut-fix", "cut-sfx", "cut-pick", "cut-open"]) $(id).hidden = pick.on;
+    for (const id of ["pick-all", "pick-done"]) $(id).hidden = !pick.on;
+    $("pick-all").textContent = pick.cuts.size === page().length ? "전부 풀기" : "이 페이지 전부";
     renderFixResult();
     $("free-layout").textContent = layout().mode === "free" ? "✓ 자유 배치 사용 중" : "✥ 자유 배치로 전환";
     $("free-layout").disabled = layout().mode === "free";
@@ -704,7 +721,77 @@ ${story}`;
       toast("자동 복사가 허용되지 않았어. 아래 미리보기 텍스트를 선택해서 복사해 줘.", true);
     }
   }
+  /* ---- 기본으로 보기 / 나눠서 보기 ----
+     나눠서 보기: one field per part of the prompt (the editor's own model). 기본으로 보기: what NovelAI's own page
+     shows, one box for the whole picture and one per character, holding the text that is really sent. A box
+     rewritten there is kept with the panel (panel.custom) and sent as written until it is given back (↺).
+     The choice of view belongs to this browser, not to the project. */
+  let promptView = "split",
+    simpleSig = "";
+  try {
+    if (localStorage.getItem("manga-studio:prompt-view") === "simple") promptView = "simple";
+  } catch {}
+  function setPromptView(view) {
+    promptView = view === "simple" ? "simple" : "split";
+    try {
+      localStorage.setItem("manga-studio:prompt-view", promptView);
+    } catch {}
+    renderPromptView();
+  }
+  const customMark = (id) => `<span class="custom-mark">직접 고침</span><button class="btn tiny subtle" type="button" data-simple-reset="${id}">↺ 자동으로</button>`;
+  function renderPromptView(composed) {
+    const simple = promptView === "simple";
+    $("prompt-simple").hidden = !simple;
+    $("prompt-split").hidden = simple;
+    for (const [id, on] of [["view-simple", simple], ["view-split", !simple]]) {
+      $(id).setAttribute("aria-pressed", String(on));
+      $(id).classList.toggle("active", on);
+    }
+    if (!simple) return;
+    const c = composed || B.composePrompt(generationBody()),
+      focused = document.activeElement;
+    if (focused !== $("simple-scene")) $("simple-scene").value = c.scene;
+    $("simple-scene-mark").hidden = $("simple-scene-reset").hidden = !c.customScene;
+    // while a character's box is being typed in, the list is left alone
+    if (focused?.dataset?.simpleCharacter) {
+      for (const ch of c.characters) {
+        const head = document.querySelector(`[data-simple-head="${ch.id}"]`);
+        if (head) head.innerHTML = ch.custom ? customMark(ch.id) : "";
+      }
+      return;
+    }
+    const sig = JSON.stringify(c.characters.map((ch) => [ch.id, ch.name, ch.caption, !!ch.custom, ch.negative]));
+    if (sig === simpleSig && $("simple-characters").childElementCount) return;
+    simpleSig = sig;
+    $("simple-characters").innerHTML = c.characters.length
+      ? c.characters
+          .map(
+            (ch) =>
+              `<label class="field-label" for="simple-character-${ch.id}"><span class="char-dot" style="background:${castColor(ch.id)}"></span> ${esc(ch.name)} <span class="muted">이 인물만</span> <span data-simple-head="${ch.id}">${ch.custom ? customMark(ch.id) : ""}</span></label><textarea id="simple-character-${ch.id}" data-simple-character="${ch.id}" class="field simple-prompt" spellcheck="false">${esc(ch.caption)}</textarea>${
+                ch.negative ? `<p class="hint">이 인물의 네거티브: <code>${esc(ch.negative)}</code></p>` : ""
+              }`,
+          )
+          .join("")
+      : `<p class="hint">이 컷에는 프롬프트를 따로 보내는 등장인물이 없어. (소품은 기본 프롬프트에 들어가.)</p>`;
+  }
+  /* A box typed in: kept as written unless it says what the automatic text says (or nothing). */
+  function setCustom(key, id, value) {
+    const p = panel(),
+      c = B.composePrompt(generationBody()),
+      auto = key === "scene" ? c.autoScene : c.characters.find((ch) => ch.id === id)?.autoCaption ?? "",
+      text = value.trim(),
+      custom = p.custom || {};
+    if (key === "scene") text && text !== auto ? (custom.scene = text) : delete custom.scene;
+    else {
+      custom.characters ||= {};
+      text && text !== auto ? (custom.characters[id] = text) : delete custom.characters[id];
+      if (!Object.keys(custom.characters).length) delete custom.characters;
+    }
+    Object.keys(custom).length ? (p.custom = custom) : delete p.custom;
+    changed();
+  }
   function renderPrompt() {
+    renderPromptView();
     const parts = promptParts();
     for (const key of ["base", "negative"]) {
       $("preview-" + key).textContent = parts[key] || "(비어 있음)";
@@ -962,6 +1049,7 @@ ${story}`;
     }${info.warnings.length ? `<ul class="debug-list">${info.warnings.map((w) => `<li class="debug-warning">${esc(w)}</li>`).join("")}</ul>` : `<p class="hint">서로 부딪히는 태그는 못 찾았어.</p>`}
 ${all.length ? `<p class="hint">알림이 있는 컷: ${all.join(" ")}</p>` : `<p class="hint">다른 컷에도 알림이 없어.</p>`}</section>
 <section data-debug="final"><h3>실제로 보내는 프롬프트</h3>
+${p.custom ? `<p class="debug-warning" data-debug="custom">이 컷은 ‘기본으로 보기’에서 직접 고친 칸(${[p.custom.scene ? "기본 프롬프트" : "", ...Object.keys(p.custom.characters || {}).map((id) => state.globals.cast.find((c) => c.id === Number(id))?.name || `#${id}`)].filter(Boolean).join(", ")})을 고친 글 그대로 보내. 아래 태그 표는 자동으로 만든 내용이라 다를 수 있어.</p>` : ""}
 <h4>장면 (Base Prompt)</h4><pre class="prompt-preview" data-debug-text="scene">${esc(info.input || info.scene)}</pre>
 ${table(["태그", "어디서 왔나"], [...info.sceneParts.map((t) => [esc(t.tag), esc(t.source)]), ...info.extras.map((t) => [esc(t.tag), esc(t.source)])])}
 ${info.characters
@@ -1152,7 +1240,7 @@ ${
             }),
           });
         }
-        const answer = await B.placeTexts({ panels: request, direction: state.settings.direction, globals: state.globals });
+        const answer = await B.placeTexts({ panels: request, direction: state.settings.direction, globals: state.globals, effort: state.settings.effort });
         for (const entry of answer.panels) {
           const items = lookup.get(entry.panel),
             box = boxes[entry.panel - 1];
@@ -1203,10 +1291,11 @@ ${
      (shivers, sweat, anger…). What an AI lettered before and nobody touched is replaced by the new choice;
      balloons and everything the user added, moved or edited stay, and the AI is told to keep clear of them. */
   /* The planner's sound effects that waited as hints, lettered by rule where the story AI cannot look. */
-  function placePlannedSfx(pageIndexes) {
+  function placePlannedSfx(pageIndexes, only = null) {
     let count = 0;
     for (const pi of pageIndexes)
-      for (const p of state.pages[pi] || []) {
+      for (const [ci, p] of (state.pages[pi] || []).entries()) {
+        if (only && ci !== only[1]) continue;
         if (!p.sfxPlan?.length || p.texts.some((t) => t.kind === "sfx")) continue;
         const items = T.fromPlan([], p.sfxPlan).slice(0, 24 - p.texts.length);
         p.texts.push(...items);
@@ -1215,22 +1304,26 @@ ${
     if (count) placePending(state);
     return count;
   }
-  /* auto: called when the pictures are done. Without a story AI the hints are placed by rule instead of
-     opening the key dialog, and the result goes into the batch note. */
-  async function addEffects(pageIndexes, { auto = false } = {}) {
+  /* Never runs by itself: the user presses it when the panels are the way they stay (V6.14).
+     only = [page, panel]: that one panel. more: keep what is there and add to it.
+     Without a story AI the planner's words are placed by rule. */
+  async function addEffects(pageIndexes, { only = null, more = false } = {}) {
     if (busy) return;
-    const ai = B.planner();
+    const ai = B.planner(),
+      wanted = (pi, ci) => !only || (pi === only[0] && ci === only[1]);
     if (!ai.ready) {
-      if (!auto) return openKeys(`그림을 보고 효과음을 넣으려면 ${ai.name} 키가 필요해.`);
       remember();
-      const placed = placePlannedSfx(pageIndexes);
-      if (!placed) return undoStack.pop();
+      const placed = placePlannedSfx(pageIndexes, only);
+      if (!placed) {
+        undoStack.pop();
+        return openKeys(`그림을 보고 효과음을 넣으려면 ${ai.name} 키가 필요해.`);
+      }
       changed();
-      $("batch-status").textContent += ` ${ai.name} 키가 없어서 컷 나누기 때 고른 효과음 ${placed}개를 규칙대로 놓았어.`;
-      return;
+      renderTextBar();
+      return toast(`${ai.name} 키가 없어서 컷 나누기 때 고른 효과음 ${placed}개를 규칙대로 놓았어. 키를 넣으면 그림을 보고 넣어.`);
     }
-    const pages = pageIndexes.filter((pi) => state.pages[pi].some((p) => p.image));
-    if (!pages.length) return auto ? undefined : toast("그림이 들어간 컷이 없어. 그림을 먼저 그려 줘.", true);
+    const pages = pageIndexes.filter((pi) => state.pages[pi].some((p, ci) => p.image && wanted(pi, ci)));
+    if (!pages.length) return toast(only ? "이 컷은 아직 그림이 없어. 그림을 먼저 그려 줘." : "그림이 들어간 컷이 없어. 그림을 먼저 그려 줘.", true);
     remember();
     setBusy(true, `${ai.i} 컷 그림을 보고 효과음을 고르는 중…`);
     let sfx = 0,
@@ -1245,16 +1338,16 @@ ${
           fonts = fontChoice(),
           request = [];
         for (const [ci, p] of state.pages[pi].entries()) {
-          if (!p.image) continue;
+          if (!p.image || !wanted(pi, ci)) continue;
           request.push({
             panel: ci + 1,
             jpeg: await panelSnapshot(pi, ci, boxes[ci]),
             summary: p.summary,
             lines: p.texts.filter((t) => T.BALLOONS.includes(t.kind) || t.kind === "caption").map((t) => t.text.replace(/\n/g, " ")),
             // the story planner's words first, then what an earlier pass lettered (it is about to be replaced)
-            planned: [...new Set([...(p.sfxPlan || []), ...p.texts.filter((t) => autoEffect(t) && t.kind === "sfx").map((t) => t.text)])],
+            planned: [...new Set([...(p.sfxPlan || []), ...(more ? [] : p.texts.filter((t) => autoEffect(t) && t.kind === "sfx").map((t) => t.text))])],
             keep: p.texts
-              .filter((t) => !autoEffect(t))
+              .filter((t) => more || !autoEffect(t))
               .map((t) => {
                 const g = T.layout(t, boxes[ci], measure, fonts);
                 return {
@@ -1268,16 +1361,18 @@ ${
               }),
           });
         }
-        const answer = await B.effectsWithAI({ panels: request, sfxLang: state.settings.sfxLang });
+        const answer = await B.effectsWithAI({ panels: request, sfxLang: state.settings.sfxLang, more, effort: state.settings.effort });
         for (const entry of answer.panels) {
           const p = state.pages[pi][entry.panel - 1],
             box = boxes[entry.panel - 1];
           if (!p || !box) continue;
           const before = p.texts.length;
-          p.texts = p.texts.filter((t) => !autoEffect(t));
+          if (!more) p.texts = p.texts.filter((t) => !autoEffect(t));
           replaced += before - p.texts.length;
+          const have = new Set(p.texts.filter((t) => t.kind === "sfx").map((t) => t.text.replace(/\s+/g, "")));
           for (const s of entry.sfx) {
             if (p.texts.length >= 24) break;
+            if (more && have.has(s.text)) continue; // asked for new ones
             p.texts.push(
               T.normalizeItem({ kind: "sfx", text: s.text, x: s.x, y: s.y, size: effectSize("sfx", s.size, box), rot: s.rotation, vertical: s.vertical, tone: s.background === "dark" ? "light" : "dark", placed: true, ai: true }),
             );
@@ -1297,11 +1392,10 @@ ${
       setBusy(false);
       changed();
       renderTextBar();
-      const done = sfx || marks ? `효과음 ${sfx}개와 효과 ${marks}개를 그림에 맞춰 넣었어${replaced ? ` (전에 AI가 넣은 ${replaced}개는 바꿨어)` : ""}.` : "";
-      if (auto) $("batch-status").textContent += failure ? ` 효과음은 넣지 못했어: ${failure.message} 원고 화면의 ‘효과음 넣기’로 다시 할 수 있어.` : ` ${done || "그림에 어울리는 효과음은 없다고 했어."}`;
+      const where = only ? `${only[0] + 1}-${only[1] + 1} 컷에 ` : "",
+        done = sfx || marks ? `${where}효과음 ${sfx}개와 효과 ${marks}개를 그림에 맞춰 ${more ? "더 " : ""}넣었어${replaced ? ` (전에 AI가 넣은 ${replaced}개는 바꿨어)` : ""}.` : "";
       if (failure) toast(`${done ? done + " " : ""}효과음 넣기를 멈췄어: ${failure.message}`, true);
-      else if (auto) toast($("batch-status").textContent);
-      else toast(done ? `${done} 어색한 건 끌어서 옮기거나 지워 줘. 실행 취소 한 번이면 전으로 돌아가.` : "그림에 어울리는 효과음이 없다고 했어. 조용한 컷들인가 봐.");
+      else toast(done ? `${done} 어색한 건 끌어서 옮기거나 지워 줘. 실행 취소 한 번이면 전으로 돌아가.` : more ? "더 넣을 만한 효과음이 없다고 했어." : "그림에 어울리는 효과음이 없다고 했어. 조용한 컷들인가 봐.");
     }
   }
   function refresh() {
@@ -1366,6 +1460,10 @@ ${
       "idea-again",
       "cut-redraw",
       "cut-fix",
+      "cut-sfx",
+      "cut-pick",
+      "pick-all",
+      "effects-batch",
       "fix-open",
       "cut-open",
       "mode-view",
@@ -1603,6 +1701,7 @@ ${
         direction: state.settings.direction,
         globals: state.globals,
         sfxLang: state.settings.sfxLang,
+        narration: state.settings.narration,
         fillBlank: state.settings.fillBlankCast,
         split: state.settings.planSplit,
         // Long stories are planned in two steps: the storyboard, then every page's panels at the same time.
@@ -1870,6 +1969,9 @@ ${
   }
   /* ---- ✦ AI로 고치기: the story AI sets one panel's composition and prompt again, on the user's request ----
      One undo step brings back both the old settings and the old picture. */
+  /* What is written in a panel for the reader: balloons and captions (not sound effects or marks). */
+  const isTalk = (t) => T.BALLOONS.includes(t.kind) || t.kind === "caption",
+    TALK_TONE = { speech: "speech", shout: "shout", thought: "thought", inner: "thought", narration: "narration", caption: "narration" };
   let fixDraft = { uid: "", text: "" }, // what was typed, kept when the request fails
     lastFix = null; // { uid, at, entry }: the fix whose result is shown above the page
   function neighbour(pi, ci, step) {
@@ -1928,26 +2030,78 @@ ${
           body,
           request,
           jpeg,
-          lines: p.texts.filter((t) => T.BALLOONS.includes(t.kind) || t.kind === "caption").map((t) => t.text.replace(/\n/g, " ")),
+          lines: p.texts.filter(isTalk).map((t) => ({ speaker: t.speaker || 0, text: t.text.replace(/\n/g, " "), tone: TALK_TONE[t.kind] })),
           before: neighbour(pi, ci, -1),
           after: neighbour(pi, ci, 1),
           earlier,
+          room: 8 - state.pages[pi].length,
+          effort: state.settings.effort,
           ai: ai.id,
         });
       if (!fixed.changes.length) return toast(`${ai.i} ${cutLabel} 컷에서 바꿀 게 없다고 했어. ${fixed.advice || fixed.note || "요청을 더 자세히 적어 줘."}`, true);
       remember(entry);
+      // Does the picture have to be drawn again? Not when only the words changed.
+      const pictureChanged = B.FIX_FIELDS.some((k) => (p[k] || "") !== fixed.panel[k]) || JSON.stringify(p.actors) !== JSON.stringify(fixed.panel.actors),
+        kinds = { thought: state.settings.thoughtKind, narration: state.settings.narrationKind },
+        changes = [...fixed.changes];
       for (const k of B.FIX_FIELDS) p[k] = fixed.panel[k];
       p.actors = fixed.panel.actors;
-      p.fix = { request, note: fixed.note, advice: fixed.advice, changes: fixed.changes, model: fixed.model || "", at: new Date().toISOString(), sawPicture: fixed.sawPicture, drawn: false };
+      p.summary = fixed.panel.summary ?? p.summary;
+      if (pictureChanged && p.custom) {
+        // the fields were set again: a prompt box rewritten by hand would hide that
+        delete p.custom;
+        changes.push({ label: "직접 고친 프롬프트 칸", before: "고친 글 그대로 보냄", after: "자동으로 되돌림" });
+      }
+      if (fixed.lines) {
+        // lines that stay keep their balloon (and its place); new ones are placed by rule
+        const old = p.texts.filter(isTalk),
+          fresh = T.fromPlan(fixed.lines, [], kinds).map((n) => {
+            const i = old.findIndex((o) => o.kind === n.kind && o.speaker === n.speaker && o.text.replace(/\s+/g, "") === n.text.replace(/\s+/g, ""));
+            return i >= 0 ? old.splice(i, 1)[0] : n;
+          });
+        p.texts = [...fresh, ...p.texts.filter((t) => !isTalk(t))].slice(0, 24);
+      }
+      // panels added beside this one
+      const extras = [];
+      let at = ci;
+      for (const extra of fixed.added) {
+        if (state.pages[pi].length >= 8) break;
+        const made = { ...emptyPanel(), ...extra.panel, scene: p.scene, texts: T.fromPlan(extra.lines, [], kinds) },
+          index = extra.where === "before" ? at : at + 1 + extras.filter((x) => x.where === "after").length;
+        state.pages[pi].splice(index, 0, made);
+        if (extra.where === "before") at++;
+        extras.push({ where: extra.where, panel: made });
+        const l = state.layouts[pi];
+        if (!isAutoLayout(l) && l.mode === "free") {
+          L.addFreeRect(l);
+          l.rects.splice(index, 0, l.rects.pop());
+        }
+      }
+      if (extras.length) {
+        const l = state.layouts[pi];
+        if (isAutoLayout(l)) state.layouts[pi] = doujinFor(pi, l.variant || 0);
+        else if (l.mode !== "free") state.layouts[pi] = L.auto(state.pages[pi]);
+        selected = [pi, at];
+      }
+      if (fixed.lines || extras.length) placePending(state);
+      const pending = pictureChanged || extras.length > 0;
+      p.fix = { request, note: fixed.note, advice: fixed.advice, changes, model: fixed.model || "", at: new Date().toISOString(), sawPicture: fixed.sawPicture, drawn: !pending };
       fixDraft = { uid: "", text: "" };
       lastFix = { uid: p.uid, at: p.fix.at, entry };
       changed();
       renderEditor();
-      let drawError = "";
-      if (redraw && B.keys.get("novelai")) {
-        $("busy-label").textContent = `${cutLabel} 컷을 고친 설정으로 다시 그리는 중…`;
+      renderTextBar();
+      let drawError = "",
+        drew = 0;
+      if (pending && redraw && B.keys.get("novelai")) {
+        const jobs = [...(pictureChanged ? [p] : []), ...extras.map((x) => x.panel)];
         try {
-          p.image = await renderPanelImage(pi, ci);
+          for (const [n, target] of jobs.entries()) {
+            $("busy-label").textContent = jobs.length > 1 ? `고친 설정으로 그리는 중 ${n + 1}/${jobs.length}` : `${cutLabel} 컷을 고친 설정으로 다시 그리는 중…`;
+            target.image = await renderPanelImage(pi, state.pages[pi].indexOf(target));
+            drew++;
+            changed();
+          }
           p.fix.drawn = true;
           changed();
           renderEditor();
@@ -1955,8 +2109,10 @@ ${
           drawError = e.message;
         }
       }
-      if (drawError) toast(`${cutLabel} 컷 설정은 고쳤는데 그림은 못 그렸어: ${drawError}`, true);
-      else toast(p.fix.drawn ? `${cutLabel} 컷을 고치고 다시 그렸어. 전이 나으면 ↶ 되돌리기를 눌러.` : `${cutLabel} 컷 설정을 고쳤어. 바뀐 걸 보고 ‘다시 그리기’를 눌러 줘.`);
+      const did = [pictureChanged ? "설정" : "", fixed.lines ? "글" : "", extras.length ? `컷 ${extras.length}개 추가` : ""].filter(Boolean).join(" · ") || "설정";
+      if (drawError) toast(`${cutLabel} 컷은 고쳤는데 (${did}) 그림은 ${drew ? `${drew}장만 그렸어` : "못 그렸어"}: ${drawError}`, true);
+      else if (!pending) toast(`${cutLabel} 컷의 ${did}을 고쳤어. 그림은 그대로야. 전이 나으면 ↶ 되돌리기를 눌러.`);
+      else toast(p.fix.drawn ? `${cutLabel} 컷을 고치고 (${did}) ${drew > 1 ? `${drew}장을 ` : "다시 "}그렸어. 전이 나으면 ↶ 되돌리기를 눌러.` : `${cutLabel} 컷을 고쳤어 (${did}). 바뀐 걸 보고 ‘다시 그리기’를 눌러 줘.`);
     } catch (e) {
       toast(e.message, true);
     } finally {
@@ -1982,13 +2138,16 @@ ${
   async function generateAll(options = {}) {
     if (busy) return;
     if (!B.keys.get("novelai")) return openKeys("NovelAI 토큰을 넣으면 그림까지 자동으로 그려.");
-    const targets = [];
-    state.pages.forEach((p, pi) => p.forEach((v, ci) => v.image || targets.push([pi, ci])));
+    // options.targets: panels chosen by hand ([page, panel] pairs), drawn again whether or not they have a picture
+    const chosen = Array.isArray(options.targets),
+      targets = chosen ? options.targets : [];
+    if (!chosen) state.pages.forEach((p, pi) => p.forEach((v, ci) => v.image || targets.push([pi, ci])));
     if (!targets.length)
-      return toast("이미지가 없는 컷이 없어. 다시 그리려면 컷을 골라 ‘선택 컷 이미지 1장 생성’을 눌러 줘.");
+      return toast(chosen ? "다시 그릴 컷을 골라 줘." : "이미지가 없는 컷이 없어. 다시 그리려면 컷을 고르고 ‘다시 그리기’를 누르거나, ‘☑ 여러 컷’으로 여러 개를 골라 줘.");
     const usingReference = B.MODELS[state.globals.model]?.referenceFit && targets.some(([pi, ci]) => panelReference(state.pages[pi][ci]));
     if (
       !options.confirmed &&
+      !chosen &&
       !confirm(
         `이미지가 없는 컷 ${targets.length}개를 NovelAI로 차례대로 그릴까?\n설정에 따라 Anlas가 들 수 있어.${usingReference ? " 레퍼런스 그림을 쓰면 컷마다 Anlas가 추가로 들 수 있어." : ""}\n도중에 ‘중지’를 누르면 그린 데까지 남아.`,
       )
@@ -2049,16 +2208,14 @@ ${
         ? `${summary} 멈춘 이유: ${failure.message}`
         : stopped
           ? `${summary} 중지했어. ‘빈 컷 모두 그리기’를 다시 누르면 이어서 그려.`
-          : `${summary} 마음에 안 드는 컷은 골라서 다시 생성해 줘.`;
+          : chosen
+            ? `${summary} 전이 나으면 ↶ 되돌리기 한 번이면 돼.`
+            : `${summary} 마음에 안 드는 컷은 골라서 다시 그려 줘.`;
       toast($("batch-status").textContent, !!failure);
       finished = !failure && !stopped && done === targets.length;
     }
     // The pages drawn in this batch, when every empty panel got its picture.
     return finished ? [...new Set(targets.map(([pi]) => pi))] : null;
-  }
-  /* After the pictures: the planner's sound effects, chosen and placed by looking at them (setting sfxAfter). */
-  async function effectsAfterPictures(pages) {
-    if (pages?.length && state.settings.sfxAfter) await addEffects(pages, { auto: true });
   }
   /* One button: story → panels → layout → pictures. Steps without a key are skipped. */
   async function quickMake() {
@@ -2091,9 +2248,12 @@ ${
             { nested: true },
           )
         : 0;
-      if (moved) $("batch-status").textContent += ` 말풍선과 효과음 ${moved}개는 그림을 보고 자리를 잡았어.`;
-      // Last, with the balloons where they stay: the sound effects, by looking at the pictures.
-      await effectsAfterPictures(drawn);
+      if (moved) $("batch-status").textContent += ` 말풍선 ${moved}개는 그림을 보고 자리를 잡았어.`;
+      // Sound effects wait: they are added on request, when the panels are the way they stay.
+      if (drawn && state.settings.sfxAfter) {
+        $("batch-status").textContent += " 효과음은 컷을 다 고친 뒤 ‘♪ 효과음 한꺼번에 넣기’를 눌러 줘.";
+        toast($("batch-status").textContent);
+      }
     } else setPane("page");
   }
   function setPane(name) {
@@ -2938,6 +3098,11 @@ ${
       state.settings.sfxAfter = $("sfx-after").checked;
       persist();
     };
+    for (const key of ["narration", "effort"])
+      $(key).onchange = () => {
+        state.settings[key] = $(key).value;
+        persist();
+      };
     $("add-speech").onclick = () => addText("speech", "대사", { placed: false });
     $("add-sfx").onclick = () => addText("sfx", state.settings.sfxLang === "ko" ? "저벅" : "ざっ", { placed: false });
     $("add-title").onclick = () => addText("sfx", "제목", { tone: "light", size: 72, x: 0.5, y: 0.3, rot: -3, placed: true });
@@ -3128,7 +3293,8 @@ ${
     $("manual-plan").onclick = manualPlan;
     $("relayout").onclick = relayout;
     $("relayout-all").onclick = relayoutAll;
-    $("generate-all").onclick = async () => effectsAfterPictures(await generateAll());
+    $("generate-all").onclick = () => generateAll();
+    $("effects-batch").onclick = () => addEffects(state.pages.map((_, pi) => pi));
     $("stop-batch").onclick = () => {
       if (!batch) return;
       batch.stop = true;
@@ -3328,6 +3494,7 @@ ${
       const g = e.target.closest("[data-cut]");
       if (!g) return;
       selected[1] = Number(g.dataset.cut);
+      if (pick.on && !busy) pick.cuts.has(selected[1]) ? pick.cuts.delete(selected[1]) : pick.cuts.add(selected[1]);
       renderCanvas();
       renderEditor();
     });
@@ -3356,7 +3523,7 @@ ${
       }
     });
     $("page-svg").addEventListener("pointerdown", (e) => {
-      if (busy || editMode === "view") return;
+      if (busy || editMode === "view" || pick.on) return;
       if (editMode === "text") {
         const handleEl = e.target.closest?.("[data-text-handle]"),
           textEl = e.target.closest?.("[data-text]"),
@@ -3565,7 +3732,52 @@ ${
     window.addEventListener("pointercancel", endDrag);
     $("save-page").onclick = savePage;
     $("generate").onclick = generate;
-    $("cut-redraw").onclick = generate;
+    $("cut-redraw").onclick = async () => {
+      if (!pick.on) return generate();
+      if (busy) return;
+      const pi = selected[0],
+        targets = [...pick.cuts].sort((a, b) => a - b).map((ci) => [pi, ci]);
+      if (!targets.length) return toast("다시 그릴 컷을 눌러서 골라 줘. 초록 체크가 붙은 컷만 그려.");
+      pick = { on: false, page: pi, cuts: new Set() };
+      await generateAll({ targets });
+    };
+    $("cut-pick").onclick = () => {
+      if (busy) return;
+      pick = { on: true, page: selected[0], cuts: new Set([selected[1]]) };
+      renderCanvas();
+    };
+    $("pick-all").onclick = () => {
+      pick.cuts = pick.cuts.size === page().length ? new Set() : new Set(page().map((_, ci) => ci));
+      renderCanvas();
+    };
+    $("pick-done").onclick = () => {
+      pick = { on: false, page: selected[0], cuts: new Set() };
+      renderCanvas();
+    };
+    $("view-simple").onclick = () => setPromptView("simple");
+    $("view-split").onclick = () => setPromptView("split");
+    $("simple-scene").addEventListener("focus", () => busy || remember());
+    $("simple-scene").addEventListener("input", (e) => setCustom("scene", 0, e.target.value));
+    // an emptied box goes back to the automatic text
+    $("simple-scene").addEventListener("change", (e) => (e.target.value = B.composePrompt(generationBody()).scene));
+    $("simple-scene-reset").onclick = () => {
+      if (busy) return;
+      remember();
+      setCustom("scene", 0, "");
+    };
+    $("simple-characters").addEventListener("focusin", (e) => e.target.dataset.simpleCharacter && !busy && remember());
+    $("simple-characters").addEventListener("input", (e) => e.target.dataset.simpleCharacter && setCustom("character", Number(e.target.dataset.simpleCharacter), e.target.value));
+    $("simple-characters").addEventListener("change", (e) => {
+      const id = Number(e.target.dataset.simpleCharacter);
+      if (id) e.target.value = B.composePrompt(generationBody()).characters.find((ch) => ch.id === id)?.caption ?? e.target.value;
+    });
+    $("simple-characters").addEventListener("click", (e) => {
+      const reset = e.target.closest("[data-simple-reset]");
+      if (!reset || busy) return;
+      remember();
+      setCustom("character", Number(reset.dataset.simpleReset), "");
+      renderPromptView();
+    });
     $("cut-fix").onclick = openFix;
     $("fix-open").onclick = openFix;
     $("close-fix").onclick = () => $("fix-dialog").close();
@@ -3684,7 +3896,7 @@ ${
       });
     }
 
-    const menus = ["file-menu", "save-menu"];
+    const menus = ["file-menu", "save-menu", "sfx-menu"];
     const toggleMenu = (id, anchor) => {
       const menu = $(id),
         open = menu.hidden;
@@ -3694,10 +3906,29 @@ ${
       menu.style.top = `${Math.round(r.bottom + 6)}px`;
       menu.style.right = `${Math.max(8, Math.round(innerWidth - r.right))}px`;
       menu.hidden = false;
+      if (r.bottom + 6 + menu.offsetHeight > innerHeight - 8) menu.style.top = `${Math.max(8, Math.round(r.top - 6 - menu.offsetHeight))}px`;
     };
     document.addEventListener("click", (e) => {
-      if (!e.target.closest(".pop-menu, #import-btn, #export-btn")) for (const id of menus) $(id).hidden = true;
+      if (!e.target.closest(".pop-menu, #import-btn, #export-btn, #cut-sfx")) for (const id of menus) $(id).hidden = true;
     });
+    // ♪ 효과음: this panel again, more for this panel, the page, everything
+    $("cut-sfx").onclick = () => {
+      if (busy) return;
+      $("sfx-cut-redo").textContent = `${label()} 컷 효과음 다시 넣기`;
+      $("sfx-cut-more").textContent = `${label()} 컷에 효과음 더 넣기`;
+      $("sfx-page").textContent = `${selected[0] + 1}쪽 전부`;
+      toggleMenu("sfx-menu", $("cut-sfx"));
+    };
+    for (const [id, run] of [
+      ["sfx-cut-redo", () => addEffects([selected[0]], { only: [...selected] })],
+      ["sfx-cut-more", () => addEffects([selected[0]], { only: [...selected], more: true })],
+      ["sfx-page", () => addEffects([selected[0]])],
+      ["sfx-all", () => addEffects(state.pages.map((_, pi) => pi))],
+    ])
+      $(id).onclick = () => {
+        $("sfx-menu").hidden = true;
+        run();
+      };
     $("import-btn").onclick = () => toggleMenu("file-menu", $("import-btn"));
     $("open-project").onclick = () => {
       $("file-menu").hidden = true;
@@ -3900,6 +4131,7 @@ ${
         const { pages, minCuts, maxCuts } = readPlanSettings();
         const text = B.chatPlanPrompt(state.story, pages, minCuts, maxCuts, state.settings.direction, state.globals, {
           sfxLang: state.settings.sfxLang,
+          narration: state.settings.narration,
         });
         $("chat-prompt-text").value = text;
         try {
