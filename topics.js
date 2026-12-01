@@ -1,5 +1,11 @@
 /* Story material for the idea helper (소재 도우미): places, events and ready-made themes.
    Expanded with adult/erotic and general materials. Conditions preserved. */
+/* HOW TO ADD: one line per entry, "이름" or "이름 | 조건 조건 …".
+   Places:  power (has electricity) · small (one room or car) · coast (a shore) · noweather (no rain reaches it)
+   Events and themes:  2+ / 3+ (at least that many characters) · solo (one character only)
+     race (needs a non-human character, see NONHUMAN) · need:TAG (only where the place has it) · not:TAG (never there)
+   A name written twice counts once (the first line).
+   The code below the lists (NONHUMAN, PLACE_TAGS, parse …) has to stay: the page does not start without it. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.MangaTopics = factory();
@@ -129,13 +135,26 @@
 
   // Keep the rest of the original logic unchanged by appending it
 
+  /* Words in a character's name or look that mean "not human". Add words freely. */
+  const NONHUMAN =
+    /furry|anthro|kemono|animal ears|\btail\b|\bscales?\b|\bfins?\b|\bfur\b|\bfangs?\b|\bhorns?\b|\bwings?\b|monster|beast|dragon|shark|wolf|fox|\bcat\b|\bdog\b|rabbit|bunny|\bbird\b|\bfish\b|octopus|tentacle|slime|demon|\belf\b|amphibian|merfolk|lizardfolk|orc|goblin|fairy|mermaid|merman|robot|android|alien|ghost|vampire|werewolf|lizard|reptile|insect|수인|퍼리|몬스터|괴물|드래곤|용족|상어|늑대|여우|고양이|강아지|토끼|문어|슬라임|악마|엘프|양서류|오크|고블린|요정|인어|로봇|안드로이드|외계인|유령|흡혈귀|정령|종족/i;
+  /* In the free text about personality and relations only words that name a species count: "likes cats" is
+     not a cat. */
+  const NONHUMAN_SAID = /furry|anthro|kemono|수인|퍼리|몬스터|괴물|드래곤|용족|슬라임|악마|엘프|양서류|오크|고블린|요정|인어|로봇|안드로이드|외계인|유령|흡혈귀|정령|종족/i;
+
+  const PLACE_TAGS = ["power", "small", "coast", "noweather"];
+  /* A name written twice counts once: the first line wins, so a list never shows it twice and the checks that
+     look an entry up by name see the same conditions the draw used. */
   function parse(lists, kind) {
-    const out = [];
+    const out = [],
+      seen = new Set();
     for (const [group, entries] of lists)
       for (const entry of entries) {
         const [name, rest = ""] = entry.split("|").map((s) => s.trim()),
           words = rest.split(/\s+/).filter(Boolean),
           item = { name, group };
+        if (!name || seen.has(name)) continue;
+        seen.add(name);
         if (kind === "place") item.tags = words;
         else {
           item.min = words.includes("3+") ? 3 : words.includes("2+") ? 2 : 1;

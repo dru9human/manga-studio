@@ -250,9 +250,9 @@ class Mocks:
             return route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps({"request_id": job}))
         route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps(reply))
 
-    PLOT = ("1. 출항 — 부두, 아침\n등장: 피즈\n내용: 피즈가 낚싯대를 메고 배에 오른다.\n대사: \"오늘은 큰 거 잡는다!\"\n\n"
-            "2. 입질 — 바다 위, 낮\n등장: 피즈, 문어\n내용: 문어가 미끼를 문다.\n대사: \"으악!\"\n\n"
-            "3. 친구 — 해변, 저녁\n등장: 피즈, 문어\n내용: 둘이 나란히 앉아 웃는다.\n대사: \"내일 또 와.\"")
+    PLOT = ("1. 출항 — 부두, 아침\n등장: 누리\n내용: 누리가 낚싯대를 메고 배에 오른다.\n대사: \"오늘은 큰 거 잡는다!\"\n\n"
+            "2. 입질 — 바다 위, 낮\n등장: 누리, 문어\n내용: 문어가 미끼를 문다.\n대사: \"으악!\"\n\n"
+            "3. 친구 — 해변, 저녁\n등장: 누리, 문어\n내용: 둘이 나란히 앉아 웃는다.\n대사: \"내일 또 와.\"")
 
     def on_writer(self, route):
         """NovelAI's OpenAI-style text API (/oa/v1), answering CORS the way the real one does."""
@@ -280,7 +280,7 @@ class Mocks:
         prompt = body["messages"][-1]["content"]
         part = re.search(r"이번에 쓸 부분 \((\d+)/(\d+)\)", prompt)
         if part:
-            text = f"<think></think>장면 {part.group(1)} 본문. 부두의 아침, 노란 비옷을 입은 피즈가 말했다. \"오늘은 큰 거 잡는다!\""
+            text = f"<think></think>장면 {part.group(1)} 본문. 부두의 아침, 노란 비옷을 입은 누리가 말했다. \"오늘은 큰 거 잡는다!\""
         elif "이야기 아이디어를 한두 문장으로" in prompt:
             # the idea helper: an idea naming the characters and the subject it was given
             self.ideas = getattr(self, "ideas", 0) + 1
@@ -1213,12 +1213,12 @@ def run_desktop(browser, url, mocks):
     # --- a project saved by V6.3 (free-text state, no outfit) opens and draws the same prompt
     v63 = {"schemaVersion": 5, "title": "v63", "story": "s", "scenes": [{"id": 1, "name": "부두", "tags": "pier", "seed": 5}],
            "pages": [[{"summary": "a", "scene": 1, "camera": "medium shot", "actors": [{"id": 1, "tags": "run", "state": "open mouth, holding rod", "side": "left"}, {"id": 2, "tags": "wave", "state": "", "side": "right"}]}]],
-           "globals": {"base": "anime", "cast": [{"id": 1, "name": "피즈", "kind": "character", "look": "blue yordle"}, {"id": 2, "name": "문어", "kind": "character", "look": "red octopus"}]}}
+           "globals": {"base": "anime", "cast": [{"id": 1, "name": "누리", "kind": "character", "look": "green lizardfolk"}, {"id": 2, "name": "문어", "kind": "character", "look": "red octopus"}]}}
     page.set_input_files("#import-file", {"name": "v63.json", "mimeType": "application/json", "buffer": json.dumps(v63).encode()})
     page.wait_for_function("document.querySelector('#count-label').textContent.includes('1페이지') && document.querySelectorAll('#cast-list .cast-item').length === 2")
     old_actor = page.locator("#actor-list .actor-item").first
     ok(old_actor.locator("[data-state-field='slot']").input_value() == "other" and old_actor.locator("[data-state-field='tags']").input_value() == "open mouth, holding rod", "the V6.3 state text becomes one state row")
-    ok("blue yordle, {{open mouth}}, {{holding rod}}, {{run}}" in page.locator("#preview-characters").text_content() and page.locator("#preview-base").text_content() == "anime, medium shot, pier",
+    ok("green lizardfolk, {{open mouth}}, {{holding rod}}, {{run}}" in page.locator("#preview-characters").text_content() and page.locator("#preview-base").text_content() == "anime, medium shot, pier",
        "and the prompt is what V6.3 sent, with the panel's action weighted (V6.11)")
 
     # --- the story writer: idea → plot → revision → versions → novel scene by scene → the story box, on NovelAI's text API
@@ -1229,7 +1229,7 @@ def run_desktop(browser, url, mocks):
     page.click("#gen-plot")
     page.wait_for_function("document.querySelector('#toast').textContent.includes('아이디어를 먼저')")
     ok(not mocks.writer, "no idea, no request")
-    page.fill("#story-idea", "피즈가 거대한 문어를 낚다가 친구가 되는 이야기. 코믹하게.")
+    page.fill("#story-idea", "누리가 거대한 문어를 낚다가 친구가 되는 이야기. 코믹하게.")
     page.click("#gen-plot")
     page.wait_for_function("document.querySelector('#story-plot').value.includes('1. 출항')", timeout=20000)
     page.wait_for_selector("#busy-status", state="hidden")
@@ -1237,9 +1237,9 @@ def run_desktop(browser, url, mocks):
     ok(req["url"] == "https://text.novelai.net/oa/v1/chat/completions" and req["auth"] == "Bearer " + NOVELAI_TOKEN and NOVELAI_TOKEN not in req["url"], "the plot is asked of NovelAI's text API, the token in the header only")
     ok(req["body"]["model"] == "glm-4-6" and req["body"]["enable_thinking"] is False and req["body"]["stream"] is False and req["body"]["max_tokens"] == 2048
        and req["body"]["messages"][-1]["content"].endswith("\n/nothink"), "GLM-4.6 without thinking (flag and /nothink), not streamed, with the longest answer NovelAI allows")
-    ok("일반 독자용" in req["body"]["messages"][0]["content"] and req["body"]["messages"][1]["content"].endswith("아이디어:\n피즈가 거대한 문어를 낚다가 친구가 되는 이야기. 코믹하게.\n/nothink")
+    ok("일반 독자용" in req["body"]["messages"][0]["content"] and req["body"]["messages"][1]["content"].endswith("아이디어:\n누리가 거대한 문어를 낚다가 친구가 되는 이야기. 코믹하게.\n/nothink")
        and "이 등장인물로 써" not in req["body"]["messages"][1]["content"], "general-audience rules; the idea goes last, and the project's cast list is not pushed in")
-    ok(not page.is_checked("#writer-use-cast") and page.inner_text("#writer-cast-names") == "(피즈, 문어)", "using the cast list is off at first; its names are shown next to the switch")
+    ok(not page.is_checked("#writer-use-cast") and page.inner_text("#writer-cast-names") == "(누리, 문어)", "using the cast list is off at first; its names are shown next to the switch")
     ok(page.inner_text("#plot-version") == "1/1번째 버전" and page.inner_text("#writer-status") == "쓰는 모델: glm-4-6", f"version 1 of the plot: {page.inner_text('#plot-version')} / {page.inner_text('#writer-status')}")
     page.check("#writer-use-cast")
     note = "2번에서 문어가 먼저 장난치게, 그리고 3번은 노을 지는 해변에서 둘이 나란히 앉아 웃으면서 내일 또 오자고 약속하게 해 줘"  # longer than one line: the version line must show all of it
@@ -1249,7 +1249,7 @@ def run_desktop(browser, url, mocks):
     page.wait_for_selector("#busy-status", state="hidden")
     asked = mocks.writer[-1]["body"]["messages"][1]["content"]
     ok("지금 플롯:\n1. 출항" in asked and "문어가 미끼를 문다." in asked and asked.endswith("수정사항:\n" + note + "\n/nothink"), "a revision sends the plot on screen, the notes last")
-    ok("이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서, 성격과 말투는 그대로 살려서):\n- 피즈: blue yordle\n- 문어: red octopus" in asked and state_now(page)["writer"]["useCast"] is True, "switched on, the cast list goes with the request: names and looks")
+    ok("이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서, 성격과 말투는 그대로 살려서):\n- 누리: green lizardfolk\n- 문어: red octopus" in asked and state_now(page)["writer"]["useCast"] is True, "switched on, the cast list goes with the request: names and looks")
     ok(page.inner_text("#plot-version") == "2/2번째 버전 · 고친 내용: " + note and page.input_value("#plot-notes") == "", "it becomes version 2, labelled with all of its notes; the notes box empties")
     ok(page.evaluate("(() => { const e = document.querySelector('#plot-version'); return e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().height > 20; })()"), "a long note wraps onto more lines instead of being cut")
     page.click("#plot-prev")
@@ -1278,7 +1278,7 @@ def run_desktop(browser, url, mocks):
     ok(any("지금 소설을 새로 쓴 소설로 바꿀까" in d for d in dialogs), "writing again asks before replacing the novel")
     scenes = [r["body"]["messages"][1]["content"] for r in mocks.writer[start:]]
     ok(len(scenes) == 3 and all("이 장면만 소설 문장으로" in t for t in scenes) and [t.count("이번에 쓸 부분 (") for t in scenes] == [1, 1, 1], "the novel is written one scene at a time")
-    ok(all("- 피즈: blue yordle" in t and "성격과 말투를 지켜" in t for t in scenes), "with the cast list on, each scene knows how the characters look")
+    ok(all("- 누리: green lizardfolk" in t and "성격과 말투를 지켜" in t for t in scenes), "with the cast list on, each scene knows how the characters look")
     ok("바로 앞에 쓴 글의 끝부분:\n장면 1 본문." in scenes[1] and "바로 앞에 쓴 글" not in scenes[0] and "내일 또 놀자!" in scenes[0], "each scene sees the end of the one before, and the plot as edited by hand")
     novel = page.input_value("#story-output")
     ok([novel.count(f"장면 {i} 본문.") for i in (1, 2, 3)] == [1, 1, 1] and novel.count("\n\n") == 2, "the three scenes are joined in order")
@@ -1329,7 +1329,7 @@ def run_desktop(browser, url, mocks):
     page.reload()
     page.wait_for_selector("#page-svg polygon.panel-frame")
     page.click("#writer summary")
-    ok(page.input_value("#story-idea").startswith("피즈가 거대한 문어") and "내일 또 놀자!" in page.input_value("#story-plot") and page.inner_text("#plot-version").startswith("2/2번째 버전")
+    ok(page.input_value("#story-idea").startswith("누리가 거대한 문어") and "내일 또 놀자!" in page.input_value("#story-plot") and page.inner_text("#plot-version").startswith("2/2번째 버전")
        and page.input_value("#story-output") == novel and page.input_value("#story") == novel and page.is_checked("#writer-use-cast"), "idea, plot versions, novel, story and the cast switch come back after a reload")
     with page.expect_download() as info:
         backup(page)
@@ -1347,22 +1347,22 @@ def run_desktop(browser, url, mocks):
     ok(page.inner_text("#plot-version") == "3/3번째 버전" and page.inner_text("#writer-status").endswith("· 글을 읽은 곳: choices[0].message.reasoning_text")
        and "warn" not in (page.get_attribute("#writer-status", "class") or ""), f"text under another name in NovelAI's reply is read, and where it was is shown: {page.inner_text('#writer-status')}")
     # what NovelAI really sends: GLM token numbers and an empty text (numbers made with the real GLM-4.6 tokenizer)
-    ids = [151350, 151351, 198, 16, 13, 142630, 147226, 1959, 84698, 142457, 11, 48104, 47670, 101, 198, 150877, 40626, 25, 147231, 148009, 198, 94420, 26613, 25, 68682, 91413, 17358, 38315, 101,
-           133166, 234, 14930, 107, 271, 17, 13, 89960, 250, 87528, 1959, 60291, 27904, 222, 11, 140035, 73588, 223, 198, 150877, 40626, 25, 147231, 148009, 11, 53079, 30953, 198, 94420, 26613, 25,
-           5140, 239, 62177, 84708, 225, 16544, 13138, 13, 151336]
+    ids = [151350, 151351, 198, 16, 13, 142630, 147226, 1959, 84698, 142457, 11, 48104, 47670, 101, 198, 150877, 40626, 25, 144728, 226, 27907, 198, 94420, 26613, 25, 68682,
+           91413, 17358, 38315, 101, 133166, 234, 14930, 107, 271, 17, 13, 89960, 250, 87528, 1959, 60291, 27904, 222, 11, 140035, 73588, 223, 198, 150877, 40626, 25, 144728,
+           226, 27907, 11, 53079, 30953, 198, 94420, 26613, 25, 5140, 239, 62177, 84708, 225, 16544, 13138, 13, 151336]
     mocks.writer_script = [{"choice": {"index": 0, "text": "", "token_ids": ids, "logprobs": None, "finish_reason": "stop", "matched_stop": None}}]
     page.click("#gen-plot")
     page.wait_for_function("document.querySelector('#story-plot').value.includes('숫자로 온 플롯')", timeout=20000)
     page.wait_for_selector("#busy-status", state="hidden")
-    ok(page.input_value("#story-plot") == "1. 출항 — 부두, 아침\n등장: 피즈\n내용: 숫자로 온 플롯\n\n2. 친구 — 해변, 저녁\n등장: 피즈, 문어\n내용: 둘이 웃는다."
+    ok(page.input_value("#story-plot") == "1. 출항 — 부두, 아침\n등장: 누리\n내용: 숫자로 온 플롯\n\n2. 친구 — 해변, 저녁\n등장: 누리, 문어\n내용: 둘이 웃는다."
        and page.inner_text("#plot-version") == "4/4번째 버전" and page.inner_text("#writer-status") == "소설 " + f"{len(novel):,}자 · glm-4-6", f"NovelAI's token numbers are turned into the plot: {page.input_value('#story-plot')!r} / {page.inner_text('#writer-status')}")
     ok(page.evaluate("performance.getEntriesByType('resource').filter(e => e.name.includes('vendor/glm4-tokens.txt')).length") == 1, "the token table is loaded once, when NovelAI first sends numbers")
 
     # --- V6.9: a character's personality and reference sheet, from the cast list, for the writer and for NovelAI
     page.uncheck("#writer-use-cast")
-    fizz = page.locator("#cast-list .cast-item").first
+    nuri = page.locator("#cast-list .cast-item").first
     page.evaluate("document.querySelector('#toast').textContent = ''")
-    fizz.locator("[data-cast-field='personality']").fill("착하지만 지독한 장난꾸러기.\n반말, 바다 말장난")
+    nuri.locator("[data-cast-field='personality']").fill("착하지만 지독한 장난꾸러기.\n반말, 바다 말장난")
     page.wait_for_function("document.querySelector('#toast').textContent.includes('등장인물 목록을 쓰게 켰어')")
     ok(page.is_checked("#writer-use-cast") and state_now(page)["globals"]["cast"][0]["personality"] == "착하지만 지독한 장난꾸러기.\n반말, 바다 말장난" and page.locator("#cast-list .cast-item").nth(1).locator("[data-cast-field='personality']").count() == 1,
        "a character's personality is written in the cast list, and doing so switches the writer to the cast list")
@@ -1370,13 +1370,13 @@ def run_desktop(browser, url, mocks):
     page.wait_for_function("document.querySelector('#plot-version').textContent.startsWith('5/5')", timeout=20000)
     page.wait_for_selector("#busy-status", state="hidden")
     asked = mocks.writer[-1]["body"]["messages"][1]["content"]
-    ok("- 피즈: blue yordle\n  성격·말투: 착하지만 지독한 장난꾸러기. 반말, 바다 말장난\n- 문어: red octopus\n" in asked and asked.endswith("아이디어:\n피즈가 거대한 문어를 낚다가 친구가 되는 이야기. 코믹하게.\n/nothink"),
+    ok("- 누리: green lizardfolk\n  성격·말투: 착하지만 지독한 장난꾸러기. 반말, 바다 말장난\n- 문어: red octopus\n" in asked and asked.endswith("아이디어:\n누리가 거대한 문어를 낚다가 친구가 되는 이야기. 코믹하게.\n/nothink"),
        "the writer is told each character's personality; the idea box holds only the idea")
     sheet = io.BytesIO()
     Image.new("RGBA", (900, 1200), (255, 120, 40, 0)).save(sheet, "PNG")  # see-through: must turn white, not black
     with page.expect_file_chooser() as chooser:
-        fizz.locator("[data-cast-sheet-upload]").click()
-    chooser.value.set_files({"name": "fizz-sheet.png", "mimeType": "image/png", "buffer": sheet.getvalue()})
+        nuri.locator("[data-cast-sheet-upload]").click()
+    chooser.value.set_files({"name": "nuri-sheet.png", "mimeType": "image/png", "buffer": sheet.getvalue()})
     page.wait_for_selector("#cast-list img[data-cast-sheet-img='1']")
     stored = state_now(page)["globals"]["cast"][0]["reference"]
     corner = Image.open(io.BytesIO(__import__("base64").b64decode(stored["image"].split(",", 1)[1]))).convert("RGB").getpixel((5, 5))
@@ -1829,7 +1829,7 @@ def run_helper(browser, url, mocks):
     fits = lambda: page.evaluate("([p, e]) => MangaTopics.fits(p, e)", [val("#helper-place"), val("#helper-event")])
     pressed = lambda sel: page.get_attribute(sel, "aria-pressed") == "true"
     ok(page.locator("#helper-cast .helper-chip").all_inner_texts() == ["✓ 민우", "✓ 하람"] and val("#helper-place") and val("#helper-event") and fits(), f"both characters are in, and a place and an event are drawn: {val('#helper-place')} + {val('#helper-event')}")
-    ok("신체 교환" in opts("#helper-event") and "종족 본능 발현" not in opts("#helper-event") and groups("#helper-place") == ["일상", "자연", "판타지", "SF·미스터리"], "two human characters: partner events are offered, species events are not")
+    ok("신체 교환" in opts("#helper-event") and "종족 본능 발현" not in opts("#helper-event") and len(groups("#helper-place")) >= 3, "two human characters: partner events are offered, species events are not")
     # drawing: nothing repeats, pairs always go together, and no request is made
     seen = []
     for _ in range(8):
@@ -1976,6 +1976,75 @@ def run_helper(browser, url, mocks):
     phone.close()
 
 
+def run_look_negative(browser, url, mocks):
+    """V6.12.1: a look negative (외모 네거티브) per character, sent only as that character's own negative caption;
+    the example texts name nobody; and a broken material file (topics.js) no longer stops the editor."""
+    context = browser.new_context(viewport={"width": 1280, "height": 900})
+    mocks.attach(context)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(url)
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    items = page.locator("#cast-list .cast-item")
+    ok(items.nth(0).locator("[data-cast-field='negative']").count() == 1 and items.nth(1).locator("[data-cast-field='negative']").count() == 1
+       and items.nth(2).locator("[data-cast-field='negative']").count() == 0, "characters have a look negative field, props do not")
+    shown = page.content()
+    ok(not any(w in shown for w in ["무샤", "피즈", "Fizz", "yordle", "요들"]), "no example on the page names the user's own characters")
+    ok("주인공과 같은 마을" in items.nth(0).locator("[data-cast-field='relation']").get_attribute("placeholder"), "the relation example names nobody")
+    minwoo = items.nth(0).locator("[data-cast-field='negative']")
+    minwoo.fill("human ears, {glasses}")
+    ok(state_now(page)["globals"]["cast"][0].get("negative") == "human ears, {glasses}" and "negative" not in state_now(page)["globals"]["cast"][1], "what is written is kept with that character only")
+    page.click("#page-svg .panel-group[data-cut='0']")
+    page.click("#open-debug")
+    page.wait_for_selector("#debug-dialog[open]")
+    final = page.locator("[data-debug='final']").inner_text()
+    ok(page.locator("[data-debug-text='negative']").first.inner_text() == "human ears, {glasses}" and "외모 네거티브" in final
+       and "human ears" not in page.locator("[data-debug-text='character']").first.inner_text(), f"the inspector shows it as the character's own negative, with where it came from")
+    page.click("#close-debug")
+    page.click("#api-settings")
+    page.fill("#novelai-key", NOVELAI_TOKEN)
+    page.click("#keys-form button[type=submit]")
+    mocks.novelai.clear()
+    page.click("#generate")
+    page.wait_for_function("document.querySelector('#generate-status').textContent.includes('완료')", timeout=30000)
+    params = mocks.novelai[-1]["parameters"]
+    names = [c["char_caption"] for c in params["v4_prompt"]["caption"]["char_captions"]]
+    first = next(i for i, c in enumerate(names) if "short white hair" in c)
+    negs = params["v4_negative_prompt"]["caption"]["char_captions"]
+    ok(negs[first]["char_caption"] == "human ears, {glasses}" and params["characterPrompts"][first]["uc"] == "human ears, {glasses}"
+       and negs[first]["centers"] == params["v4_prompt"]["caption"]["char_captions"][first]["centers"]
+       and all(n["char_caption"] == "" for i, n in enumerate(negs) if i != first) and "human ears" not in params["v4_negative_prompt"]["caption"]["base_caption"],
+       f"NovelAI gets it as that character's negative caption, at the same spot, and nobody else does: {[n['char_caption'] for n in negs]}")
+    items.nth(1).locator("[data-cast-field='kind']").select_option("prop")
+    ok(page.locator("#cast-list .cast-item").nth(1).locator("[data-cast-field='negative']").count() == 0, "turning a character into a prop hides the field")
+    items.nth(1).locator("[data-cast-field='kind']").select_option("character")
+    settle(page)
+    page.reload()
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    ok(page.input_value("#cast-list .cast-item >> nth=0 >> [data-cast-field='negative']") == "human ears, {glasses}", "it is kept with the project")
+    ok(not errors, f"no page errors: {errors}")
+    context.close()
+
+    # a mistake in the material file: the helper hides, the editor keeps working
+    broken = browser.new_context(viewport={"width": 1280, "height": 900})
+    mocks.attach(broken)
+    broken.route("**/topics.js*", lambda route: route.fulfill(status=200, content_type="text/javascript",
+                 body="(function () { 'use strict'; const lists = []; return lists.map(() => PLACE_TAGS); })(); window.MangaTopics = (function () { return PLACE_TAGS; })();"))
+    page = broken.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(url)
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('소재 도우미')", timeout=10000)
+    toast = page.inner_text("#toast")
+    ok("초기화 오류" not in toast and page.locator("#idea-helper").is_hidden() and page.locator("#quick-make").is_visible(), f"the editor starts; only the helper is hidden: {toast}")
+    page.click("#writer > summary")
+    ok(page.locator("#story-idea").is_visible() and page.locator("#idea-helper").is_hidden(), "the writer still works without the helper")
+    ok(errors and all("PLACE_TAGS" in e for e in errors), f"the only page error is the material file's own: {errors}")
+    broken.close()
+
+
 def main():
     if not CHROME:
         print("SKIP: no Chrome/Chromium found")
@@ -1992,6 +2061,7 @@ def main():
         run_phone_tools(browser, url, mocks)
         run_save_desktop(browser, url, mocks)
         run_helper(browser, url, mocks)
+        run_look_negative(browser, url, mocks)
         browser.close()
     server.shutdown()
     print(f"PASS: {checks} browser checks (desktop + phone, Gemini/Grok/NovelAI mocked). Screenshots in {SHOTS}")

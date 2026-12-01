@@ -1639,6 +1639,10 @@ body.text-editing .toast {
 .cast-nature {
   min-height: 54px;
 }
+/* V6.12.1 look negative: one line is usually enough, it grows with the text */
+.cast-negative {
+  min-height: 38px;
+}
 .cast-sheet {
   display: flex;
   gap: 10px;

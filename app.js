@@ -795,9 +795,10 @@ ${story}`;
   <div class="cast-row"><span class="char-dot" style="background:${castColor(c.id)}"></span><input data-cast-field="name" value="${esc(c.name)}" maxlength="40" aria-label="등장인물 이름"><select data-cast-field="kind" aria-label="종류"><option value="character"${c.kind === "character" ? " selected" : ""}>인물·생물</option><option value="prop"${c.kind === "prop" ? " selected" : ""}>소품</option></select><button class="icon-btn delete" data-cast-remove type="button" title="삭제" aria-label="${esc(c.name)} 삭제">×</button></div>
   <label class="mini-label">${c.kind === "prop" ? "생김새" : "고정 외형 · 안 바뀌는 몸과 색"}<textarea data-cast-field="look" class="field" spellcheck="false" placeholder="${c.kind === "prop" ? "old silver camera" : "octopus monster, red skin, yellow eyes"}">${esc(c.look)}</textarea></label>${
     c.kind === "character" ? `
+  <label class="mini-label">외모 네거티브 · 이 인물에게 안 그릴 것 <span class="muted">그림에만 써</span><textarea data-cast-field="negative" class="field cast-negative" rows="1" spellcheck="false" placeholder="human ears, hair, glasses">${esc(c.negative || "")}</textarea></label>
   <label class="mini-label">기본 차림 · 평소 입는 옷<input data-cast-field="outfit" value="${esc(c.outfit)}" spellcheck="false" placeholder="dark jacket, blue jeans (없으면 비워 둬)"></label>
   <label class="mini-label">성격 · 말투 <span class="muted">소설 쓰기에 써</span><textarea data-cast-field="personality" class="field cast-nature" rows="2" placeholder="예: 착하지만 지독한 장난꾸러기. 반말, 바다 말장난을 좋아함. 화나면 짓궂은 장난으로 갚음">${esc(c.personality || "")}</textarea></label>
-  <label class="mini-label">관계 <span class="muted">적은 것만 써. 비워 두면 AI가 관계를 지어내지 않아</span><textarea data-cast-field="relation" class="field cast-nature" rows="2" placeholder="예: 무샤와 같은 마을에서 자란 사이. 상인에게는 단골손님">${esc(c.relation || "")}</textarea></label>
+  <label class="mini-label">관계 <span class="muted">적은 것만 써. 비워 두면 AI가 관계를 지어내지 않아</span><textarea data-cast-field="relation" class="field cast-nature" rows="2" placeholder="예: 주인공과 같은 마을에서 자란 사이. 상인에게는 단골손님">${esc(c.relation || "")}</textarea></label>
   <div class="cast-sheet">${c.reference ? `<img data-cast-sheet-img="${c.id}" alt="${esc(c.name)} 레퍼런스 시트">` : ""}<div class="cast-sheet-actions"><button class="btn small subtle" data-cast-sheet-upload type="button">${c.reference ? "레퍼런스 시트 바꾸기" : "＋ 레퍼런스 시트"}</button>${c.reference ? `<button class="btn small subtle" data-cast-sheet-remove type="button">빼기</button>` : ""}</div></div>` : ""
   }${
     cast.length > 1
@@ -966,7 +967,9 @@ ${info.characters
   .map(
     (c, i) => `<h4>인물 ${i + 1} · ${esc(c.name)}${info.useCoords ? ` <span class="muted">위치 ${c.center.x < 0.5 ? "왼쪽" : c.center.x > 0.5 ? "오른쪽" : "가운데"}</span>` : ""}</h4><pre class="prompt-preview" data-debug-text="character">${esc(c.caption)}</pre>
 ${table(["태그", "어디서 왔나"], c.parts.map((t) => [esc(t.tag), esc(t.source)]))}${
-      c.negative ? `<p class="hint">이 인물에게만 보내는 네거티브 (벗은 것): <code data-debug-text="negative">${esc(c.negative)}</code></p>` : ""
+      c.negative
+        ? `<p class="hint">이 인물에게만 보내는 네거티브: <code data-debug-text="negative">${esc(c.negative)}</code></p>${table(["네거티브 태그", "어디서 왔나"], (c.negativeParts || []).map((t) => [esc(t.tag), esc(t.source)]))}`
+        : ""
     }`,
   )
   .join("")}
@@ -1489,6 +1492,15 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
   const helperPeople = () => state.globals.cast.filter((c) => c.kind === "character" && !state.writer.helper.skip.includes(c.id));
   let helperShown = "";
   function renderHelper() {
+    if (!M) {
+      // topics.js did not load (a mistake while editing the material lists): hide the helper, keep the editor.
+      if (!$("idea-helper").hidden) {
+        $("idea-helper").hidden = true;
+        console.error("소재 도우미: topics.js를 읽지 못했어. 목록 아래의 코드(NONHUMAN, PLACE_TAGS, parse …)가 지워졌는지 봐 줘.");
+        setTimeout(() => toast("소재 도우미 목록(topics.js)을 읽지 못해서 도우미만 숨겼어. 나머지는 그대로 쓸 수 있어."), 0);
+      }
+      return;
+    }
     const w = state.writer,
       h = w.helper,
       people = state.globals.cast.filter((c) => c.kind === "character");
@@ -2374,11 +2386,12 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       const c = castOf(e.target),
         field = e.target.dataset.castField;
       if (!c || !field) return;
-      c[field] = field === "kind" ? (e.target.value === "prop" ? "prop" : "character") : e.target.value.slice(0, field === "name" ? 40 : field === "relation" ? 500 : field === "outfit" || field === "personality" ? 1000 : 2000);
+      c[field] = field === "kind" ? (e.target.value === "prop" ? "prop" : "character") : e.target.value.slice(0, field === "name" ? 40 : field === "relation" ? 500 : field === "outfit" || field === "personality" || field === "negative" ? 1000 : 2000);
       if (field === "kind" && c.kind === "prop") {
         delete c.personality;
         delete c.relation;
         delete c.reference;
+        delete c.negative;
       }
       if (field === "kind") renderCast(); // a prop has no outfit, personality or sheet
       // Writing a personality means the story writer should use the cast list: switch it on once, and say so.
@@ -2387,7 +2400,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
         toast(`${field === "relation" ? "관계를" : "성격을"} 적어서 소설 쓰기가 등장인물 목록을 쓰게 켰어. 아이디어 칸엔 줄거리만 적으면 돼.`);
       }
       // the idea helper counts the characters and reads their looks
-      if (field !== "outfit") renderWriter(false);
+      if (field !== "outfit" && field !== "negative") renderWriter(false);
       if (field === "name" || field === "kind") renderActors();
       changed();
     });
@@ -2401,6 +2414,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       if (!confirm(`‘${from.name}’을(를) ‘${into.name}’(으)로 합칠까?\n‘${from.name}’이(가) 나오던 컷은 ‘${into.name}’이(가) 나오는 컷이 되고, ‘${from.name}’은(는) 목록에서 사라져. 이름과 생김새는 ‘${into.name}’ 것을 써.`)) return;
       remember();
       if (!into.look) ((into.look = from.look), (into.outfit ||= from.outfit));
+      if (!into.negative && from.negative && into.kind === "character") into.negative = from.negative;
       const order = state.globals.cast.map((c) => c.id);
       for (const p of state.pages.flat()) {
         const mine = p.actors.find((a) => a.id === from.id);

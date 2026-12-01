@@ -11,17 +11,17 @@ const gemini = (obj) => response(200, { candidates: [{ finishReason: "STOP", con
 const grok = (obj) => ({ choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: typeof obj === "string" ? obj : JSON.stringify(obj), refusal: null } }] });
 const tick = (ms = 2) => new Promise((r) => setTimeout(r, ms));
 
-const STORY = Array.from({ length: 12 }, (_, i) => `${i + 1}번째 문단이야. 피즈가 무언가를 한다.`).join("\n\n");
-const CAST = [{ id: 1, name: "피즈", kind: "character", look: "blue yordle", outfit: "red scarf" }];
+const STORY = Array.from({ length: 12 }, (_, i) => `${i + 1}번째 문단이야. 누리가 무언가를 한다.`).join("\n\n");
+const CAST = [{ id: 1, name: "누리", kind: "character", look: "green lizardfolk", outfit: "red scarf" }];
 const held = (status, tags = "fishing rod") => [{ slot: "held", tags, status }];
 const OUTLINE = {
-  cast: [{ id: 1, name: "피즈", kind: "character", look: "rewritten by the AI", outfit: "x" }, { id: 2, name: "문어", kind: "character", look: "red octopus", outfit: "" }],
+  cast: [{ id: 1, name: "누리", kind: "character", look: "rewritten by the AI", outfit: "x" }, { id: 2, name: "문어", kind: "character", look: "red octopus", outfit: "" }],
   scenes: [{ id: 1, name: "부두", tags: "pier, morning" }, { id: 2, name: "바다", tags: "open sea, noon" }],
   pages: [
-    { panels: [{ summary: "피즈가 낚싯대를 든다", scene: 1, actors: [{ id: 1, states: held("start"), side: "left" }], from: 1, to: 2 },
-               { summary: "피즈가 배에 오른다", scene: 1, actors: [{ id: 1, states: held("keep"), side: "left" }], from: 3, to: 4 }] },
+    { panels: [{ summary: "누리가 낚싯대를 든다", scene: 1, actors: [{ id: 1, states: held("start"), side: "left" }], from: 1, to: 2 },
+               { summary: "누리가 배에 오른다", scene: 1, actors: [{ id: 1, states: held("keep"), side: "left" }], from: 3, to: 4 }] },
     { panels: [{ summary: "문어가 나타난다", scene: 1, actors: [{ id: 1, states: [], side: "left" }, { id: 2, states: [], side: "right" }], from: 5, to: 6 },
-               { summary: "피즈가 낚싯대를 내려놓는다", scene: 1, actors: [{ id: 1, states: held("end", ""), side: "left" }], from: 8, to: 7 }] },
+               { summary: "누리가 낚싯대를 내려놓는다", scene: 1, actors: [{ id: 1, states: held("end", ""), side: "left" }], from: 8, to: 7 }] },
     { panels: [{ summary: "둘이 바다로 나간다", scene: 2, actors: [{ id: 1, states: [], side: "auto" }, { id: 2, states: [], side: "auto" }], from: 0, to: 0 },
                { summary: "", scene: 2, actors: [], from: 9, to: 9 }, // no summary: not a panel
                { summary: "노을", scene: 2, actors: [], from: 99, to: 99 }] },
@@ -77,7 +77,7 @@ const ask = (extra = {}) => B.planWithAI({ story: STORY, pages: 3, minCuts: 2, m
   const single = B.storyboardPrompt(STORY, 3, 2, 3, "rtl", { cast: CAST }, { sfxLang: "ko" }),
     outlineText = B.outlinePrompt(B.storyBlocks(STORY), 3, 2, 3, "rtl", { cast: CAST });
   eq(outlineText.split("\n")[0], single.split("\n")[0], "the storyboard request opens exactly like the one-request plan");
-  ok(outlineText.includes("Make exactly 3 page(s), each with 2 to 3 panels") && outlineText.includes('"name":"피즈"') && outlineText.includes("- states: the actor's CONTINUING conditions") && outlineText.includes("- side: left | center | right | auto"),
+  ok(outlineText.includes("Make exactly 3 page(s), each with 2 to 3 panels") && outlineText.includes('"name":"누리"') && outlineText.includes("- states: the actor's CONTINUING conditions") && outlineText.includes("- side: left | center | right | auto"),
     "it decides pages, cast, states and sides");
   ok(!outlineText.includes("- lines:") && !outlineText.includes("- sfx:") && !outlineText.includes("- camera:") && !outlineText.includes("- importance:") && !outlineText.includes("  - tags: anything else") && !outlineText.includes("  - expression:"),
     "and leaves the panels' tags, dialogue and sound effects to the second step");
@@ -95,7 +95,7 @@ const ask = (extra = {}) => B.planWithAI({ story: STORY, pages: 3, minCuts: 2, m
   let r = await ask({ onProgress: (e) => progress.push(`${e.step}${e.total ? ` ${e.done}/${e.total}` : ""}`) });
   eq([ai.log.prompts.length, r.requests, ai.log.most, [...ai.log.pageOrder].sort()], [4, 4, 3, [1, 2, 3]], "one storyboard request, then one request per page, all three in flight together");
   eq(progress, ["outline", "pages 0/3", "pages 1/3", "pages 2/3", "pages 3/3"], "progress is reported step by step");
-  eq(r.pages.map((pg) => pg.panels.map((p) => p.summary)), [["피즈가 낚싯대를 든다", "피즈가 배에 오른다"], ["문어가 나타난다", "피즈가 낚싯대를 내려놓는다"], ["둘이 바다로 나간다", "노을"]],
+  eq(r.pages.map((pg) => pg.panels.map((p) => p.summary)), [["누리가 낚싯대를 든다", "누리가 배에 오른다"], ["문어가 나타난다", "누리가 낚싯대를 내려놓는다"], ["둘이 바다로 나간다", "노을"]],
     "panels and their summaries are the storyboard's; a panel without a summary is dropped");
   eq(r.pages.map((pg) => pg.panels.map((p) => p.scene)), [[1, 1], [1, 1], [2, 2]], "so are the scenes");
   eq(r.pages.flatMap((pg) => pg.panels.map((p) => p.actors.map((a) => `${a.id}:${a.tags}:${a.side}`).join(" + "))),
@@ -103,7 +103,7 @@ const ask = (extra = {}) => B.planWithAI({ story: STORY, pages: 3, minCuts: 2, m
     "who is in a panel and on which side comes from the storyboard, the tags (expression and action first) from the page; nobody is added by a page");
   eq(r.pages.flatMap((pg) => pg.panels.map((p) => p.actors.find((a) => a.id === 1)?.states.map((s) => `${s.slot}=${s.tags}`).join() ?? "-")),
     ["held=fishing rod", "held=fishing rod", "held=fishing rod", "", "", "-"], "a state runs from its start to its end across pages, also where the storyboard did not repeat it");
-  eq([r.cast.map((c) => `${c.id} ${c.name} ${c.look}`), r.scenes.map((s) => s.name)], [["1 피즈 blue yordle", "2 문어 red octopus"], ["부두", "바다"]], "the editor's cast entry is kept as the user wrote it; the new member and the scenes are added");
+  eq([r.cast.map((c) => `${c.id} ${c.name} ${c.look}`), r.scenes.map((s) => s.name)], [["1 누리 green lizardfolk", "2 문어 red octopus"], ["부두", "바다"]], "the editor's cast entry is kept as the user wrote it; the new member and the scenes are added");
   eq([r.pages[1].panels[0].lines.map((l) => `${l.speaker}:${l.text}`), r.pages[1].panels[0].sfx, r.pages[1].panels[0].camera, r.pages[1].panels[0].importance, r.pages[1].panels[1].lines],
     [["1:2쪽 대사", "2:꾸르륵"], ["두근"], "wide shot", 4, []], "dialogue, sound effects (known words only), camera and weight come from the page");
   eq([r.planner, r.model, r.warnings], ["gemini", "gemini-3.6-flash", []], "the result names the AI and has nothing to warn about");
@@ -113,10 +113,10 @@ const ask = (extra = {}) => B.planWithAI({ story: STORY, pages: 3, minCuts: 2, m
   const page2 = ai.log.prompts.find((p) => p.includes("Page 2 of 3 has 2 panel(s)")),
     page3 = ai.log.prompts.find((p) => p.includes("Page 3 of 3 has 2 panel(s)")),
     page1 = ai.log.prompts.find((p) => p.includes("Page 1 of 3 has 2 panel(s)"));
-  ok(page2.includes('{"panel":1,"summary":"문어가 나타난다","scene":1,"blocks":[5,6],"actors":[{"id":1,"name":"피즈","side":"left","states":{"held":"fishing rod"}},{"id":2,"name":"문어","side":"right","states":{}}]}'),
+  ok(page2.includes('{"panel":1,"summary":"문어가 나타난다","scene":1,"blocks":[5,6],"actors":[{"id":1,"name":"누리","side":"left","states":{"held":"fishing rod"}},{"id":2,"name":"문어","side":"right","states":{}}]}'),
     "a page is told its panels with the states that are active there, worked out from the whole storyboard");
-  ok(page2.includes('{"panel":2,"summary":"피즈가 낚싯대를 내려놓는다","scene":1,"blocks":[7,8],"actors":[{"id":1,"name":"피즈","side":"left","states":{}}]}'), "an ended state is gone; swapped block numbers are turned round");
-  ok(page2.includes('The panel before this page: {"summary":"피즈가 배에 오른다","scene":1}') && page2.includes('The panel after this page: {"summary":"둘이 바다로 나간다","scene":2}')
+  ok(page2.includes('{"panel":2,"summary":"누리가 낚싯대를 내려놓는다","scene":1,"blocks":[7,8],"actors":[{"id":1,"name":"누리","side":"left","states":{}}]}'), "an ended state is gone; swapped block numbers are turned round");
+  ok(page2.includes('The panel before this page: {"summary":"누리가 배에 오른다","scene":1}') && page2.includes('The panel after this page: {"summary":"둘이 바다로 나간다","scene":2}')
     && page1.includes("This is the first page of the story.") && page3.includes("This is the last page of the story."), "and what comes just before and after it");
   ok(page2.includes("Blocks 5 to 8 belong to this page") && page2.includes("\n[3] 3번째") && page2.includes("\n[10] 10번째") && !page2.includes("\n[2] ") && !page2.includes("\n[11] "), "it gets its own part of the story with two blocks of context on each side, not the whole story");
   ok(page3.includes("Blocks 8 to 12 belong to this page") && page3.includes('"summary":"둘이 바다로 나간다","scene":2,"actors"'), "a page whose block numbers are unusable gets what lies after the page before it");

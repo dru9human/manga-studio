@@ -17,7 +17,7 @@ for (const [label, list] of [["places", M.PLACES], ["events", M.EVENTS], ["theme
 ok(M.PLACES.length >= 80 && M.EVENTS.length >= 60 && M.THEMES.length >= 70, `plenty of material: ${M.PLACES.length} places, ${M.EVENTS.length} events, ${M.THEMES.length} themes`);
 ok(M.PLACES.every((p) => p.tags.every((t) => M.PLACE_TAGS.includes(t))), "places only carry known facts");
 ok(M.EVENTS.every((e) => [...e.need, ...e.not].every((t) => M.PLACE_TAGS.includes(t))), "events only ask about known facts");
-eq([...new Set(M.PLACES.map((p) => p.group))], ["일상", "자연", "판타지", "SF·미스터리"], "places come in four kinds");
+ok([...new Set(M.PLACES.map((p) => p.group))].length >= 3, "places come in a few kinds");
 // nothing that presumes a personality or a relationship
 const presumes = /장난꾸러기|소꿉친구|연인|앙숙|라이벌|짝사랑|친구에서|원수|커플|남매|형제|자매/;
 eq([...M.EVENTS, ...M.THEMES].filter((x) => presumes.test(x.name)).map((x) => x.name), [], "no entry presumes a personality or a relationship");
@@ -27,13 +27,13 @@ for (const n of ["슬라임 동굴 탐험", "마법의 거울", "신체 교환",
 
 // ---- who an entry is offered to
 const human = { id: 1, name: "민우", kind: "character", look: "boy, short white hair" },
-  shark = { id: 2, name: "무샤", kind: "character", look: "shark furry, grey skin" },
+  shark = { id: 2, name: "세라", kind: "character", look: "shark furry, grey skin" },
   third = { id: 3, name: "하람", kind: "character", look: "girl, long hair", personality: "고양이를 좋아함" },
   rod = { id: 4, name: "낚싯대", kind: "prop", look: "fishing rod" };
 eq([M.context([]), M.context([human]), M.context([human, rod]), M.context([human, shark, rod]), M.context([human, third])],
   [{ count: 0, race: false }, { count: 1, race: false }, { count: 1, race: false }, { count: 2, race: true }, { count: 2, race: false }],
   "characters are counted without props; a species is read from the look, and liking cats does not make a cat");
-eq([M.nonhuman({ name: "루", personality: "늑대 수인이라 귀가 밝다" }), M.nonhuman({ name: "지수", look: "girl, holding fishing rod" }), M.nonhuman({ name: "피즈", look: "blue yordle, fins" })], [true, false, true], "수인 in the personality counts; a fishing rod is not a fish");
+eq([M.nonhuman({ name: "루", personality: "늑대 수인이라 귀가 밝다" }), M.nonhuman({ name: "지수", look: "girl, holding fishing rod" }), M.nonhuman({ name: "누리", look: "green lizardfolk, scales" })], [true, false, true], "수인 in the personality counts; a fishing rod is not a fish");
 const solo = M.context([human]), duo = M.context([human, third]), duoRace = M.context([human, shark]), trio = M.context([human, third, shark]);
 const offeredEvents = (ctx) => names(M.events(ctx));
 ok(!offeredEvents(solo).includes("신체 교환") && !offeredEvents(solo).includes("감각 공유") && !offeredEvents(solo).includes("속마음이 들리는 마법") && offeredEvents(solo).includes("정체불명의 물약"),

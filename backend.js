@@ -702,10 +702,14 @@ ${story}
         // what the story writer is told about this character's nature and way of talking (never sent with pictures)
         const personality = cleanText(c.personality, 1000),
           relation = cleanText(c.relation, 500), // ties to the others, as the user wrote them; the writers invent none
-          reference = castReference(c.reference);
+          reference = castReference(c.reference),
+          // 외모 네거티브: what must never be drawn on this character. Sent only with pictures, as the
+          // character's own negative caption; the story and planning AIs never see it.
+          negative = cleanText(c.negative, 1000);
         if (personality) entry.personality = personality;
         if (relation) entry.relation = relation;
         if (reference) entry.reference = reference;
+        if (negative) entry.negative = negative;
       }
       out.push(entry);
       if (out.length >= MAX_CAST) break;
@@ -922,7 +926,7 @@ ${story}
     for (const c of pending) {
       const byId = mine.find((m) => !claimed.has(m.id) && m.id === c.id),
         // Same number, another name: the same entry, unless both carry real names in the same script with
-        // different looks (then the answer has reused the number for somebody else). "피즈" and "Fizz" are
+        // different looks (then the answer has reused the number for somebody else). "누리" and "Nuri" are
         // one name written two ways; "하람" and "상어" are two characters.
         sameEntry =
           byId &&
@@ -953,7 +957,7 @@ ${story}
       const taken = mine.some((m) => m.id === c.id),
         id = taken ? Math.max(0, ...mine.map((m) => m.id)) + 1 : c.id,
         owner = taken ? mine.find((m) => m.id === c.id) : null;
-      const { personality, relation, reference, ...plain } = c; // a newcomer from the AI brings no picture, personality or ties
+      const { personality, relation, reference, negative, ...plain } = c; // a newcomer from the AI brings no picture, personality, ties or look negative
       mine.push({ ...plain, id });
       map.set(c.id, id);
       claimed.add(id);
@@ -1073,7 +1077,7 @@ ${story}
     const notes = [...castNotes, ...resolveStates(pages, cast)];
     if (strangers) warnings.push(`목록에 없는 번호의 등장인물이 ${strangers}번 나와서 그 컷에서는 뺐어.`);
     // A character the user had set up never appears, while a new one was registered: possibly the same one
-    // under another name (피즈 / Fizz). That cannot be told apart safely, so it is only pointed out.
+    // under another name (누리 / Nuri). That cannot be told apart safely, so it is only pointed out.
     if (matched?.added.length) {
       const seen = new Set(pages.flatMap((pg) => pg.panels.flatMap((p) => p.actors.map((a) => a.id)))),
         idle = normalizeCast(expected.cast).filter((c) => c.kind === "character" && c.look && !seen.has(c.id)),
@@ -1890,7 +1894,7 @@ ${panels
     ["장소", [/\bindoors?\b/, /\boutdoors?\b/]],
     ["신발", [/\bbarefoot\b/, /\b(shoes?|boots?|sandals?|sneakers?)\b/]],
   ];
-  /* The same body part described two ways: "blue skin" in the fixed look and "red skin" as a state.
+  /* The same body part described two ways: "green skin" in the fixed look and "red skin" as a state.
      A tag is read as modifiers + the thing they describe; colours, lengths and sizes can contradict. */
   const ATTRIBUTE_WORDS = {
     색: /^(red|blue|green|yellow|orange|purple|pink|black|white|grey|gray|brown|blonde|silver|gold|golden|teal|cyan|aqua|violet|crimson|tan|pale|dark|light|turquoise|magenta|beige|navy)$/,
@@ -2035,22 +2039,36 @@ ${panels
       const lasting = tagKeys(member.look).filter((key) => PASSING_WORDS.test(key));
       if (lasting.length) warnings.push(`‘${owner}’의 고정 외형에 한때만 맞는 태그가 있어: ${lasting.join(", ")}. 모든 컷에 들어가니까 상태나 컷 동작으로 옮겨 줘.`);
       if (member.kind === "prop" || characters.length >= MAX_ACTORS) {
+        if (member.kind !== "prop" && cleanText(member.negative, 1000))
+          dropped.push({ tag: cleanText(member.negative, 1000), source: "외모 네거티브", owner, reason: "일곱 번째부터는 장면 프롬프트로 가서 이 인물만의 네거티브를 따로 보낼 수 없어" });
         for (const t of parts) {
           const twin = sceneParts.find((v) => v.key === t.key);
           if (twin) dropped.push({ tag: t.tag, source: t.source, owner, reason: `같은 태그가 이미 있어 (${twin.source})` });
           else sceneParts.push({ ...t, source: `${member.kind === "prop" ? "소품" : "일곱 번째부터는 장면 프롬프트로"} · ${owner} · ${t.source}` });
         }
-      } else
+      } else {
+        // This character's own "do not draw" prompt: the look negative from the cast list, then what was taken
+        // off in this panel. A tag this panel's own prompt asks for is not also forbidden: it is left out here.
+        const drawn = new Set(parts.map((t) => t.key)),
+          negativeParts = [];
+        for (const [tags, source] of [[splitTags(member.negative), "외모 네거티브"], [gone, "이 컷에서 벗은 것"]])
+          for (const tag of tags) {
+            const key = tagKey(tag);
+            if (!key || negativeParts.some((t) => t.key === key)) continue;
+            if (drawn.has(key)) dropped.push({ tag, source, owner, reason: "이 컷 프롬프트가 같은 태그를 그리라고 해서 이 인물의 네거티브에서 뺐어" });
+            else negativeParts.push({ tag, key, source });
+          }
         characters.push({
           id: member.id,
           name: owner,
           parts,
           caption: parts.map((t) => t.tag).join(", "),
-          // Things taken off go to this character's own "do not draw" prompt.
-          negative: [...new Set(gone)].join(", "),
+          negative: negativeParts.map((t) => t.tag).join(", "),
+          negativeParts: negativeParts.map(({ tag, source }) => ({ tag, source })),
           side: a.side,
           center: { x: 0.5, y: 0.5 },
         });
+      }
     }
     // Tags that contradict each other inside one prompt.
     const check = (owner, parts) => {
