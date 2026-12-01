@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko" data-version="6.11.0" data-updated="2026-12-01T12:55:53+09:00">
+<html lang="ko" data-version="6.12.0" data-updated="2026-12-01T14:41:18+09:00">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -7,17 +7,18 @@
 <meta name="robots" content="noindex">
 <title>Manga Tag Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23bba4ff%22/%3E%3Cpath d=%22M8 7h7v18H8zM17 7h7v8h-7zM17 17h7v8h-7z%22 fill=%22%2322202b%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=6.11.0">
-<script defer src="vendor/fflate.js?v=6.11.0"></script>
-<script defer src="layout.js?v=6.11.0"></script>
-<script defer src="bubbles.js?v=6.11.0"></script>
-<script defer src="backend.js?v=6.11.0"></script>
-<script defer src="project.js?v=6.11.0"></script>
-<script defer src="app.js?v=6.11.0"></script>
+<link rel="stylesheet" href="styles.css?v=6.12.0">
+<script defer src="vendor/fflate.js?v=6.12.0"></script>
+<script defer src="layout.js?v=6.12.0"></script>
+<script defer src="bubbles.js?v=6.12.0"></script>
+<script defer src="topics.js?v=6.12.0"></script>
+<script defer src="backend.js?v=6.12.0"></script>
+<script defer src="project.js?v=6.12.0"></script>
+<script defer src="app.js?v=6.12.0"></script>
 </head>
 <body data-pane="story">
 <header class="topbar">
-  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.11.0</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
+  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.12.0</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
   <div class="top-actions"><span id="save-state" class="save-state" role="status">준비 중</span><button id="undo" class="icon-btn" title="실행 취소 · Ctrl+Z" aria-label="실행 취소">↶</button><button id="redo" class="icon-btn" title="다시 실행 · Ctrl+Shift+Z" aria-label="다시 실행">↷</button><span class="divider"></span><button id="import-btn" class="btn subtle" aria-haspopup="menu">파일</button><button id="export-btn" class="btn" aria-haspopup="menu" title="페이지를 PNG 그림으로 저장">저장</button><button id="api-settings" class="btn purple">⚙<span class="wide-only"> API 연결</span></button></div>
 </header>
 <div class="workspace">
@@ -42,7 +43,27 @@
   <details class="compact-detail" id="writer"><summary>✦ 소설 쓰기 · NovelAI</summary>
     <div class="story-writer">
       <p class="hint">아이디어 → 플롯 → 수정 → 소설 → 만화 순서야. NovelAI 구독에 들어 있는 텍스트 생성을 써서 Anlas가 들지 않아. ‘⚙ API 연결’의 NovelAI 토큰을 그대로 써.</p>
-      <label class="field-label">1. 아이디어<textarea id="story-idea" class="field" rows="3" placeholder="예: 바닷가 마을 꼬마가 거대한 문어를 낚다가 친구가 되는 이야기. 코믹하게."></textarea></label>
+      <span class="field-label tight">1. 아이디어</span>
+      <details id="idea-helper" class="idea-helper"><summary><span>🎲 소재 도우미</span><span id="helper-count" class="muted"></span></summary>
+        <p class="hint">생각해 둔 게 없을 때 써. 소재를 뽑거나 고르고 ‘이 소재로 쓰기’를 누르면, 등장인물에 맞는 아이디어 한두 문장을 아래 칸에 써 줘. 뽑는 데는 AI를 쓰지 않아.</p>
+        <div id="helper-cast" class="helper-cast" role="group" aria-label="이번 이야기에 나오는 등장인물"></div>
+        <p id="helper-note" class="tiny muted"></p>
+        <div class="helper-tabs" role="tablist"><button type="button" id="helper-tab-mix" role="tab">랜덤 뽑기</button><button type="button" id="helper-tab-theme" role="tab">주제 고르기</button></div>
+        <div id="helper-mix">
+          <div class="helper-cards">
+            <div class="helper-card"><label class="mini-label">장소<select id="helper-place" class="field"></select></label><div class="row"><button type="button" id="helper-place-lock" class="btn small subtle" aria-pressed="false">🔓 잠금</button><button type="button" id="helper-place-roll" class="btn small subtle">↻ 다시</button></div></div>
+            <div class="helper-card"><label class="mini-label">사건<select id="helper-event" class="field"></select></label><div class="row"><button type="button" id="helper-event-lock" class="btn small subtle" aria-pressed="false">🔓 잠금</button><button type="button" id="helper-event-roll" class="btn small subtle">↻ 다시</button></div></div>
+          </div>
+          <button type="button" id="helper-roll" class="btn subtle full">🎲 전체 다시 뽑기</button>
+        </div>
+        <div id="helper-theme" hidden>
+          <label class="mini-label">주제<select id="helper-theme-pick" class="field"></select></label>
+          <button type="button" id="helper-theme-roll" class="btn subtle full">🎲 아무거나 골라 줘</button>
+        </div>
+        <button type="button" id="helper-use" class="btn primary full">✦ 이 소재로 쓰기</button>
+      </details>
+      <textarea id="story-idea" class="field" rows="3" aria-label="아이디어" placeholder="예: 바닷가 마을 꼬마가 거대한 문어를 낚다가 친구가 되는 이야기. 코믹하게."></textarea>
+      <div class="idea-tools"><button type="button" id="idea-back" class="btn small subtle" hidden>↶ 이전 아이디어</button><button type="button" id="idea-again" class="btn small subtle" hidden>↻ 아이디어만 다시</button></div>
       <label class="check writer-cast"><input type="checkbox" id="writer-use-cast"> 등장인물 목록의 인물로 쓰기 <span id="writer-cast-names" class="muted"></span></label>
       <p class="hint">켜면 아래 ‘등장인물’에 적은 이름·생김새·성격을 같이 보내. 그러면 아이디어 칸엔 줄거리만 적으면 돼. 끄면 아이디어에 나온 인물로 써.</p>
       <button id="gen-plot" class="btn subtle full" type="button">플롯 만들기</button>

@@ -701,8 +701,10 @@ ${story}
       if (kind === "character") {
         // what the story writer is told about this character's nature and way of talking (never sent with pictures)
         const personality = cleanText(c.personality, 1000),
+          relation = cleanText(c.relation, 500), // ties to the others, as the user wrote them; the writers invent none
           reference = castReference(c.reference);
         if (personality) entry.personality = personality;
+        if (relation) entry.relation = relation;
         if (reference) entry.reference = reference;
       }
       out.push(entry);
@@ -951,7 +953,7 @@ ${story}
       const taken = mine.some((m) => m.id === c.id),
         id = taken ? Math.max(0, ...mine.map((m) => m.id)) + 1 : c.id,
         owner = taken ? mine.find((m) => m.id === c.id) : null;
-      const { personality, reference, ...plain } = c; // a newcomer from the AI brings no picture or personality
+      const { personality, relation, reference, ...plain } = c; // a newcomer from the AI brings no picture, personality or ties
       mine.push({ ...plain, id });
       map.set(c.id, id);
       claimed.add(id);
@@ -2584,10 +2586,68 @@ ${panels
     if (!list.length) return "";
     const one = (c) => {
       const look = [c.look, c.outfit].map((t) => String(t || "").trim()).filter(Boolean).join(", "),
-        nature = String(c.personality || "").replace(/\s*\n\s*/g, " ").trim();
-      return `- ${c.name}${c.kind === "prop" ? " (소품)" : ""}${look ? `: ${look}` : ""}${nature ? `\n  성격·말투: ${nature}` : ""}`;
+        nature = String(c.personality || "").replace(/\s*\n\s*/g, " ").trim(),
+        ties = String(c.relation || "").replace(/\s*\n\s*/g, " ").trim();
+      return `- ${c.name}${c.kind === "prop" ? " (소품)" : ""}${look ? `: ${look}` : ""}${nature ? `\n  성격·말투: ${nature}` : ""}${ties ? `\n  관계: ${ties}` : ""}`;
     };
-    return `이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서, 성격과 말투는 그대로 살려서):\n${list.map(one).join("\n")}\n`;
+    // Ties are only mentioned when somebody has one written down: the line would otherwise invite inventing them.
+    const tied = list.some((c) => c.relation);
+    return `이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서, 성격과 말투는 그대로 살려서${tied ? ", 관계는 적힌 그대로" : ""}):\n${list.map(one).join("\n")}\n`;
+  }
+  /* The idea helper: one or two sentences to start a story from, for the characters as they are. The subject
+     is a place and an event, or a ready-made theme (topics.js); the characters are never bent to fit it. */
+  const IDEA_WRITER = `너는 일반 독자용 만화의 이야기 아이디어를 내는 작가야. 한국어로 써.
+인사말, 설명, 제목, 번호, 따옴표 없이 아이디어 문장만 써.`;
+  function ideaPrompt({ cast, place, event, theme, avoid }) {
+    const people = normalizeCast(cast).filter((c) => c.kind === "character" && c.name),
+      subject = cleanText(theme, 60) ? `주제: ${cleanText(theme, 60)}` : `장소: ${cleanText(place, 60)}\n사건: ${cleanText(event, 60)}`,
+      other = cleanText(avoid, 1000);
+    return [
+      "아래 소재로, 만화의 출발점이 될 이야기 아이디어를 한두 문장으로 써 줘.",
+      subject,
+      "",
+      people.length ? castLine(people).trimEnd() : "등장인물은 아직 정해지지 않았어. 이름을 지어내지 말고 ‘주인공’이라고만 써.",
+      "",
+      "규칙:",
+      ...(people.length
+        ? [
+            "- 소재를 등장인물에 맞춰. 소재에 맞추려고 등장인물의 성격, 말투, 종족, 몸의 특징을 바꾸지 마.",
+            `- 위 등장인물 ${people.length}명을 모두, 적힌 이름 그대로 등장시켜. 빠뜨리지 말고, 주요 인물을 새로 만들지도 마.`,
+          ]
+        : []),
+      ...(people.length > 1 ? ["- 관계가 적혀 있지 않은 인물끼리는 관계를 정하지 마 (친구, 연인, 가족, 앙숙 같은 말을 쓰지 마). 적혀 있는 관계는 그대로 지켜."] : []),
+      cleanText(theme, 60)
+        ? "- 주제가 뜻하는 장소와 사건을 구체적으로 정해. 왜 거기에 있는지, 무엇을 계기로 일이 벌어지는지 넣어."
+        : "- 그 장소에 있게 된 자연스러운 이유와 사건이 일어나는 계기를 넣어. 장소와 사건이 잘 안 어울리면 인물을 바꾸지 말고 계기를 자연스럽게 지어내.",
+      ...(people.length ? ["- 각자의 성격에서 나올 법한 행동과 반응으로 써."] : []),
+      "- 결말은 쓰지 마. 전개를 길게 늘어놓지 마. 한두 문장, 150자 안팎.",
+      ...(other ? ["- 아래 아이디어와는 다른 방향으로 써:", other] : []),
+    ].join("\n");
+  }
+  /* What the model wrote, as one paragraph without labels, list marks or wrapping quotes. */
+  function ideaText(raw) {
+    return String(raw ?? "")
+      .replace(/\s*\n+\s*/g, " ")
+      .replace(/^\s*(?:아이디어|이야기 아이디어)\s*[:：]\s*/, "")
+      .replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "")
+      .trim()
+      .replace(/^["“”'‘’「『](.*)["“”'‘’」』]$/s, "$1")
+      .trim()
+      .slice(0, 600);
+  }
+  async function writeIdea(subject = {}) {
+    if (!cleanText(subject.theme, 60) && !(cleanText(subject.place, 60) && cleanText(subject.event, 60)))
+      throw new ApiError("소재를 먼저 골라 줘.", { provider: "" });
+    const r = await novelaiChat(
+      [
+        { role: "system", content: IDEA_WRITER },
+        { role: "user", content: ideaPrompt(subject) },
+      ],
+      { maxTokens: 400, temperature: 0.95 },
+    );
+    const text = ideaText(r.text);
+    if (!text) throw new ApiError("NovelAI가 빈 아이디어를 보냈어. 다시 눌러 줘.", { provider: "NovelAI", kind: "empty", retryable: true });
+    return { ...r, text };
   }
   /* One block per scene of a plot written in PLOT_FORMAT; a plot in another shape is one block.
      Scene heads may come with markdown (**1. …**, ### 1. …) or as "장면 1:"; a time like 12:30 is not a head. */
@@ -2658,6 +2718,9 @@ ${panels
     keys,
     storyboardPrompt,
     chatPlanPrompt,
+    writeIdea,
+    ideaPrompt,
+    ideaText,
     storyBlocks,
     outlinePrompt,
     pagePrompt,

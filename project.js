@@ -257,6 +257,8 @@
     // The story writer: the idea, every version of the plot (with the notes that made it), and the novel.
     const w = obj.writer && typeof obj.writer === "object" ? obj.writer : {};
     const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
+    const h = w.helper && typeof w.helper === "object" ? w.helper : {},
+      from = w.ideaFrom && typeof w.ideaFrom === "object" ? w.ideaFrom : null;
     const plots = (Array.isArray(w.plots) ? w.plots : [])
       .filter((v) => v && typeof v === "object" && typeof v.text === "string" && v.text.trim())
       .slice(-20)
@@ -269,6 +271,20 @@
       novel: text(w.novel, 60000),
       model: text(w.model, 80),
       useCast: w.useCast === true, // write with the project's cast list (off: the idea decides who is in it)
+      // The idea helper: what is drawn or chosen (names from topics.js), which characters sit this story out,
+      // the idea that was replaced last (to get it back), and the subject the current idea was written from.
+      helper: {
+        open: h.open === true,
+        tab: h.tab === "theme" ? "theme" : "mix",
+        place: text(h.place, 60),
+        event: text(h.event, 60),
+        lockPlace: h.lockPlace === true,
+        lockEvent: h.lockEvent === true,
+        theme: text(h.theme, 60),
+        skip: [...new Set((Array.isArray(h.skip) ? h.skip : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 64),
+      },
+      ideaPrev: text(w.ideaPrev, 5000),
+      ideaFrom: from && text(from.theme, 60) ? { theme: text(from.theme, 60) } : from && text(from.place, 60) && text(from.event, 60) ? { place: text(from.place, 60), event: text(from.event, 60) } : null,
     };
     return {
       schemaVersion: 5,

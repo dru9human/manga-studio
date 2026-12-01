@@ -281,6 +281,14 @@ class Mocks:
         part = re.search(r"이번에 쓸 부분 \((\d+)/(\d+)\)", prompt)
         if part:
             text = f"<think></think>장면 {part.group(1)} 본문. 부두의 아침, 노란 비옷을 입은 피즈가 말했다. \"오늘은 큰 거 잡는다!\""
+        elif "이야기 아이디어를 한두 문장으로" in prompt:
+            # the idea helper: an idea naming the characters and the subject it was given
+            self.ideas = getattr(self, "ideas", 0) + 1
+            listed = prompt.split("이 등장인물로 써", 1)[1].split("규칙:", 1)[0] if "이 등장인물로 써" in prompt else ""
+            who = "와 ".join(re.findall(r"^- ([^:\n]+)", listed, re.M)) or "주인공"
+            theme, place, event = (re.search(rf"^{k}: (.+)$", prompt, re.M) for k in ("주제", "장소", "사건"))
+            what = f"‘{theme.group(1)}’ 이야기를" if theme else f"{place.group(1)}에서 {event.group(1)}을(를)"
+            text = f'<think></think>아이디어: "{who}가 {what} 겪는다.\n({self.ideas}번째)"'
         elif "수정사항:" in prompt:
             text = self.PLOT.replace("문어가 미끼를 문다.", "문어가 먼저 미끼로 장난친다.")
         else:
@@ -1528,7 +1536,7 @@ def run_phone(browser, url, mocks, project_file):
     page.wait_for_function("document.querySelector('#version-status').textContent === '최신 버전이야.'", timeout=10000)
     built = page.evaluate("document.documentElement.dataset.version")
     keys = page.evaluate("[...document.querySelectorAll('script[src*=\"?v=\"], link[href*=\"?v=\"]')].map(e => e.getAttribute('src') || e.getAttribute('href'))")
-    ok(len(keys) == 7 and all(k.endswith(f"?v={built}") for k in keys) and page.text_content(".brand .version") == f"V{built}",
+    ok(len(keys) == 8 and all(k.endswith(f"?v={built}") for k in keys) and page.text_content(".brand .version") == f"V{built}",
        f"every cache key and the header label carry V{built}: {keys}")
     box = page.locator(".version-box").bounding_box()
     ok(page.inner_text("#version-now") == f"V{built}" and re.fullmatch(r"\d{4}년 \d{1,2}월 \d{1,2}일 오[전후] \d{1,2}:\d{2} 업데이트", page.inner_text("#version-date"))
@@ -1800,6 +1808,174 @@ def run_save_desktop(browser, url, mocks):
     context.close()
 
 
+def run_helper(browser, url, mocks):
+    """V6.12 the idea helper: material is drawn and chosen without any request; '이 소재로 쓰기' has NovelAI write
+    an idea for the registered characters into the idea box, which then feeds the plot as before."""
+    context = browser.new_context(viewport={"width": 1280, "height": 900})
+    mocks.attach(context)
+    page = context.new_page()
+    errors, dialogs = [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("dialog", lambda d: (dialogs.append(d.message), d.accept()))
+    page.goto(url)
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    mocks.writer.clear(); mocks.writer_script.clear()
+    page.click("#writer > summary")
+    ok(not page.locator("#helper-roll").is_visible() and page.inner_text("#helper-count") == "등장인물 2명", "the helper is one folded line in step 1, and has counted the characters")
+    page.click("#idea-helper > summary")
+    val = lambda sel: page.input_value(sel)
+    opts = lambda sel: page.eval_on_selector_all(f"{sel} option", "els => els.map(e => e.value).filter(Boolean)")
+    groups = lambda sel: page.eval_on_selector_all(f"{sel} optgroup", "els => els.map(e => e.label)")
+    fits = lambda: page.evaluate("([p, e]) => MangaTopics.fits(p, e)", [val("#helper-place"), val("#helper-event")])
+    pressed = lambda sel: page.get_attribute(sel, "aria-pressed") == "true"
+    ok(page.locator("#helper-cast .helper-chip").all_inner_texts() == ["✓ 민우", "✓ 하람"] and val("#helper-place") and val("#helper-event") and fits(), f"both characters are in, and a place and an event are drawn: {val('#helper-place')} + {val('#helper-event')}")
+    ok("신체 교환" in opts("#helper-event") and "종족 본능 발현" not in opts("#helper-event") and groups("#helper-place") == ["일상", "자연", "판타지", "SF·미스터리"], "two human characters: partner events are offered, species events are not")
+    # drawing: nothing repeats, pairs always go together, and no request is made
+    seen = []
+    for _ in range(8):
+        before = (val("#helper-place"), val("#helper-event"))
+        page.click("#helper-roll")
+        now = (val("#helper-place"), val("#helper-event"))
+        seen.append(now[0] != before[0] and now[1] != before[1] and fits())
+    ok(all(seen), "‘전체 다시 뽑기’ changes both, to a pair that goes together, every time")
+    page.select_option("#helper-place", "폐쇄된 연구소")
+    page.click("#helper-place-lock")
+    events = set()
+    for _ in range(6):
+        page.click("#helper-roll")
+        events.add(val("#helper-event"))
+    ok(pressed("#helper-place-lock") and val("#helper-place") == "폐쇄된 연구소" and len(events) >= 5 and page.is_disabled("#helper-place-roll") and "무인도 표류" not in opts("#helper-event"),
+       f"with the place locked only the event is drawn, and the event list holds only what can happen there ({len(events)} different)")
+    page.click("#helper-place-lock")
+    page.select_option("#helper-event", "갑작스러운 정전")
+    page.click("#helper-event-lock")
+    places = set()
+    for _ in range(6):
+        page.click("#helper-roll")
+        places.add(val("#helper-place"))
+    ok(val("#helper-event") == "갑작스러운 정전" and len(places) >= 5 and "사막" not in opts("#helper-place") and fits(), "with the event locked only the place is drawn, among places it can happen in")
+    page.click("#helper-place-lock")
+    ok(page.is_disabled("#helper-roll"), "both locked: there is nothing to draw")
+    page.click("#helper-place-lock"); page.click("#helper-event-lock")
+    page.click("#helper-event-roll")
+    place_kept = val("#helper-place")
+    page.click("#helper-event-roll")
+    ok(val("#helper-place") == place_kept, "‘사건 다시’ leaves the place alone")
+    # chosen by hand; a pair that cannot be is repaired on the other side
+    page.select_option("#helper-place", "침실")
+    page.select_option("#helper-event", "무인도 표류")
+    ok(val("#helper-event") == "무인도 표류" and val("#helper-place") != "침실" and fits(), f"choosing castaways moves the place off the bedroom: {val('#helper-place')}")
+    page.select_option("#helper-place", "폐쇄된 연구소")
+    page.select_option("#helper-event", "신체 교환")
+    # the cast decides what is offered
+    page.click("#helper-cast .helper-chip >> nth=1")
+    ok(page.inner_text("#helper-count") == "등장인물 1명" and page.locator("#helper-cast .helper-chip").all_inner_texts() == ["✓ 민우", "하람 (뺌)"] and val("#helper-event") != "신체 교환" and "신체 교환" not in opts("#helper-event") and val("#helper-place") == "폐쇄된 연구소",
+       f"taking a character out leaves one: the partner event is drawn again and no longer offered ({val('#helper-event')})")
+    page.click("#helper-tab-theme")
+    ok(groups("#helper-theme-pick") == ["혼자일 때", "누구나"] and page.locator("#helper-mix").is_hidden() and "민우" in page.inner_text("#writer-cast-names") and "하람" not in page.inner_text("#writer-cast-names"),
+       f"themes for one character are shown, and the plot writer's cast leaves her out too: {groups('#helper-theme-pick')} {page.inner_text('#writer-cast-names')} {page.locator('#helper-mix').is_hidden()}")
+    page.click("#helper-cast .helper-chip >> nth=1")
+    ok(groups("#helper-theme-pick") == ["둘 이상", "누구나"], "back in: themes for two")
+    page.fill("[data-cast='2'] [data-cast-field='look']", "shark furry, grey skin, white belly")
+    ok("종족 간 차이 발견" in opts("#helper-theme-pick"), "a character who is not human brings the species themes")
+    page.click("#helper-tab-mix")
+    ok("종족 본능 발현" in opts("#helper-event"), "and the species events")
+    page.fill("[data-cast='1'] [data-cast-field='relation']", "하람과 같은 반")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('관계를 적어서')")
+    ok(not mocks.writer, f"none of this asked an AI ({len(mocks.writer)} requests)")
+    # 이 소재로 쓰기
+    page.select_option("#helper-place", "폐쇄된 연구소")
+    page.select_option("#helper-event", "정체불명의 물약")
+    page.fill("#story-idea", "내가 직접 쓴 아이디어")
+    page.click("#helper-use")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('NovelAI 토큰')")
+    ok(val("#story-idea") == "내가 직접 쓴 아이디어" and not mocks.writer, "without a token nothing is sent and the idea stays")
+    page.click("#api-settings")
+    page.fill("#novelai-key", NOVELAI_TOKEN)
+    page.click("#keys-form button[type=submit]")
+    page.evaluate("window.__busy = []; new MutationObserver(() => __busy.push(document.querySelector('#busy-label').textContent)).observe(document.querySelector('#busy-label'), { childList: true, characterData: true, subtree: true })")
+    page.click("#helper-use")
+    page.wait_for_function("document.querySelector('#story-idea').value.includes('1번째')", timeout=20000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    first = val("#story-idea")
+    ask = mocks.writer[-1]["body"]["messages"][-1]["content"]
+    ok(first == "민우와 하람가 폐쇄된 연구소에서 정체불명의 물약을(를) 겪는다. (1번째)", f"the idea is written into the idea box as one clean paragraph: {first}")
+    ok("장소: 폐쇄된 연구소" in ask and "사건: 정체불명의 물약" in ask and "- 민우: " in ask and "관계: 하람과 같은 반" in ask and "- 하람: shark furry, grey skin, white belly" in ask and "위 등장인물 2명을 모두" in ask and "다른 방향으로" not in ask,
+       "the request carries the place, the event and both characters with their looks and ties")
+    ok(len(mocks.writer) == 1 and any("아이디어를 쓰는 중" in t for t in page.evaluate("__busy")) and page.is_checked("#writer-use-cast") and page.locator("#idea-back").is_visible() and page.locator("#idea-again").is_visible(),
+       "one request, shown as working; the cast is switched on for the plot, and the old idea can be brought back")
+    page.click("#idea-back")
+    ok(val("#story-idea") == "내가 직접 쓴 아이디어", "‘이전 아이디어’ brings back what was typed")
+    page.click("#idea-back")
+    ok(val("#story-idea") == first, "and once more returns to the written one")
+    page.click("#helper-roll")  # other material on the cards does not matter to ‘아이디어만 다시’
+    page.click("#idea-again")
+    page.wait_for_function("document.querySelector('#story-idea').value.includes('2번째')", timeout=20000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    ask = mocks.writer[-1]["body"]["messages"][-1]["content"]
+    ok("장소: 폐쇄된 연구소" in ask and "사건: 정체불명의 물약" in ask and ask.rstrip().removesuffix("/nothink").rstrip().endswith("- 아래 아이디어와는 다른 방향으로 써:\n" + first),
+       "‘아이디어만 다시’ keeps the same place and event and asks for a different idea")
+    second = val("#story-idea")
+    mocks.writer_script.append(500)
+    page.click("#idea-again")
+    page.wait_for_function("document.querySelector('#writer-status').textContent.startsWith('⚠')", timeout=20000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    ok(val("#story-idea") == second and len(mocks.writer) == 3, "a failed request leaves the idea as it was")
+    # a theme works the same way
+    page.click("#helper-tab-theme")
+    page.click("#helper-use")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('주제를 먼저')")
+    picked = set()
+    for _ in range(5):
+        page.click("#helper-theme-roll")
+        picked.add(val("#helper-theme-pick"))
+    ok(len(mocks.writer) == 3 and len(picked) == 5 and picked <= set(opts("#helper-theme-pick")), "a theme has to be chosen first; ‘아무거나’ picks a different one each time, without a request")
+    page.select_option("#helper-theme-pick", "거짓말을 못 하는 마법")
+    page.click("#helper-use")
+    page.wait_for_function("document.querySelector('#story-idea').value.includes('거짓말을 못 하는 마법')", timeout=20000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    ask = mocks.writer[-1]["body"]["messages"][-1]["content"]
+    ok("주제: 거짓말을 못 하는 마법" in ask and "장소:" not in ask and "다른 방향으로" not in ask and "민우와 하람" in val("#story-idea"), "a chosen theme is sent in place of place and event")
+    # ... and the plot is made from the idea as before
+    idea = val("#story-idea")
+    page.click("#gen-plot")
+    page.wait_for_function("document.querySelector('#story-plot').value.includes('1. 출항')", timeout=20000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    ask = mocks.writer[-1]["body"]["messages"][-1]["content"]
+    ok(ask.rstrip().removesuffix("/nothink").rstrip().endswith("아이디어:\n" + idea) and "관계: 하람과 같은 반" in ask and "관계는 적힌 그대로" in ask, "‘플롯 만들기’ uses that idea and the cast with its ties")
+    settle(page)
+    saved = state(page)
+    ok(saved["writer"]["idea"] == idea and saved["writer"]["ideaFrom"] == {"theme": "거짓말을 못 하는 마법"} and saved["writer"]["ideaPrev"] == second and saved["globals"]["cast"][0]["relation"] == "하람과 같은 반"
+       and saved["writer"]["helper"]["tab"] == "theme" and saved["writer"]["helper"]["open"] is True, "the helper's state, the previous idea and the ties are saved with the project")
+    page.click("#undo")
+    page.click("#undo")
+    ok(val("#story-idea") == second, "undo steps back through the plot and the written idea")
+    page.reload()
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    page.click("#writer > summary")
+    ok(page.evaluate("document.querySelector('#idea-helper').open") and val("#helper-theme-pick") == "거짓말을 못 하는 마법" and page.locator("#helper-theme").is_visible(), "after a reload the helper is as it was left")
+    ok(not errors and not dialogs, f"no page errors and no questions asked: {errors[:3]} {dialogs[:3]}")
+    context.close()
+    # a phone: everything within the screen and finger sized
+    phone = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+    mocks.attach(phone)
+    page = phone.new_page()
+    page.goto(url)
+    page.wait_for_selector("#quick-make")
+    page.tap("#writer > summary")
+    page.tap("#idea-helper > summary")
+    page.tap("#helper-roll")
+    small = page.evaluate("""() => [...document.querySelectorAll('#idea-helper button, #idea-helper select')].filter(e => e.offsetParent && e.getBoundingClientRect().height < 36).map(e => e.id || e.textContent)""")
+    wide = page.evaluate("""() => [...document.querySelectorAll('#idea-helper *')].filter(e => e.offsetParent && e.getBoundingClientRect().right > innerWidth + 1).map(e => e.id || e.className)""")
+    ok(not small and not wide and not page.evaluate("document.documentElement.scrollWidth > innerWidth"), f"on a phone every control is finger sized and inside the screen: small {small}, too wide {wide}")
+    page.locator("#idea-helper").scroll_into_view_if_needed()
+    page.screenshot(path=str(SHOTS / "phone_9_idea_helper.png"))
+    page.tap("#helper-tab-theme")
+    page.tap("#helper-theme-roll")
+    ok(page.input_value("#helper-theme-pick") and page.locator("#helper-mix").is_hidden(), "the theme tab works by touch")
+    phone.close()
+
+
 def main():
     if not CHROME:
         print("SKIP: no Chrome/Chromium found")
@@ -1815,6 +1991,7 @@ def main():
         run_steps(browser, url, mocks)
         run_phone_tools(browser, url, mocks)
         run_save_desktop(browser, url, mocks)
+        run_helper(browser, url, mocks)
         browser.close()
     server.shutdown()
     print(f"PASS: {checks} browser checks (desktop + phone, Gemini/Grok/NovelAI mocked). Screenshots in {SHOTS}")

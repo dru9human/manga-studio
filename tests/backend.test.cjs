@@ -610,6 +610,38 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   eq(B.normalizeCast([{ id: 1, name: "피즈", personality: "  장난꾸러기 ", reference: { image: sheet, width: 512, height: 768 } }, { id: 2, name: "등대", kind: "prop", personality: "x", reference: { image: sheet } }, { id: 3, name: "가짜", reference: { image: "javascript:alert(1)" } }, { id: 4, name: "빈칸", personality: "", reference: null }]),
     [{ id: 1, name: "피즈", kind: "character", look: "", outfit: "", personality: "장난꾸러기", reference: { image: sheet, width: 512, height: 768 } }, { id: 2, name: "등대", kind: "prop", look: "", outfit: "" }, { id: 3, name: "가짜", kind: "character", look: "", outfit: "" }, { id: 4, name: "빈칸", kind: "character", look: "", outfit: "" }],
     "characters keep a personality and a picture sheet; props have neither; anything that is not a picture is dropped");
+  // V6.12: ties between characters, as the user wrote them, and the idea helper's request
+  eq(B.normalizeCast([{ id: 1, name: "피즈", relation: "  무샤와 같은 마을 " }, { id: 2, name: "등대", kind: "prop", relation: "x" }, { id: 3, name: "무샤", relation: "" }]).map((c) => c.relation),
+    ["무샤와 같은 마을", undefined, undefined], "a character keeps the ties written for it; props and empty ones have none");
+  eq(B.reconcileCast([{ id: 1, name: "피즈", kind: "character", look: "blue", outfit: "", relation: "무샤와 같은 마을" }], [{ id: 1, name: "피즈", look: "x" }, { id: 2, name: "새 인물", look: "red", relation: "피즈의 원수", personality: "못됨" }]).cast.map((c) => [c.name, c.relation, c.personality]),
+    [["피즈", "무샤와 같은 마을", undefined], ["새 인물", undefined, undefined]], "the planner cannot give a newcomer ties or a personality; the user's stay");
+  calls.length = 0;
+  script = [chat(plotText)];
+  await B.writePlot({ idea: "둘이 낚시를 간다", cast: [{ id: 1, name: "피즈", look: "blue yordle", relation: "무샤와\n같은 마을에서 자람" }, { id: 2, name: "무샤", look: "shark furry" }] });
+  ok(JSON.parse(calls[0].options.body).messages[1].content.includes("성격과 말투는 그대로 살려서, 관계는 적힌 그대로):\n- 피즈: blue yordle\n  관계: 무샤와 같은 마을에서 자람\n- 무샤: shark furry\n"), "written ties go to the plot writer with the character");
+  const ideaCast = [{ id: 1, name: "피즈", look: "blue yordle, fins", outfit: "red scarf", personality: "장난꾸러기. 반말", relation: "무샤와 같은 마을" }, { id: 2, name: "무샤", look: "shark furry" }, { id: 3, name: "낚싯대", kind: "prop", look: "rod" }];
+  calls.length = 0;
+  script = [chat('<think></think>아이디어: "해저 왕국 축제를 돕던 피즈와 무샤 앞에서\n산호가 마법을 터뜨린다."')];
+  r = await B.writeIdea({ cast: ideaCast, place: "해저 왕국", event: "감정에 반응하는 마법" });
+  eq([r.text, r.model], ["해저 왕국 축제를 돕던 피즈와 무샤 앞에서 산호가 마법을 터뜨린다.", "glm-4-6"], "the idea comes back as one plain paragraph: no label, no quotes, no line breaks");
+  const ideaBody = JSON.parse(calls[0].options.body), ideaAsk = ideaBody.messages[1].content;
+  ok(calls[0].url === "https://text.novelai.net/oa/v1/chat/completions" && ideaBody.max_tokens === 400 && ideaBody.messages[0].content.startsWith("너는 일반 독자용 만화의 이야기 아이디어를 내는 작가야."), "it is one short NovelAI text request, for a general-audience manga");
+  ok(ideaAsk.includes("장소: 해저 왕국\n사건: 감정에 반응하는 마법\n") && ideaAsk.includes("- 피즈: blue yordle, fins, red scarf\n  성격·말투: 장난꾸러기. 반말\n  관계: 무샤와 같은 마을\n- 무샤: shark furry") && !ideaAsk.includes("낚싯대"),
+    "it carries the place, the event and every character with look, personality and ties (props are left out)");
+  ok(["소재를 등장인물에 맞춰. 소재에 맞추려고 등장인물의 성격, 말투, 종족, 몸의 특징을 바꾸지 마.", "위 등장인물 2명을 모두, 적힌 이름 그대로 등장시켜. 빠뜨리지 말고, 주요 인물을 새로 만들지도 마.", "관계가 적혀 있지 않은 인물끼리는 관계를 정하지 마", "자연스러운 이유와 사건이 일어나는 계기", "결말은 쓰지 마.", "한두 문장"].every((s) => ideaAsk.includes(s)) && !ideaAsk.includes("다른 방향으로"),
+    "with the rules: fit the material to the characters, everyone named and nobody added, no invented ties, a reason and a trigger, no ending, one or two sentences");
+  const themeAsk = B.ideaPrompt({ cast: ideaCast.slice(1, 2), theme: "마법의 거울", avoid: "무샤가 거울을 줍는다." });
+  ok(themeAsk.includes("주제: 마법의 거울\n") && !themeAsk.includes("장소:") && themeAsk.includes("위 등장인물 1명을") && !themeAsk.includes("관계가 적혀 있지 않은") && themeAsk.endsWith("- 아래 아이디어와는 다른 방향으로 써:\n무샤가 거울을 줍는다."),
+    "a theme goes in place of place and event; one character needs no rule about ties; writing again asks for a different direction");
+  const nobody = B.ideaPrompt({ cast: [], place: "숲", event: "저주" });
+  ok(nobody.includes("이름을 지어내지 말고 ‘주인공’이라고만 써.") && !nobody.includes("위 등장인물") && !nobody.includes("이 등장인물로 써"), "with no characters the lead stays unnamed");
+  eq([B.ideaText("1. 피즈가 간다."), B.ideaText("- “피즈가 간다.”"), B.ideaText("이야기 아이디어: 피즈가 간다."), B.ideaText("가".repeat(700)).length], ["피즈가 간다.", "피즈가 간다.", "피즈가 간다.", 600], "list marks, quotes and labels are taken off; an overlong answer is cut");
+  calls.length = 0;
+  let noSubject = await B.writeIdea({ cast: ideaCast, place: "숲" }).catch((x) => x);
+  ok(/소재를 먼저 골라/.test(noSubject.message) && !calls.length, "without a subject nothing is sent");
+  script = [chat('""')];
+  noSubject = await B.writeIdea({ cast: ideaCast, theme: "마법의 거울" }).catch((x) => x);
+  ok(/빈 아이디어/.test(noSubject.message), `an answer with nothing in it is an error, so the old idea stays: ${noSubject.message}`);
   ok(!JSON.stringify(B.castPrompt("피즈", { cast: [{ id: 1, name: "피즈", personality: "장난꾸러기", reference: { image: sheet } }] })).includes("iVBOR") && !B.castPrompt("피즈", { cast: [{ id: 1, name: "피즈", personality: "장난꾸러기", reference: { image: sheet } }] }).includes("장난꾸러기"),
     "the sheet and the personality never go to Gemini or Grok with the cast");
   const kept = B.reconcileCast([{ id: 1, name: "피즈", look: "blue", personality: "장난꾸러기", reference: { image: sheet } }], [{ id: 1, name: "피즈", look: "blue" }, { id: 2, name: "문어", look: "red", personality: "evil", reference: { image: sheet } }]);

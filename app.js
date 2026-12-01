@@ -3,6 +3,7 @@
   const L = window.MangaLayout,
     B = window.MangaBackend,
     T = window.MangaBubbles,
+    M = window.MangaTopics,
     $ = (id) => document.getElementById(id);
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const esc = (s) =>
@@ -796,6 +797,7 @@ ${story}`;
     c.kind === "character" ? `
   <label class="mini-label">기본 차림 · 평소 입는 옷<input data-cast-field="outfit" value="${esc(c.outfit)}" spellcheck="false" placeholder="dark jacket, blue jeans (없으면 비워 둬)"></label>
   <label class="mini-label">성격 · 말투 <span class="muted">소설 쓰기에 써</span><textarea data-cast-field="personality" class="field cast-nature" rows="2" placeholder="예: 착하지만 지독한 장난꾸러기. 반말, 바다 말장난을 좋아함. 화나면 짓궂은 장난으로 갚음">${esc(c.personality || "")}</textarea></label>
+  <label class="mini-label">관계 <span class="muted">적은 것만 써. 비워 두면 AI가 관계를 지어내지 않아</span><textarea data-cast-field="relation" class="field cast-nature" rows="2" placeholder="예: 무샤와 같은 마을에서 자란 사이. 상인에게는 단골손님">${esc(c.relation || "")}</textarea></label>
   <div class="cast-sheet">${c.reference ? `<img data-cast-sheet-img="${c.id}" alt="${esc(c.name)} 레퍼런스 시트">` : ""}<div class="cast-sheet-actions"><button class="btn small subtle" data-cast-sheet-upload type="button">${c.reference ? "레퍼런스 시트 바꾸기" : "＋ 레퍼런스 시트"}</button>${c.reference ? `<button class="btn small subtle" data-cast-sheet-remove type="button">빼기</button>` : ""}</div></div>` : ""
   }${
     cast.length > 1
@@ -1349,6 +1351,8 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       "relayout",
       "relayout-all",
       "generate-all",
+      "helper-use",
+      "idea-again",
       "cut-redraw",
       "cut-open",
       "mode-view",
@@ -1474,10 +1478,63 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       (w.novel ? `소설 ${w.novel.length.toLocaleString()}자${w.model ? ` · ${w.model}` : ""}` : w.model ? `쓰는 모델: ${w.model}` : "") +
         (writerFrom ? ` · 글을 읽은 곳: ${writerFrom}` : "");
     $("writer-status").classList.toggle("warn", !!writerNote);
-    const names = state.globals.cast.filter((c) => c.name).map((c) => c.name);
+    const names = state.globals.cast.filter((c) => c.name && !w.helper.skip.includes(c.id)).map((c) => c.name);
+    renderHelper();
     $("writer-use-cast").checked = w.useCast;
     $("writer-use-cast").disabled = !names.length && !w.useCast;
     $("writer-cast-names").textContent = names.length ? `(${names.join(", ")})` : "(목록이 비어 있어)";
+  }
+  /* The idea helper (소재 도우미): who is in this story, and the material drawn or chosen for them (topics.js).
+     Nothing here asks an AI; only "이 소재로 쓰기" does. */
+  const helperPeople = () => state.globals.cast.filter((c) => c.kind === "character" && !state.writer.helper.skip.includes(c.id));
+  let helperShown = "";
+  function renderHelper() {
+    const w = state.writer,
+      h = w.helper,
+      people = state.globals.cast.filter((c) => c.kind === "character");
+    h.skip = h.skip.filter((id) => people.some((c) => c.id === id));
+    const included = helperPeople(),
+      ctx = M.context(included);
+    // The pick follows the characters: an event they cannot carry any more is drawn again, a theme is cleared.
+    Object.assign(h, M.settle(h, ctx));
+    if (h.theme && !M.themeOffered(h.theme, ctx)) h.theme = "";
+    $("idea-back").hidden = !w.ideaPrev;
+    $("idea-again").hidden = !w.ideaFrom;
+    $("idea-again").title = w.ideaFrom ? `같은 소재(${w.ideaFrom.theme || `${w.ideaFrom.place} + ${w.ideaFrom.event}`})로 아이디어만 다시 써` : "";
+    const key = JSON.stringify([people.map((c) => [c.id, c.name]), h, ctx]);
+    if (key === helperShown) return;
+    helperShown = key;
+    if ($("idea-helper").open !== h.open) $("idea-helper").open = h.open;
+    $("helper-count").textContent = included.length ? `등장인물 ${included.length}명` : "등장인물 없음";
+    $("helper-cast").innerHTML = people
+      .map((c) => {
+        const on = !h.skip.includes(c.id);
+        return `<button type="button" class="helper-chip" data-helper-cast="${c.id}" aria-pressed="${on}">${on ? "✓ " : ""}${esc(c.name)}${on ? "" : " (뺌)"}</button>`;
+      })
+      .join("");
+    $("helper-note").textContent = !people.length
+      ? "등장인물이 없어서 이름 없는 ‘주인공’으로 써. 아래 ‘등장인물’에 넣어 두면 그 인물에 맞춰 써."
+      : !included.length
+        ? "모두 뺐어. 이름 없는 ‘주인공’으로 써."
+        : `이름을 누르면 이번 이야기에서 빼. 지금 ${included.length}명에게 맞는 소재만 나와.`;
+    const mix = h.tab !== "theme";
+    $("helper-tab-mix").setAttribute("aria-selected", mix);
+    $("helper-tab-theme").setAttribute("aria-selected", !mix);
+    $("helper-mix").hidden = !mix;
+    $("helper-theme").hidden = mix;
+    const options = (groups, value, first = "") =>
+      first +
+      groups.map(([group, names]) => `<optgroup label="${esc(group)}">${names.map((n) => `<option${n === value ? " selected" : ""}>${esc(n)}</option>`).join("")}</optgroup>`).join("");
+    // A locked side limits the other side's list to what goes with it.
+    $("helper-place").innerHTML = options(M.grouped(M.places(h.lockEvent ? h.event : "")), h.place);
+    $("helper-event").innerHTML = options(M.grouped(M.events(ctx, h.lockPlace ? h.place : "")), h.event);
+    $("helper-theme-pick").innerHTML = options(M.grouped(M.themes(ctx)), h.theme, `<option value=""${h.theme ? "" : " selected"}>주제를 골라 줘</option>`);
+    for (const [side, locked] of [["place", h.lockPlace], ["event", h.lockEvent]]) {
+      $(`helper-${side}-lock`).setAttribute("aria-pressed", locked);
+      $(`helper-${side}-lock`).textContent = locked ? "🔒 잠김" : "🔓 잠금";
+      $(`helper-${side}-roll`).disabled = locked;
+    }
+    $("helper-roll").disabled = h.lockPlace && h.lockEvent;
   }
   function confirmReplace(message) {
     return confirm(message + "\n현재 작업은 실행 취소로 되돌릴 수 있어.");
@@ -2054,7 +2111,94 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       }
     };
     // The project's cast goes to the writer only when asked; otherwise the idea decides who is in the story.
-    const writerCast = (w) => (w.useCast ? state.globals.cast : []);
+    const writerCast = (w) => (w.useCast ? state.globals.cast.filter((c) => !w.helper.skip.includes(c.id)) : []);
+    // ---- idea helper: draw or choose material, then have an idea written for these characters ----
+    const helper = () => state.writer.helper,
+      helperCtx = () => M.context(helperPeople()),
+      helperChanged = () => (persist(), renderWriter(false));
+    $("idea-helper").addEventListener("toggle", () => {
+      if (helper().open === $("idea-helper").open) return;
+      helper().open = $("idea-helper").open;
+      helperChanged();
+    });
+    $("helper-cast").onclick = (e) => {
+      const id = Number(e.target.closest("[data-helper-cast]")?.dataset.helperCast),
+        h = helper();
+      if (!id || busy) return;
+      h.skip = h.skip.includes(id) ? h.skip.filter((x) => x !== id) : [...h.skip, id];
+      helperChanged();
+    };
+    for (const tab of ["mix", "theme"])
+      $(`helper-tab-${tab}`).onclick = () => {
+        helper().tab = tab;
+        helperChanged();
+      };
+    for (const side of ["place", "event"]) {
+      const lock = side === "place" ? "lockPlace" : "lockEvent";
+      // Chosen by hand: the other side is drawn again only if the two do not go together.
+      $(`helper-${side}`).onchange = (e) => {
+        const h = helper();
+        h[side] = e.target.value;
+        Object.assign(h, M.settle(h, helperCtx(), side));
+        helperChanged();
+      };
+      $(`helper-${side}-lock`).onclick = () => {
+        helper()[lock] = !helper()[lock];
+        helperChanged();
+      };
+      $(`helper-${side}-roll`).onclick = () => {
+        Object.assign(helper(), M.roll(helper(), helperCtx(), side));
+        helperChanged();
+      };
+    }
+    $("helper-roll").onclick = () => {
+      Object.assign(helper(), M.roll(helper(), helperCtx(), "all"));
+      helperChanged();
+    };
+    $("helper-theme-pick").onchange = (e) => {
+      helper().theme = e.target.value;
+      helperChanged();
+    };
+    $("helper-theme-roll").onclick = () => {
+      helper().theme = M.theme(helper().theme, helperCtx());
+      helperChanged();
+    };
+    /* The only place the helper asks the AI. A failed request leaves the idea as it was; a replaced idea is
+       kept for "이전 아이디어". */
+    const askIdea = (subject) =>
+      writerCall("NovelAI가 아이디어를 쓰는 중…", async () => {
+        const w = writer(),
+          people = helperPeople();
+        w.idea = $("story-idea").value.slice(0, 5000);
+        const again = JSON.stringify(w.ideaFrom) === JSON.stringify(subject) && w.idea.trim(),
+          before = historyEntry(),
+          r = await B.writeIdea({ ...subject, cast: people, avoid: again ? w.idea : "" });
+        remember(before);
+        const replaced = w.idea.trim() && w.idea.trim() !== r.text;
+        if (replaced) w.ideaPrev = w.idea;
+        w.idea = r.text;
+        w.ideaFrom = subject;
+        w.model = r.model;
+        // The idea names the cast, so the plot and the novel are written with it.
+        if (people.length) w.useCast = true;
+        persist();
+        toast(`아이디어를 썼어. 고쳐도 돼. 마음에 들면 ‘플롯 만들기’를 눌러 줘.${replaced ? " 전에 있던 아이디어는 ‘↶ 이전 아이디어’로 돌아와." : ""}`);
+      });
+    $("helper-use").onclick = () => {
+      const h = helper();
+      if (h.tab === "theme" && !h.theme) return toast("주제를 먼저 골라 줘.", true);
+      askIdea(h.tab === "theme" ? { theme: h.theme } : { place: h.place, event: h.event });
+    };
+    $("idea-again").onclick = () => writer().ideaFrom && askIdea(writer().ideaFrom);
+    $("idea-back").onclick = () => {
+      const w = writer();
+      if (busy || !w.ideaPrev) return;
+      remember();
+      [w.idea, w.ideaPrev] = [w.ideaPrev, $("story-idea").value.slice(0, 5000)];
+      persist();
+      renderWriter();
+      toast("이전 아이디어로 돌아갔어. 한 번 더 누르면 방금 것으로 바뀌어.");
+    };
     $("writer-use-cast").onchange = (e) => {
       writer().useCast = e.target.checked;
       persist();
@@ -2230,18 +2374,20 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       const c = castOf(e.target),
         field = e.target.dataset.castField;
       if (!c || !field) return;
-      c[field] = field === "kind" ? (e.target.value === "prop" ? "prop" : "character") : e.target.value.slice(0, field === "name" ? 40 : field === "outfit" || field === "personality" ? 1000 : 2000);
+      c[field] = field === "kind" ? (e.target.value === "prop" ? "prop" : "character") : e.target.value.slice(0, field === "name" ? 40 : field === "relation" ? 500 : field === "outfit" || field === "personality" ? 1000 : 2000);
       if (field === "kind" && c.kind === "prop") {
         delete c.personality;
+        delete c.relation;
         delete c.reference;
       }
       if (field === "kind") renderCast(); // a prop has no outfit, personality or sheet
       // Writing a personality means the story writer should use the cast list: switch it on once, and say so.
-      if (field === "personality" && c.personality.trim() && !writer().useCast) {
+      if ((field === "personality" || field === "relation") && c[field].trim() && !writer().useCast) {
         writer().useCast = true;
-        renderWriter(false);
-        toast("성격을 적어서 소설 쓰기가 등장인물 목록을 쓰게 켰어. 아이디어 칸엔 줄거리만 적으면 돼.");
+        toast(`${field === "relation" ? "관계를" : "성격을"} 적어서 소설 쓰기가 등장인물 목록을 쓰게 켰어. 아이디어 칸엔 줄거리만 적으면 돼.`);
       }
+      // the idea helper counts the characters and reads their looks
+      if (field !== "outfit") renderWriter(false);
       if (field === "name" || field === "kind") renderActors();
       changed();
     });

@@ -1761,3 +1761,114 @@ body.text-editing .toast {
   bottom: calc(80px + env(safe-area-inset-bottom));
   z-index: 65;
 }
+/* V6.12 idea helper (소재 도우미) inside the story writer */
+.idea-helper {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 2px 10px;
+  margin: 6px 0 8px;
+  background: var(--surface);
+}
+.idea-helper[open] {
+  padding-bottom: 10px;
+}
+.idea-helper > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  font-weight: 700;
+}
+.idea-helper > summary .muted {
+  margin-left: auto;
+  font-weight: 400;
+}
+.helper-cast {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+.helper-chip {
+  min-height: 38px;
+  padding: 6px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: #bba4ff22;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.helper-chip[aria-pressed="false"] {
+  border: 1px dashed var(--line);
+  background: none;
+  color: var(--muted);
+}
+.helper-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 10px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.helper-tabs button {
+  min-height: 40px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.helper-tabs button[aria-selected="true"] {
+  background: var(--surface2);
+  color: var(--text);
+  font-weight: 700;
+}
+.helper-cards {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+/* one row per side: the name gets the width, lock and redraw sit beside it */
+.helper-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px;
+}
+.helper-card .mini-label {
+  margin: 0;
+  min-width: 0;
+}
+.helper-card select {
+  width: 100%;
+  font-weight: 700;
+}
+.helper-card .row {
+  gap: 6px;
+  margin: 0;
+}
+.helper-card .row .btn {
+  min-height: 40px;
+  white-space: nowrap;
+}
+.helper-card .btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+#helper-use {
+  margin-top: 8px;
+}
+.idea-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0;
+}
+.idea-tools:not(:has(button:not([hidden]))) {
+  display: none;
+}
