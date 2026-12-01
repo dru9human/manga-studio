@@ -1676,3 +1676,6 @@ body.text-editing .toast {
 .version-box .btn {
   margin-top: 8px;
 }
+#busy-time {
+  white-space: nowrap;
+}

@@ -78,8 +78,45 @@ def legacy_plan(pages=2, cuts=5):
         "camera": "wide shot", "setting": "beach, ocean", "importance": 2, "beat": "dialogue", "aspect": "square"} for c in range(cuts)]} for p in range(pages)]}
 
 
+def outline_of(plan):
+    """Step 1 of a two-step plan: the storyboard part of a full plan, each panel showing one story block."""
+    n = 0
+    pages = []
+    for page in plan["pages"]:
+        panels = []
+        for q in page["panels"]:
+            n += 1
+            panels.append({"summary": q["summary"], "scene": q["scene"], "actors": [{"id": a["id"], "states": a["states"], "side": a["side"]} for a in q["actors"]], "from": n, "to": n})
+        pages.append({"panels": panels})
+    return {"cast": plan["cast"], "scenes": plan["scenes"], "pages": pages}
+
+
+def page_of(plan, number):
+    """Step 2: what a page writer adds to the storyboard's panels."""
+    keep = ["lines", "sfx", "interaction", "camera", "composition", "mood", "setting", "common", "importance", "beat", "aspect", "reason", "blocking"]
+    return {"panels": [{"actors": [{"id": a["id"], "tags": a["tags"]} for a in q["actors"]], **{k: q[k] for k in keep}} for q in plan["pages"][number - 1]["panels"]]}
+
+
 class Mocks:
+    def plan_for(self, text):
+        """The planner: one full answer, or (long stories) the storyboard first and then each page."""
+        page = re.search(r"Page (\d+) of (\d+) has (\d+) panel", text)
+        if page:
+            self.step_pages.append(int(page.group(1)))
+            if self.step_fail and self.step_fail[0] == int(page.group(1)):
+                self.step_fail.pop(0)
+                return None
+            return page_of(self.step_plan, int(page.group(1)))
+        if "This is step 1 of 2" in text:
+            asked = re.search(r"Make exactly (\d+) page\(s\), each with (\d+) to (\d+) panels", text)
+            self.step_plan = self.plan_answers.pop(0) if self.plan_answers else fake_plan(int(asked.group(1)), int(asked.group(2)))
+            self.step_outlines.append(text)
+            return outline_of(self.step_plan)
+        return self.plan_answers.pop(0) if self.plan_answers else fake_plan()
+
     def __init__(self):
+        self.step_plan, self.step_pages, self.step_outlines, self.step_fail = None, [], [], []
+        self.grok_deferred, self.grok_jobs, self.grok_polls = False, {}, []
         self.novelai, self.gemini, self.fail_next, self.fonts, self.placements, self.plan_answers = [], [], [], [], [], []
         self.anlas, self.cast_requests, self.grok = 10234, [], []
         self.writer, self.writer_script = [], []  # NovelAI text API: requests seen, and per-request answers to force (None = normal)
@@ -149,7 +186,13 @@ class Mocks:
             self.cast_requests.append(req.post_data)
             text = json.dumps({"cast": [{"id": 1, "name": "x", "kind": "character", "look": "ignored"}, {"id": 9, "name": "상어", "kind": "character", "look": "grey shark, white belly"}, {"id": 10, "name": "낚싯대", "kind": "prop", "look": "wooden fishing rod"}]})
         else:
-            text = json.dumps({"ok": True}) if "Reply with the JSON" in (req.post_data or "") else json.dumps(self.plan_answers.pop(0) if self.plan_answers else fake_plan())
+            if "Reply with the JSON" in (req.post_data or ""):
+                text = json.dumps({"ok": True})
+            else:
+                planned = self.plan_for(json.loads(req.post_data)["contents"][0]["parts"][0]["text"])
+                if planned is None:
+                    return route.fulfill(status=503, content_type="application/json", body=json.dumps({"error": {"message": "overloaded"}}))
+                text = json.dumps(planned)
         body = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": text}]}}]}
         route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
 
@@ -162,6 +205,18 @@ class Mocks:
         body = json.loads(req.post_data) if req.post_data else None
         content = body["messages"][0]["content"] if body else ""
         text = content if isinstance(content, str) else "\n".join(part.get("text", "") for part in content)
+        if "/chat/deferred-completion/" in req.url:
+            # A handed-over request: "not ready" once, then the answer, which is given out a single time.
+            job = req.url.rsplit("/", 1)[1]
+            self.grok_polls.append({"job": job, "auth": req.headers.get("authorization")})
+            waiting = self.grok_jobs.get(job)
+            if waiting is None or req.headers.get("authorization") != "Bearer " + GROK_KEY:
+                return route.fulfill(status=404, headers=cors, content_type="application/json", body=json.dumps({"code": "not-found", "error": "no such request"}))
+            if waiting["polls"] > 0:
+                waiting["polls"] -= 1
+                return route.fulfill(status=202, headers=cors, body="")
+            del self.grok_jobs[job]
+            return route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps(waiting["reply"]))
         self.grok.append({"url": req.url, "method": req.method, "auth": req.headers.get("authorization"), "body": body, "text": text})
         if req.headers.get("authorization") != "Bearer " + GROK_KEY:
             return route.fulfill(status=400, headers=cors, content_type="application/json",
@@ -183,10 +238,16 @@ class Mocks:
         elif "Reply with the JSON" in text:
             answer = {"ok": True}
         else:
-            answer = self.plan_answers.pop(0) if self.plan_answers else fake_plan()
+            answer = self.plan_for(text)
+            if answer is None:
+                return route.fulfill(status=503, headers=cors, content_type="application/json", body=json.dumps({"error": "Service unavailable"}))
         reply = {"id": "test", "object": "chat.completion", "model": body["model"],
                  "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": json.dumps(answer, ensure_ascii=False), "refusal": None}}],
                  "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}
+        if self.grok_deferred and body.get("deferred"):
+            job = f"job-{len(self.grok_polls)}-{len(self.grok_jobs)}-{len(self.grok)}"
+            self.grok_jobs[job] = {"polls": 1, "reply": reply}
+            return route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps({"request_id": job}))
         route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps(reply))
 
     PLOT = ("1. 출항 — 부두, 아침\n등장: 피즈\n내용: 피즈가 낚싯대를 메고 배에 오른다.\n대사: \"오늘은 큰 거 잡는다!\"\n\n"
@@ -1522,6 +1583,66 @@ def run_cut(browser, url, mocks):
     context.close()
 
 
+def run_steps(browser, url, mocks):
+    """A long story is planned in two steps (storyboard, then all pages at once), with Grok working on each request
+    on its own side while the page collects the answers; 'once' brings back the single request."""
+    context = browser.new_context(viewport={"width": 1280, "height": 860})
+    mocks.attach(context)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("dialog", lambda d: d.accept())
+    page.goto(url)
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    page.evaluate("MangaBackend.configure({ pollPause: 60 })")
+    mocks.grok_deferred = True
+    page.click("#api-settings")
+    page.fill("#grok-key", GROK_KEY)
+    page.click("#diagnose")
+    page.wait_for_function("document.querySelector('#diagnose-log').textContent.includes('Grok: 연결됨')", timeout=15000)
+    ok("오래 걸리는 답은 맡겨 두고 받아 와" in page.inner_text("#diagnose-log"), f"the connection check says long answers are collected later: {page.inner_text('#diagnose-log')}")
+    page.click("#keys-form button[type=submit]")
+    page.evaluate("""() => { window.__labels = []; new MutationObserver(() => __labels.push(document.querySelector('#busy-label').textContent))
+        .observe(document.querySelector('#busy-label'), { childList: true, characterData: true, subtree: true }); }""")
+    page.fill("#story", "\n\n".join(f"{n}번째 장면. 민우가 바닷가를 걷다가 무언가를 발견한다." for n in range(1, 13)))
+    page.fill("#page-count", "4")
+    page.fill("#min-cut-count", "2")
+    page.fill("#max-cut-count", "3")
+    mocks.grok.clear(); mocks.grok_polls.clear(); mocks.step_pages.clear(); mocks.step_outlines.clear()
+    mocks.step_fail.append(2)  # page 2 fails once on the way
+    page.click("#ai-plan")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('컷 나누기와 배치가 끝났어')", timeout=60000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    settle(page)
+    st = state(page)
+    labels = page.evaluate("__labels")
+    posts = [g for g in mocks.grok if g["method"] == "POST"]
+    ok(len(mocks.step_outlines) == 1 and sorted(mocks.step_pages) == [1, 2, 2, 3, 4], f"one storyboard request, one per page, and the page that failed once more: {mocks.step_pages}")
+    ok("[1] 1번째 장면." in mocks.step_outlines[0] and "[12] 12번째 장면." in mocks.step_outlines[0], "the storyboard request carries the story in numbered blocks")
+    ok(len(st["pages"]) == 4 and all(len(p) == 2 for p in st["pages"]) and [c["summary"] for c in st["pages"][2]] == ["3페이지 1번째 장면", "3페이지 2번째 장면"], "the plan is applied: 4 pages of 2 panels, in order")
+    second = st["pages"][3][1]
+    ok([a["tags"] for a in second["actors"]] == ["standing, smile", "looming"] and second["camera"] == "close-up",
+       f"panels carry the page writers' tags: {second['actors']}")
+    ok(all(p["body"].get("deferred") is True for p in posts) and len(posts) == 6 and len(mocks.grok_polls) >= 10 and not mocks.grok_jobs,
+       f"every request is handed over to Grok and its answer collected ({len(posts)} requests, {len(mocks.grok_polls)} checks)")
+    ok(any("콘티를 짜는 중" in t and "(1/2 단계)" in t for t in labels) and any("4/4쪽 (2/2 단계)" in t for t in labels), f"the two steps and the pages done are shown while waiting: {labels[-3:]}")
+    ok(re.search(r"\(grok-4\.7 · \d+초\)", page.inner_text("#toast")), f"the note at the end says how long it took: {page.inner_text('#toast')}")
+    page.screenshot(path=str(SHOTS / "desktop_10_plan_setting.png"))
+    # 'once': the single request, as before
+    page.select_option("#plan-split", "once")
+    mocks.step_outlines.clear(); mocks.grok.clear()
+    page.click("#ai-plan")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('컷 나누기와 배치가 끝났어')", timeout=60000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    settle(page)
+    st = state(page)
+    posts = [g for g in mocks.grok if g["method"] == "POST"]
+    ok(len(posts) == 1 and not mocks.step_outlines and "This is step" not in posts[0]["text"] and st["settings"]["planSplit"] == "once", "'한 번에' sends one request and is remembered in the project")
+    ok(not errors, f"no page errors while planning in steps: {errors[:3]}")
+    mocks.grok_deferred = False
+    context.close()
+
+
 def main():
     if not CHROME:
         print("SKIP: no Chrome/Chromium found")
@@ -1534,6 +1655,7 @@ def main():
         run_phone(browser, url, mocks, project)
         run_update(browser, url, mocks)
         run_cut(browser, url, mocks)
+        run_steps(browser, url, mocks)
         browser.close()
     server.shutdown()
     print(f"PASS: {checks} browser checks (desktop + phone, Gemini/Grok/NovelAI mocked). Screenshots in {SHOTS}")

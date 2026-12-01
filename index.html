@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko" data-version="6.9.3" data-updated="2026-12-01T09:13:49+09:00">
+<html lang="ko" data-version="6.10.0" data-updated="2026-12-01T11:02:55+09:00">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -7,17 +7,17 @@
 <meta name="robots" content="noindex">
 <title>Manga Tag Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23bba4ff%22/%3E%3Cpath d=%22M8 7h7v18H8zM17 7h7v8h-7zM17 17h7v8h-7z%22 fill=%22%2322202b%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=6.9.3">
-<script defer src="vendor/fflate.js?v=6.9.3"></script>
-<script defer src="layout.js?v=6.9.3"></script>
-<script defer src="bubbles.js?v=6.9.3"></script>
-<script defer src="backend.js?v=6.9.3"></script>
-<script defer src="project.js?v=6.9.3"></script>
-<script defer src="app.js?v=6.9.3"></script>
+<link rel="stylesheet" href="styles.css?v=6.10.0">
+<script defer src="vendor/fflate.js?v=6.10.0"></script>
+<script defer src="layout.js?v=6.10.0"></script>
+<script defer src="bubbles.js?v=6.10.0"></script>
+<script defer src="backend.js?v=6.10.0"></script>
+<script defer src="project.js?v=6.10.0"></script>
+<script defer src="app.js?v=6.10.0"></script>
 </head>
 <body data-pane="story">
 <header class="topbar">
-  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.9.3</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
+  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.10.0</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
   <div class="top-actions"><span id="save-state" class="save-state" role="status">준비 중</span><button id="undo" class="icon-btn" title="실행 취소 · Ctrl+Z" aria-label="실행 취소">↶</button><button id="redo" class="icon-btn" title="다시 실행 · Ctrl+Shift+Z" aria-label="다시 실행">↷</button><span class="divider"></span><button id="import-btn" class="btn subtle"><span class="wide-only">프로젝트 </span>열기</button><button id="export-btn" class="btn"><span class="wide-only">프로젝트 </span>저장</button><button id="api-settings" class="btn purple">⚙<span class="wide-only"> API 연결</span></button></div>
 </header>
 <div class="workspace">
@@ -28,6 +28,8 @@
   <div class="row between"><p id="story-count" class="story-count tiny muted" aria-live="polite"></p><button id="clear-story" class="btn small subtle" type="button">전체 지우기</button></div>
   <div class="grid3"><label>페이지 수<input id="page-count" type="number" min="1" max="20" value="2" inputmode="numeric"></label><label>최소 컷<input id="min-cut-count" type="number" min="1" max="8" value="4" inputmode="numeric"></label><label>최대 컷<input id="max-cut-count" type="number" min="1" max="8" value="6" inputmode="numeric"></label></div>
   <div class="grid2"><label>읽기 방향<select id="direction"><option value="rtl">← 우 → 좌 · 일본식</option><option value="ltr">→ 좌 → 우 · 한국식</option></select></label><label>효과음 글자<select id="sfx-lang"><option value="mix">일본어 + 한국어 섞기</option><option value="ja">일본어 (ざっ · ビクッ)</option><option value="ko">한국어 (저벅 · 움찔)</option></select></label></div>
+  <label class="field-label">AI가 컷 나누는 방식<select id="plan-split"><option value="auto">빠르게 · 콘티 → 페이지별 동시</option><option value="once">한 번에 · 요청 1번 (느려)</option></select></label>
+  <p class="hint">‘빠르게’는 3쪽 이상일 때 콘티(누가 어느 컷에 나오는지, 이어지는 옷·소품)를 먼저 정하고, 컷마다의 태그·대사·효과음은 페이지별로 한꺼번에 받아. 결과가 마음에 안 들면 ‘한 번에’로 바꿔 봐.</p>
   <button id="quick-make" class="btn primary full big">✦ 뚝딱 만들기</button>
   <p class="hint">스토리를 컷으로 나누고, 동인지식으로 배치하고, 컷마다 그림을 그리고, 말풍선과 효과음까지 한 번에 얹어. 컷 나누기는 Gemini나 Grok 키, 그림은 NovelAI 토큰이 필요해. 키가 없는 단계는 건너뛰어.</p>
   <div class="row wrap"><button id="ai-plan" class="btn subtle grow">컷만 나누기 · <span data-ai="name">Gemini</span></button><button id="paste-plan" class="btn subtle grow">채팅 AI로 컷 나누기</button></div>
@@ -252,5 +254,5 @@
 
 <input id="import-file" type="file" accept="application/json,.json" hidden><input id="image-file" type="file" accept="image/png,image/jpeg,image/webp" hidden><input id="breakout-file" type="file" accept="image/png,image/webp" hidden><input id="ref-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
 <div id="toast" role="status" class="toast" hidden></div>
-<div id="busy-status" role="status" class="busy-status" hidden><span class="spinner"></span><span id="busy-label"></span><button id="stop-batch" class="btn small" type="button" hidden>■ 중지</button></div>
+<div id="busy-status" role="status" class="busy-status" hidden><span class="spinner"></span><span id="busy-label"></span><span id="busy-time" class="muted"></span><button id="stop-batch" class="btn small" type="button" hidden>■ 중지</button></div>
 </body></html>

@@ -402,6 +402,7 @@
       else el.value = value ?? "";
     });
     $("sfx-lang").value = state.settings.sfxLang;
+    $("plan-split").value = state.settings.planSplit;
     $("scene-seed").checked = state.settings.sceneSeed;
     $("use-coords").checked = state.settings.useCoords;
     $("fill-blank-cast").checked = state.settings.fillBlankCast;
@@ -1286,7 +1287,23 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     renderCanvas();
     renderPrompt();
   }
+  /* How long the current job has been running, next to its label: long AI requests are not stuck, just long. */
+  let busySince = 0,
+    busyTicker = 0;
+  const took = (ms) => {
+    const s = Math.max(0, Math.round(ms / 1000));
+    return s < 60 ? `${s}초` : `${Math.floor(s / 60)}분 ${s % 60}초`;
+  };
   function setBusy(value, labelText = "처리 중…") {
+    if (value && !busy) {
+      busySince = Date.now();
+      $("busy-time").textContent = "";
+      clearInterval(busyTicker);
+      busyTicker = setInterval(() => {
+        if (Date.now() - busySince >= 10000) $("busy-time").textContent = `· ${took(Date.now() - busySince)}째`;
+      }, 1000);
+    }
+    if (!value) clearInterval(busyTicker);
     busy = value;
     $("busy-status").hidden = !value;
     $("busy-label").textContent = labelText;
@@ -1467,6 +1484,7 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       if (!options.confirmed && !confirmReplace(`${ai.ro} 스토리를 컷으로 나누고 현재 컷과 이미지를 새 구성으로 교체할까?`))
         return false;
       setBusy(true, `${ai.i} 이야기를 컷으로 나누는 중…`);
+      const began = Date.now();
       const r = await B.planWithAI({
         story: state.story,
         ...settings,
@@ -1474,8 +1492,12 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
         globals: state.globals,
         sfxLang: state.settings.sfxLang,
         fillBlank: state.settings.fillBlankCast,
+        split: state.settings.planSplit,
+        // Long stories are planned in two steps: the storyboard, then every page's panels at the same time.
+        onProgress: ({ step, done, total }) =>
+          ($("busy-label").textContent = step === "outline" ? `${ai.i} 콘티를 짜는 중… (1/2 단계)` : `${ai.i} 페이지별 컷 내용을 쓰는 중… ${done}/${total}쪽 (2/2 단계)`),
       });
-      applyPlan(r, `컷 나누기와 배치가 끝났어. 컷을 눌러 고칠 수 있어. (${r.model})`);
+      applyPlan(r, `컷 나누기와 배치가 끝났어. 컷을 눌러 고칠 수 있어. (${r.model} · ${took(Date.now() - began)})`);
       status();
       return true;
     } catch (e) {
@@ -2530,6 +2552,10 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       state.settings.sfxLang = $("sfx-lang").value;
       persist();
     };
+    $("plan-split").onchange = () => {
+      state.settings.planSplit = $("plan-split").value;
+      persist();
+    };
     $("add-speech").onclick = () => addText("speech", "대사", { placed: false });
     $("add-sfx").onclick = () => addText("sfx", state.settings.sfxLang === "ko" ? "저벅" : "ざっ", { placed: false });
     $("add-title").onclick = () => addText("sfx", "제목", { tone: "light", size: 72, x: 0.5, y: 0.3, rot: -3, placed: true });
@@ -3377,7 +3403,8 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
           if (!B.keys.get("grokModel")) B.keys.set({ grokModel: r.model }, $("remember-keys").checked);
           const seeing =
             r.image !== false ? "" : r.imageModel ? ` · 그림 보고 자리 잡기는 ${r.imageModel}` : " · 이 키로는 그림을 볼 수 있는 모델이 없어서 ‘그림 보고 자리 잡기’는 못 해";
-          line.textContent = `Grok: 연결됨 · ${r.model} 사용${seeing}${chosen.id === "grok" ? "" : " (지금은 안 써)"}`;
+          const waiting = r.deferred ? " · 오래 걸리는 답은 맡겨 두고 받아 와" : " · 오래 걸리는 답은 15분까지 기다려";
+          line.textContent = `Grok: 연결됨 · ${r.model} 사용${seeing}${chosen.id === "grok" ? "" : " (지금은 안 써)"}${waiting}`;
           line.className = r.image === false && !r.imageModel ? "warn" : "good";
           status();
         } catch (err) {
@@ -3505,13 +3532,18 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     let restored = false;
     // A request the phone cut (another app, a network switch) is sent again once the page is back: say so.
     B.configure({
-      onNetwork: ({ provider, state: step, away }) =>
+      onNetwork: ({ provider, state: step, away, collecting }) =>
         toast(
-          step === "retrying"
-            ? `끊긴 ${provider} 요청을 다시 보내는 중이야.`
-            : away
-              ? `${provider} 요청이 끊겼어. 이 화면으로 돌아오면 다시 보낼게.`
-              : `${provider} 연결이 잠깐 끊겼어. 다시 보내 볼게.`,
+          collecting
+            ? // the request itself is safe with the AI; only fetching its answer was interrupted
+              step === "retrying"
+              ? `${provider} 답을 다시 받아 오는 중이야.`
+              : `${provider}${provider === "Grok" ? "이" : "가"} 계속 답을 쓰고 있어. ${away ? "이 화면으로 돌아오면" : "연결이 돌아오면"} 받아 올게.`
+            : step === "retrying"
+              ? `끊긴 ${provider} 요청을 다시 보내는 중이야.`
+              : away
+                ? `${provider} 요청이 끊겼어. 이 화면으로 돌아오면 다시 보낼게.`
+                : `${provider} 연결이 잠깐 끊겼어. 다시 보내 볼게.`,
         ),
     });
     state = demoProject();

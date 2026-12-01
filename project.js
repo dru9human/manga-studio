@@ -66,6 +66,9 @@
     cameraFilter: true,
     // May the planner fill in a cast entry whose look is still empty? What the user wrote is never changed either way.
     fillBlankCast: true,
+    // How the AI splits a story into panels: "auto" = long stories in two steps (storyboard, then all pages at
+    // the same time); "once" = always one request, as before V6.10.
+    planSplit: "auto",
   };
   const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
   /* Who is in a brand-new panel: the first two characters of the cast, like the two-character editor did. */
@@ -222,6 +225,7 @@
     settings.useCoords = obj.settings?.useCoords !== false;
     settings.cameraFilter = obj.settings?.cameraFilter !== false;
     settings.fillBlankCast = obj.settings?.fillBlankCast !== false;
+    settings.planSplit = obj.settings?.planSplit === "once" ? "once" : "auto";
     // Notes from the last planning run: which states were corrected and why.
     const info = obj.planInfo && typeof obj.planInfo === "object" ? obj.planInfo : {};
     const planInfo = {
