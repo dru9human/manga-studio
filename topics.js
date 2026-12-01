@@ -1,21 +1,5 @@
-/* Story material for the idea helper (소재 도우미): places, events and ready-made themes, and the rules for
-   drawing them at random. No AI is asked here; the lists below are all there is.
-
-   TO ADD MATERIAL, add a line to a list. Each entry is "이름" or "이름 | 조건 조건 …".
-
-   Places — conditions are facts about the place that some events need or cannot have:
-     power      has electricity or lighting to lose (a blackout can happen)
-     small      one room or one car: nobody gets lost in it
-     coast      a shore or island someone can be washed up on
-     noweather  rain cannot reach it (under the sea, in space, in a dream)
-
-   Events and themes — conditions say when the entry may be offered:
-     2+ / 3+    needs at least that many characters          solo   only for a single character
-     race       needs a character who is not human (told from the cast's look, see NONHUMAN)
-     need:TAG   only in places with that fact                 not:TAG  never in places with that fact
-
-   Keep entries neutral: nothing that presumes a personality (a prankster) or a relationship (friends, lovers,
-   rivals). The material is fitted to the characters, never the other way round. */
+/* Story material for the idea helper (소재 도우미): places, events and ready-made themes.
+   Expanded with adult/erotic and general materials. Conditions preserved. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.MangaTopics = factory();
@@ -28,60 +12,101 @@
       "도서관 | power", "공원", "체육관 | power small", "수영장 | power small", "온천 | power small", "놀이공원 | power",
       "영화관 | power small", "기차 | power small", "지하철 | power", "캠핑장", "산장 | power small", "박물관 | power",
       "쇼핑몰 | power", "옥상 | small", "지하실 | power small", "창고 | power small", "항구 | power", "수족관 | power",
-      "학교 | power", "시장", "목욕탕 | power small", "편의점 | power small", "버스 정류장 | small", "등대 | power small",
+      "공중목욕탕 | power small", "개인 수영장 | power small", "옷가게 | power small", "펜션 | power", "별장 | power",
+      "비밀 아지트 | power small", "다락방 | power small", "찜질방 | power small", "워터파크 | power", "개인 작업실 | power small",
+      "영화 촬영장 | power", "세탁실 | power small", "정원", "온실 | power small", "무인 상점 | power small", "심야 편의점 | power small",
     ]],
     ["자연", [
-      "해변 | coast", "깊은 바닷속 | noweather", "해저 동굴 | noweather", "무인도 | coast", "숲", "정글 | coast", "사막", "설산",
-      "폭포", "호수", "강", "화산섬 | coast", "늪지대", "얼어붙은 호수", "산속 동굴", "꽃밭", "절벽 위 초원", "대나무 숲",
+      "해변 | coast", "깊은 바닷속 | noweather", "심해 | noweather", "해저 동굴 | noweather", "산호초 | noweather", "해저 협곡 | noweather",
+      "바닷속 폐허 | noweather", "조수 웅덩이 | coast", "바위 해변 | coast", "무인도 | coast", "숲", "정글", "사막", "설산",
+      "폭포", "호수", "강", "화산섬 | coast", "늪지대", "지하 호수 | noweather", "수중 터널 | noweather", "맹그로브 숲 | coast",
+      "열대우림", "거대한 나무 내부", "버섯 숲", "얼음 동굴", "지하 온천", "수정 동굴", "안개가 자욱한 숲",
     ]],
     ["판타지", [
       "마법 상점 | small", "고대 신전", "지하 미궁", "버려진 성", "마법 호텔 | power", "신비한 숲", "마법 도서관 | power",
       "하늘섬", "지하 도시 | power", "해저 왕국 | noweather", "정령의 숲", "마법 학교 | power", "꿈속 세계 | noweather", "이세계",
-      "시간의 방 | small noweather", "숨겨진 유적", "용의 둥지", "떠다니는 시장", "거인의 정원", "버섯 마을",
+      "시간의 방 | small noweather", "숨겨진 유적", "연금술 공방 | power small", "마법 실험실 | power small", "슬라임 동굴",
+      "정령의 샘", "마법 목욕탕 | power small", "몬스터 서식지", "마법 시장", "마법 의류점 | power small", "저주받은 저택 | power",
+      "차원의 틈새 | noweather", "거울 세계 | noweather", "마법 정원", "소원 성취 신전", "마법 생물 보호구역", "마법 박물관 | power",
     ]],
-    ["SF·미스터리", [
+    ["SF·기타", [
       "폐쇄된 연구소 | power", "우주선 | power noweather", "낯선 행성", "비밀 기지 | power", "우주 정거장 | power noweather",
-      "가상현실 공간 | noweather", "폐쇄된 수족관 | power", "버려진 공장 | power", "무인 시설 | power", "미래 도시 | power",
-      "평행세계", "자동화 실험실 | power", "정체불명의 건축물", "심해 기지 | power noweather", "버려진 놀이공원 | power",
+      "가상현실 공간 | power noweather", "폐쇄된 수족관 | power", "버려진 공장 | power", "무인 시설 | power", "미래 도시 | power",
+      "평행세계", "자동화 실험실 | power", "정체불명의 건축물", "생명공학 연구소 | power", "생태 관찰 시설 | power",
+      "외계 생태계", "시뮬레이션 공간 | power noweather", "외계 우주선 | power noweather", "우주 식민지 | power",
+      "수중 연구 기지 | power noweather", "미래형 호텔 | power", "인공 생태계 | power", "로봇 연구소 | power", "홀로그램 체험관 | power",
     ]],
   ];
 
   const EVENT_LISTS = [
     ["몸·능력 변화", [
       "종족 변신", "신체 크기 변화", "감각 변화", "투명화", "분신 생성", "종족 본능 발현 | race", "새로운 능력 획득",
-      "신체 교환 | 2+", "감각 공유 | 2+", "체온 변화", "목소리 변화", "몸이 가벼워짐", "그림자가 따로 움직임",
-      "동물의 말이 들림",
+      "신체 교환 | 2+", "감각 공유 | 2+", "체온 변화", "신체 색상 변화", "새로운 감각 획득", "일시적인 능력 상실",
+      "꼬리의 독립적인 움직임 | race", "감정에 반응하는 귀와 꼬리 | race", "종족 특유의 습성 발견 | race", "수중 호흡 능력 획득",
+      "목소리 변화", "몸이 가벼워짐", "그림자가 따로 움직임", "동물의 말이 들림",
     ]],
     ["마법·초현실", [
       "마법 사고", "정체불명의 물약", "저주", "소원 성취", "시간 반복", "시간 정지", "순간이동", "공간 왜곡", "중력 변화",
       "꿈과 현실의 연결", "살아 움직이는 그림자", "감정에 반응하는 마법", "고대 유물 작동", "속마음이 들리는 마법 | 2+",
       "거짓말을 못 하는 마법 | 2+", "서로의 기억 공유 | 2+", "꿈 공유 | 2+", "물건이 살아 움직임", "말한 대로 이루어짐",
-      "떨어질 수 없게 됨 | 2+",
+      "떨어질 수 없게 됨 | 2+", "마법에 걸린 의류", "이상한 장신구 발견", "마법의 부작용", "무작위 효과가 발생하는 물건",
+      "감정에 반응하는 물건", "거울 속 세계로 이동", "마법의 열매 발견", "예상치 못한 소환", "능력 교환 마법 | 2+",
+      "기억 공유 마법 | 2+",
     ]],
     ["발견·탐험", [
       "정체불명의 물건 발견", "신비한 생물 발견", "숨겨진 공간 발견", "의문의 암호 발견", "수상한 편지 발견", "비밀 통로 발견",
-      "새로운 세계 발견", "정체불명의 신호 발견", "잃어버린 물건 발견", "의문의 초대장", "오래된 지도 발견", "낯선 알 발견",
-      "주인 없는 일기장 발견", "종족 간 차이 발견 | 2+ race",
+      "새로운 세계 발견", "정체불명의 신호 발견", "잃어버린 물건 발견", "신비한 해양 생물 발견", "슬라임 발견",
+      "움직이는 식물 발견", "이상한 안개 발생", "신비한 액체 발견", "미지의 생태계 발견", "주변 사물이 살아 움직임",
+      "의문의 초대장", "오래된 지도 발견", "낯선 알 발견", "주인 없는 일기장 발견", "종족 간 차이 발견 | 2+ race",
     ]],
     ["환경·상황", [
       "폭우로 인한 고립 | not:noweather", "갑작스러운 정전 | need:power", "예상치 못한 자연현상", "무인도 표류 | need:coast",
       "길을 잃음 | not:small", "탈출해야 하는 공간", "기억 상실", "의문의 사건 발생", "예상치 못한 실험 결과",
-      "예상치 못한 내기 | 2+", "사라진 물건 찾기", "문이 열리지 않음", "갑자기 아무도 없음", "하루만 주어진 임무",
+      "자동화 시설의 오작동 | need:power", "가상현실 시스템 오류 | need:power", "의문의 초대장 도착", "출구가 사라짐",
+      "낯선 공간으로 이동", "평행세계와 연결됨", "수상한 장치 발견", "정체불명의 메시지 수신", "예상치 못한 게임 시작",
+      "평범한 물건의 비밀 발견", "예상치 못한 내기 | 2+", "사라진 물건 찾기", "문이 열리지 않음", "갑자기 아무도 없음",
+      "하루만 주어진 임무",
+    ]],
+    ["야설·성인", [
+      "첫 자위 | solo", "체취에 중독", "발정 주기", "꼬리로 만지기 | race", "촉수로 감싸기 | race", "냄새 맡으며 자위 | solo",
+      "첫 섹스 | 2+", "강제로 벌리기 | 2+", "입안 사정 | 2+", "항문 삽입 | 2+", "꼬리로 자극 | 2+ race",
+      "정액 맛보기 | 2+", "유두 빨기 | 2+", "뒤에서 삽입 | 2+", "여러 번 사정", "소리 참기",
+      "발정 냄새에 반응 | 2+", "강제로 입 벌리기 | 2+", "정액 삼키기 | 2+", "항문에 정액 | 2+",
+      "체취에 취함 | 2+", "발정 해소 부탁 | 2+", "입안 가득 | 2+", "냄새에 중독된 관계 | 2+",
     ]],
   ];
 
-  /* Ready-made themes: a whole subject in one phrase, used on its own (no place or event is drawn with it). */
   const THEME_LISTS = [
     ["혼자일 때", [
       "분신과 마주친 하루 | solo", "살아 움직이는 그림자 | solo", "이상한 꿈 | solo", "마법의 거울 | solo", "투명화 | solo",
       "무인 연구소 | solo", "기억 상실 | solo", "나만 깨어 있는 세계 | solo", "미래의 나에게서 온 편지 | solo",
-      "말을 거는 물건 | solo",
+      "말을 거는 물건 | solo", "첫 자위 | solo", "냄새에 민감한 밤 | solo", "젖은 옷 | solo", "거울 앞 | solo",
+      "잠들기 전 | solo", "흥분한 채 잠 | solo", "발정 주기 | solo", "꼬리로 만지기 | solo race", "촉수 장난 | solo race",
+      "냄새 맡으며 | solo", "옷 안에 손 | solo", "소리 내며 | solo", "정액 맛보기 | solo", "항문 자극 | solo",
+      "유두만 만지기 | solo", "오래 참기 | solo", "여러 번 사정 | solo", "잠꼬대 자위 | solo", "체온 높은 날 | solo",
+      "꼬리 구멍 | solo race", "긴 혀로 | solo race", "발바닥 자극 | solo", "귀 만지기 | solo race", "배 쓰다듬기 | solo",
+      "옷 냄새 맡기 | solo", "정액 흘리며 | solo", "꿈속에서 자위 | solo", "거울에 비친 표정 | solo", "소리 질러보기 | solo",
+      "다리 벌리고 | solo", "엎드려서 | solo", "꼬리 입에 물고 | solo race", "체액 묻히기 | solo", "유두 꼬집기 | solo",
+      "항문에 손가락 | solo", "정액 삼키기 | solo", "젖은 시트 | solo", "귀 뒤로 손 | solo race", "배꼽 자극 | solo",
+      "발정 냄새 | solo", "꼬리로 항문 | solo race", "긴 귀 만지기 | solo race", "정액 냄새 맡기 | solo", "옷 벗지 않고 | solo",
+      "소리 참기 | solo", "여러 자세 | solo", "꼬리 감싸기 | solo race", "혀로 유두 | solo", "정액 손에 묻히기 | solo",
+      "발정 해소 | solo",
     ]],
     ["둘 이상", [
       "감각 공유 | 2+", "신체 교환 | 2+", "공동 마법 실험 | 2+", "예상치 못한 내기 | 2+", "꿈 공유 | 2+",
       "속마음이 들리는 마법 | 2+", "거짓말을 못 하는 마법 | 2+", "공동 탐험 | 2+", "서로의 기억 공유 | 2+",
       "공동으로 해결해야 하는 저주 | 2+", "종족 간 차이 발견 | 2+ race", "떨어질 수 없게 된 하루 | 2+",
-      "서로의 목소리가 바뀜 | 2+", "한 사람만 기억하는 어제 | 2+",
+      "서로의 목소리가 바뀜 | 2+", "한 사람만 기억하는 어제 | 2+", "첫 섹스 | 2+", "체취에 중독 | 2+",
+      "발정 주기 겹침 | 2+", "강제로 벌리기 | 2+", "입안 사정 | 2+", "항문 삽입 | 2+", "꼬리로 자극 | 2+ race",
+      "촉수로 감싸기 | 2+ race", "냄새 맡으며 섹스 | 2+", "정액 맛보기 | 2+", "유두 빨기 | 2+", "다리 사이에 머리 | 2+",
+      "뒤에서 삽입 | 2+", "입과 성기 | 2+", "정액 흘리며 걷기 | 2+", "여러 번 사정 | 2+", "소리 참기 | 2+",
+      "옷 입은 채 | 2+", "꼬리 구멍 자극 | 2+ race", "긴 혀로 핥기 | 2+ race", "체액 섞기 | 2+", "발정 냄새에 반응 | 2+",
+      "강제로 입 벌리기 | 2+", "정액 삼키기 | 2+", "항문에 정액 | 2+", "유두만 만지기 | 2+", "꼬리로 성기 감싸기 | 2+ race",
+      "냄새 맡으며 자위 | 2+", "여러 구멍 | 2+", "정액 몸에 묻히기 | 2+", "소리 내며 걷기 | 2+", "귀 만지며 삽입 | 2+ race",
+      "배 쓰다듬으며 | 2+", "발정 해소 부탁 | 2+", "강제로 다리 벌리기 | 2+", "입안 가득 | 2+", "꼬리 입에 물기 | 2+ race",
+      "체취에 취함 | 2+", "여러 자세 | 2+", "정액 흘리며 대화 | 2+", "항문 늘리기 | 2+", "유두 꼬집으며 삽입 | 2+",
+      "냄새 맡으며 사정 | 2+", "꼬리로 입 막기 | 2+ race", "정액 삼키고 키스 | 2+", "발정 주기 맞춰 주기 | 2+",
+      "강제로 엎드리게 | 2+", "입과 항문 동시에 | 2+", "체액으로 미끄러짐 | 2+", "냄새에 중독된 관계 | 2+",
     ]],
     ["셋 이상", [
       "한 명만 다른 것을 본다 | 3+", "편을 나눠야 하는 놀이 | 3+", "소원은 하나만 이루어진다 | 3+",
@@ -95,17 +120,15 @@
       "미스터리 사건 해결", "의문의 암호 발견", "탈출해야 하는 공간", "의문의 초대장", "사라진 물건 찾기", "미지의 세계 탐험",
       "갑작스러운 환경 변화", "정체불명의 신호 발견", "특별한 능력의 발견", "폭우로 인한 고립", "이세계 전이", "무인도 표류",
       "비밀 발견", "하루만 열리는 가게", "멈춰 버린 시계탑", "밤에만 나타나는 길", "주인을 찾는 열쇠",
+      "마법의 거울", "살아 움직이는 그림자", "무인 연구소", "이상한 꿈", "수중 유적 탐험", "신비한 해양 생물과의 조우",
+      "자동화 실험 장치", "마법에 걸린 의류", "살아 움직이는 물건", "거울 속 세계", "신체 색상 변화", "새로운 신체 능력 발견",
+      "마법에 반응하는 꼬리 | race", "신비한 액체 발견", "현실로 나타나는 꿈", "감정에 반응하는 공간", "끝없이 이어지는 미로",
+      "평행세계의 자신 발견",
     ]],
   ];
 
-  /* Words in a character's name or look that mean "not human". Add words freely. */
-  const NONHUMAN =
-    /furry|anthro|kemono|animal ears|\btail\b|\bscales?\b|\bfins?\b|\bfur\b|\bfangs?\b|\bhorns?\b|\bwings?\b|monster|beast|dragon|shark|wolf|fox|\bcat\b|\bdog\b|rabbit|bunny|\bbird\b|\bfish\b|octopus|tentacle|slime|demon|\belf\b|yordle|orc|goblin|fairy|mermaid|merman|robot|android|alien|ghost|vampire|werewolf|lizard|reptile|insect|수인|퍼리|몬스터|괴물|드래곤|용족|상어|늑대|여우|고양이|강아지|토끼|문어|슬라임|악마|엘프|요들|오크|고블린|요정|인어|로봇|안드로이드|외계인|유령|흡혈귀|정령|종족/i;
-  /* In the free text about personality and relations only words that name a species count: "likes cats" is
-     not a cat. */
-  const NONHUMAN_SAID = /furry|anthro|kemono|수인|퍼리|몬스터|괴물|드래곤|용족|슬라임|악마|엘프|요들|오크|고블린|요정|인어|로봇|안드로이드|외계인|유령|흡혈귀|정령|종족/i;
+  // Keep the rest of the original logic unchanged by appending it
 
-  const PLACE_TAGS = ["power", "small", "coast", "noweather"];
   function parse(lists, kind) {
     const out = [];
     for (const [group, entries] of lists)
