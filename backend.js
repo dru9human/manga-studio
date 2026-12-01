@@ -1815,6 +1815,178 @@ ${panels
     return { panels: out, model };
   }
 
+  /* ---------------- one panel, fixed on request (✦ AI로 고치기) ----------------
+     A picture that did not come out right is usually a prompt problem: a gesture written where it belongs to
+     everybody, a sentence where tags were needed, more in one frame than one picture can hold. The story AI is
+     shown the panel (and, if allowed, the picture), told what the user wants, and rewrites the panel's OWN
+     fields only: camera, composition, the other scene fields, who is in the frame and what each one does.
+     The cast, the continuing states, the scene, the dialogue and the panel's shape stay as they are, so the
+     panels around it still fit. */
+  const FIX_FIELDS = ["camera", "composition", "interaction", "mood", "setting", "common"];
+  const FIX_LABELS = { camera: "카메라", composition: "컴포지션", interaction: "상호작용", mood: "무드", setting: "이 컷만의 배경", common: "공통 추가 태그" };
+  /* States of the moment (what is held, a facial condition, a posture) may be rewritten for the one panel:
+     without that a pose could not be fixed. What someone wears and the condition of their body go on from
+     panel to panel and are never touched here. */
+  const MOMENT_SLOTS = ["held", "face", "posture"];
+  const FIX_SCHEMA = objectSchema({
+    note: STR,
+    ...Object.fromEntries(FIX_FIELDS.map((k) => [k, STR])),
+    actors: listOf(objectSchema({ id: INT, expression: STR, action: STR, tags: STR, states: listOf(objectSchema({ slot: pick(MOMENT_SLOTS), tags: STR })), side: pick(SIDES) })),
+    advice: STR,
+  });
+  const frameShape = (w, h) => (w > h * 1.15 ? "wide" : h > w * 1.15 ? "tall" : "square");
+  /* context = { globals, panel, scene, width, height, request, before, after, composed, picture }
+     before / after: the neighbouring panels in reading order ({ summary, camera, sameScene } or null). */
+  function fixPrompt(context = {}) {
+    const { globals, panel: p = {}, scene, request, before, after, composed, picture } = context,
+      cast = castForPrompt(globals),
+      nameOf = (id) => cast.find((c) => c.id === id)?.name || `#${id}`,
+      asked = cleanText(request, 600),
+      width = Number(context.width) || 0,
+      height = Number(context.height) || 0,
+      near = (label, n) =>
+        n ? `- the panel ${label}${n.sameScene ? " (same scene)" : " (another scene)"}: ${cleanText(n.summary, 200) || "(no summary)"}${cleanText(n.camera, 80) ? `; camera: ${cleanText(n.camera, 80)}` : ""}` : `- the panel ${label}: none`,
+      now = {
+        ...Object.fromEntries(FIX_FIELDS.map((k) => [k, cleanText(p[k], 400)])),
+        actors: (p.actors || []).map((a) => ({
+          id: a.id,
+          name: nameOf(a.id),
+          tags: cleanText(a.tags, 600),
+          side: a.side || "auto",
+          states: (a.states || []).filter((s) => MOMENT_SLOTS.includes(s.slot)).map((s) => ({ slot: s.slot, tags: cleanText(s.tags, 200) })),
+          fixed_states: (a.states || []).filter((s) => !MOMENT_SLOTS.includes(s.slot)).map((s) => `${s.slot}: ${cleanText(s.tags, 200)}`),
+        })),
+      },
+      lines = (context.lines || []).map((l) => cleanText(String(l), 120)).filter(Boolean).slice(0, 6);
+    return `You are a picture director fixing ONE manga panel whose picture did not come out right. The picture is drawn by NovelAI Diffusion, an anime image model that reads comma-separated Danbooru-style tags, from the fields listed below. It draws every panel on its own and remembers nothing else. Rewrite this panel's own fields so that the next picture shows what the panel is meant to show.
+
+${
+  asked
+    ? `WHAT THE USER ASKS FOR (in the user's own words; this comes first, do what it says):\n"""${asked}"""`
+    : `The user gave no instruction: compare ${picture ? "the picture and " : ""}the prompt with "what happens" and fix what keeps the picture from showing it.`
+}
+${
+  picture
+    ? `The panel's current picture is attached. Look at it before anything else: who is missing or drawn twice, who does what someone else should be doing, what is cut off, what was not drawn at all.`
+    : `No picture is attached: judge from the fields alone.`
+}
+
+THE PANEL
+- what happens (Korean): ${cleanText(p.summary, 400) || "(not written)"}
+- dialogue (lettered by the editor afterwards, never drawn): ${lines.length ? JSON.stringify(lines) : "none"}
+- picture size: ${width && height ? `${width}x${height} (${frameShape(width, height)})` : "unknown"}. It is fixed; compose for this shape.
+- scene (its tags are added to every panel of the scene; fixed): ${scene ? `${cleanText(scene.name, 80) || "unnamed"}: ${cleanText(scene.tags, 400) || "(no tags)"}` : "none"}
+${near("before", before)}
+${near("after", after)}
+- cast (the fixed look and outfit are sent with every panel; fixed): ${JSON.stringify(cast)}
+- the panel's fields now: ${JSON.stringify(now)}
+  (an actor's states are sent with extra weight, after the look. states = what is held, a facial condition, a posture: yours to rewrite for this panel. fixed_states = clothes and body conditions that continue from panel to panel: read-only.)
+${
+  composed
+    ? `- what is sent to the image model now:\n  whole picture: ${cleanText(composed.scene, 1500) || "(empty)"}\n${(composed.characters || []).map((c) => `  ${c.name} only: ${cleanText(c.caption, 1200)}`).join("\n") || "  (no character prompts)"}${
+        (composed.warnings || []).length ? `\n- problems the editor already sees: ${JSON.stringify(composed.warnings.slice(0, 8))}` : ""
+      }`
+    : ""
+}
+
+WHAT YOU RETURN
+- note: Korean, 1 to 3 short sentences in casual speech (반말): what kept the picture from coming out right, and what you changed.
+- camera: ONE shot size (close-up, portrait, upper body, cowboy shot, full body, wide shot) and at most one angle (from above, from below, from side, from behind, dutch angle, pov).
+- composition: how the frame is arranged, e.g. "two-shot", "over the shoulder", "sign in background", "depth of field", "centered".
+- interaction: ONLY what actors do together or to each other, written once, e.g. "holding hands", "eye contact", "back-to-back". "" when each simply does their own thing.
+- mood: one word for light or atmosphere. setting: only what is special about this panel's spot inside the scene. common: anything else the whole picture needs (an object in view, a crowd).
+- actors: who is IN THE FRAME, each {id, expression, action, tags, side}. Cast ids only.
+  - expression: the face, 1 or 2 tags. action: what the body does, 1 or 2 tags. tags: gaze, hands, small details of the pose for this panel only.
+  - states: this actor's states of the moment in THIS panel, each {slot, tags} with slot held | face | posture. Return the rows as they should be now: copy a row to keep it, rewrite it as proper tags, change it to fit the picture you are directing (a posture that fights the action, a thing no longer held), or leave it out to drop it. [] when there is none. The fixed_states stay whatever you write.
+  - side: left | center | right | auto. Two or more characters in the frame get different sides that match where the story puts them; auto for one alone.
+- advice: Korean, casual speech. Only when the cause is something you may not change (see rule 9): say exactly what the user should change by hand. Otherwise "".
+
+RULES
+1. Tags, not sentences: compact English Danbooru-style tags, e.g. "finger to mouth", "pointing", "looking at viewer". No clauses ("while ...", "at the ..."), no names, no Korean.
+2. Never write what is NOT there ("not wet", "no hat", "without shoes"): an image model draws the word it reads. Leave it out instead.
+3. What ONE actor does belongs to that actor alone: put it in that actor's expression, action or tags. A pose or gesture written in interaction, composition or common is given to the wrong actor, or to all of them.
+4. Few strong tags draw better than many weak ones. Say a thing once, in one place, and use "" rather than padding.
+5. One picture shows one moment. If the panel asks for more than a single frame can show clearly, keep what this panel exists for and simplify or drop the rest. An actor who does not have to be seen may be left out of actors (their dialogue still appears as a balloon); never leave out the one the moment or the request is about.
+6. The camera decides what can be seen: no feet in a close-up, no face from behind. Give the important actor room in the frame.
+7. Writing cannot be drawn: for a sign, a label or a screen write the object only ("sign"), and say in advice that the lettering is added in the editor.
+8. Keep the story: the same people doing what "what happens" says, unless the user asks otherwise. Add no event, person, object or content that neither the panel nor the request calls for. When the user asks for one thing ("closer"), change what that needs and copy the other fields as they are.
+9. You may NOT change the cast's look and outfit, the fixed_states, the scene tags or the dialogue. When one of them is the cause (two actors whose looks are the same, so the model mixes them up; a fixed state that says what is not there, or that fights the request), keep your fields consistent with them and explain the fix in advice.
+
+Return ONLY JSON matching the schema: {"note":"","camera":"","composition":"","interaction":"","mood":"","setting":"","common":"","actors":[{"id":1,"expression":"","action":"","tags":"","states":[{"slot":"posture","tags":""}],"side":"auto"}],"advice":""}`;
+  }
+  /* Puts the answer into a copy of the panel and lists what changed. options = { cast, earlier }:
+     earlier[id] = { states, sameScene } from the panel where that cast member was last seen, for one the AI
+     brings into the frame. Throws when the answer has nothing in it. */
+  function applyFix(panel, answer, options = {}) {
+    if (!isObject(answer)) throw new ApiError("AI가 컷 설정이 아닌 답을 보냈어. 다시 해 줘.", { kind: "broken" });
+    const cast = normalizeCast(options.cast),
+      nameOf = (id) => cast.find((c) => c.id === id)?.name || `등장인물 ${id}`,
+      old = Array.isArray(panel?.actors) ? panel.actors : [],
+      next = { ...panel },
+      changes = [],
+      change = (label, before, after) => changes.length < 30 && changes.push({ label, before: cleanText(before, 600), after: cleanText(after, 600) });
+    for (const k of FIX_FIELDS) next[k] = typeof answer[k] === "string" ? cleanText(answer[k], 400) : cleanText(panel?.[k], 400);
+    let actors = old.map((a) => ({ ...a }));
+    if (Array.isArray(answer.actors)) {
+      actors = [];
+      for (const raw of answer.actors) {
+        const id = positiveInt(raw?.id),
+          member = cast.find((c) => c.id === id),
+          was = old.find((a) => a.id === id);
+        if (!member || actors.some((a) => a.id === id)) continue;
+        if (member.kind === "character" && actors.filter((a) => cast.find((c) => c.id === a.id).kind === "character").length >= MAX_ACTORS) continue;
+        const seen = options.earlier?.[id],
+          // someone brought into the frame arrives as they were last seen: everything inside the same scene,
+          // only clothes and body conditions from another one
+          had = normalizeStates(was ? was.states : seen?.sameScene ? seen.states : (seen?.states || []).filter((s) => CARRIED_ACROSS_SCENES.includes(s.slot))),
+          // the moment's states as the answer has them; everything else as it was
+          states = Array.isArray(raw.states)
+            ? normalizeStates([...had.filter((s) => !MOMENT_SLOTS.includes(s.slot)), ...raw.states.filter((s) => MOMENT_SLOTS.includes(s?.slot)).map((s) => ({ slot: s.slot, tags: s.tags }))]).slice(0, MAX_STATES)
+            : had;
+        actors.push({ id, tags: feelingFirst({ expression: raw.expression, action: raw.action, tags: raw.tags }), states, side: SIDES.includes(raw.side) ? raw.side : was?.side || "auto" });
+      }
+      actors.sort((x, y) => cast.findIndex((c) => c.id === x.id) - cast.findIndex((c) => c.id === y.id));
+    }
+    if (!FIX_FIELDS.some((k) => next[k]) && !actors.length && (old.length || FIX_FIELDS.some((k) => cleanText(panel?.[k]))))
+      throw new ApiError("AI가 빈 답을 보냈어. 컷은 그대로 뒀어. 요청을 조금 바꿔서 다시 해 줘.", { kind: "empty" });
+    // Rule 3, enforced: a tag an actor of this panel carries is not also said for the whole picture.
+    const owned = new Set(actors.filter((a) => cast.find((c) => c.id === a.id)?.kind === "character").flatMap((a) => tagKeys(a.tags)));
+    for (const k of ["interaction", "composition", "common"]) {
+      const all = splitTags(next[k]),
+        kept = all.filter((t) => !owned.has(tagKey(t)));
+      if (kept.length !== all.length) next[k] = kept.join(", ");
+    }
+    next.actors = actors;
+    for (const k of FIX_FIELDS) if (next[k] !== cleanText(panel?.[k], 400)) change(FIX_LABELS[k], panel?.[k], next[k]);
+    for (const a of actors) {
+      const was = old.find((o) => o.id === a.id);
+      if (!was) change(`${nameOf(a.id)} · 이 컷에 넣음`, "", a.tags || "(동작 없음)");
+      else {
+        if (a.tags !== cleanText(was.tags, 2000)) change(`${nameOf(a.id)} · 표정·동작`, was.tags, a.tags);
+        for (const slot of MOMENT_SLOTS) {
+          const before = was.states.find((s) => s.slot === slot)?.tags || "",
+            after = a.states.find((s) => s.slot === slot)?.tags || "";
+          if (before !== after) change(`${nameOf(a.id)} · ${SLOT_NAMES[slot]} (이 컷의 상태)`, before, after);
+        }
+        if (a.side !== (was.side || "auto")) change(`${nameOf(a.id)} · 서는 쪽`, SIDE_NAMES[was.side] || SIDE_NAMES.auto, SIDE_NAMES[a.side]);
+      }
+    }
+    for (const was of old) if (!actors.some((a) => a.id === was.id)) change(`${nameOf(was.id)} · 이 컷 그림에서 뺌`, was.tags || "(동작 없음)", "");
+    return { panel: next, changes, note: cleanText(answer.note, 400), advice: cleanText(answer.advice, 500) };
+  }
+  const SIDE_NAMES = { auto: "자동", left: "왼쪽", center: "가운데", right: "오른쪽" };
+  /* input = { body (what generateImage would get: globals, panel, scene …), request, jpeg, lines, before, after,
+     earlier, ai }. Returns { panel, changes, note, advice, model, sawPicture }. */
+  async function fixPanel(input = {}) {
+    const body = input.body || {},
+      g = body.globals || {},
+      composed = composePrompt(body),
+      text = fixPrompt({ globals: g, panel: body.panel, scene: body.scene, width: g.width, height: g.height, request: input.request, lines: input.lines, before: input.before, after: input.after, composed, picture: !!input.jpeg }),
+      prompt = input.jpeg ? [{ text }, { text: "The panel's current picture:" }, { inline_data: { mime_type: "image/jpeg", data: input.jpeg } }] : text,
+      { data, model } = await aiJson(prompt, FIX_SCHEMA, "컷", input.ai || plannerId());
+    return { ...applyFix(body.panel, data, { cast: g.cast, earlier: input.earlier }), model, sawPicture: !!input.jpeg };
+  }
+
   /* ---------------- NovelAI ---------------- */
   const join = (...parts) =>
     parts
@@ -2787,6 +2959,12 @@ ${panels
     readChat,
     effectsWithAI,
     effectsPrompt,
+    fixPanel,
+    fixPrompt,
+    applyFix,
+    FIX_SCHEMA,
+    FIX_FIELDS,
+    MOMENT_SLOTS,
     MARKS,
     SFX_BANK,
     sfxKnown,

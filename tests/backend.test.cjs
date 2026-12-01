@@ -378,6 +378,63 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
     "the request: one picture per drawn panel, what happens, the dialogue to keep clear of, the planner's words as suggestions, what is already there");
   ok(JSON.parse(calls[0].options.body).generationConfig.responseSchema.properties.panels.items.properties.marks.items.properties.mark.enum.length === 10, "the answer's marks are limited to the ten kinds the editor draws");
   eq(await B.effectsWithAI({ panels: [{ panel: 1, jpeg: null }] }), { panels: [] }, "no pictures, no request");
+  // ---- V6.13: one panel set again on the user's request (✦ AI로 고치기)
+  const fixCast = [{ id: 1, name: "누리", kind: "character", look: "small lizardfolk, green skin", outfit: "red scarf" }, { id: 2, name: "세라", kind: "character", look: "girl, long black hair", outfit: "" }, { id: 3, name: "팻말", kind: "prop", look: "wooden sign" }];
+  const fixPanelNow = { uid: "p1", summary: "세라가 쉬잇 하고 팻말을 가리킨다.", scene: 7, camera: "medium shot, slight high angle", composition: "finger at lips, sign in background", interaction: "shush while pointing at the sign", mood: "absurd", setting: "beside the sign", common: "wall sign",
+    aspect: "square", texts: ["kept"], actors: [
+      { id: 1, tags: "surprised, gasping", side: "center", states: [{ slot: "outfit", tags: "brown coat" }, { slot: "body", tags: "dry skin, not wet" }, { slot: "posture", tags: "lying on back" }] },
+      { id: 2, tags: "blank, pointing, finger at lips", side: "left", states: [{ slot: "held", tags: "book" }, { slot: "posture", tags: "gesturing at sign" }] }] };
+  const fixBody = { globals: { cast: fixCast, width: 1216, height: 832 }, panel: fixPanelNow, scene: { id: 7, name: "도서관", tags: "library, bookshelf" } };
+  const fixText = B.fixPrompt({ globals: fixBody.globals, panel: fixPanelNow, scene: fixBody.scene, width: 1216, height: 832, request: "쉬잇 하는 쪽만 상반신으로", lines: ["쉬이…"], before: { summary: "앞 컷", camera: "wide shot", sameScene: true }, after: null, composed: B.composePrompt(fixBody), picture: true });
+  ok(fixText.includes('"""쉬잇 하는 쪽만 상반신으로"""') && fixText.includes("The panel's current picture is attached") && fixText.includes("- what happens (Korean): 세라가 쉬잇 하고 팻말을 가리킨다.") && fixText.includes('lettered by the editor afterwards, never drawn): ["쉬이…"]')
+    && fixText.includes("- picture size: 1216x832 (wide)") && fixText.includes("도서관: library, bookshelf") && fixText.includes("- the panel before (same scene): 앞 컷; camera: wide shot") && fixText.includes("- the panel after: none"),
+    "the fix prompt: the request first, then the panel, its dialogue, the picture's shape, the scene and the neighbours");
+  ok(fixText.includes('"states":[{"slot":"posture","tags":"lying on back"}],"fixed_states":["outfit: brown coat","body: dry skin, not wet"]') && fixText.includes("세라 only: girl, long black hair") && fixText.includes("whole picture: wall sign, shush while pointing at the sign")
+    && fixText.includes("problems the editor already sees"), "it shows which states may be rewritten and which may not, what is sent now, and the problems the editor found");
+  ok(/Never write what is NOT there/.test(fixText) && /What ONE actor does belongs to that actor alone/.test(fixText) && /Writing cannot be drawn/.test(fixText) && /You may NOT change the cast's look and outfit, the fixed_states/.test(fixText)
+    && /Add no event, person, object or content that neither the panel nor the request calls for/.test(fixText), "its rules: tags not sentences, no negations, an action belongs to its actor, no drawn writing, the story and the fixed parts stay");
+  const bare = B.fixPrompt({ globals: fixBody.globals, panel: fixPanelNow, request: "  " });
+  ok(bare.includes("The user gave no instruction") && bare.includes("No picture is attached") && bare.includes("- picture size: unknown") && !bare.includes("what is sent to the image model now"), "without a request, a picture or a size it still reads");
+  const fixedAnswer = { note: " 쉬잇 동작이 장면 칸에 있어서 섞였어. ", camera: "upper body", composition: "sign in background, Finger to Mouth", interaction: "", mood: "absurd", setting: "", common: "sign, {pointing}",
+    actors: [{ id: 2, expression: "expressionless", action: "shushing", tags: "finger to mouth, pointing, shushing", states: [{ slot: "posture", tags: "standing" }, { slot: "outfit", tags: "swimsuit" }, { slot: "body", tags: "wet" }], side: "auto" },
+      { id: 2, expression: "smile", action: "", tags: "", states: [], side: "left" }, { id: 44, expression: "", action: "", tags: "x", states: [], side: "auto" }, { id: 3, expression: "", action: "", tags: "", states: [{ slot: "held", tags: "nail" }], side: "sideways" }],
+    advice: "세라와 누리 외형이 비슷하면 섞여." };
+  const fixedPanel = B.applyFix(fixPanelNow, fixedAnswer, { cast: fixCast, earlier: { 3: { states: [{ slot: "held", tags: "rope" }, { slot: "body", tags: "cracked" }], sameScene: false } } });
+  eq([fixedPanel.panel.camera, fixedPanel.panel.composition, fixedPanel.panel.interaction, fixedPanel.panel.mood, fixedPanel.panel.setting, fixedPanel.panel.common], ["upper body", "sign in background", "", "absurd", "", "sign"],
+    "the scene fields are the answer's; a tag one of the panel's characters carries is taken out of the whole-picture fields");
+  eq(fixedPanel.panel.actors, [{ id: 2, tags: "expressionless, shushing, finger to mouth, pointing", states: [{ slot: "posture", tags: "standing" }], side: "auto" }, { id: 3, tags: "", states: [{ slot: "held", tags: "nail" }, { slot: "body", tags: "cracked" }], side: "auto" }],
+    "actors: cast ids once each, expression and action leading the tags; states of the moment are the answer's (a dropped one is gone), clothes and body states are never the answer's; someone brought in from another scene keeps only what goes with them");
+  eq([fixedPanel.panel.summary, fixedPanel.panel.scene, fixedPanel.panel.aspect, fixedPanel.panel.texts, fixedPanel.panel.uid, fixPanelNow.camera, fixPanelNow.actors.length], ["세라가 쉬잇 하고 팻말을 가리킨다.", 7, "square", ["kept"], "p1", "medium shot, slight high angle", 2],
+    "everything else of the panel stays, and the panel handed in is not changed");
+  eq(fixedPanel.changes.map((c) => c.label), ["카메라", "컴포지션", "상호작용", "이 컷만의 배경", "공통 추가 태그", "세라 · 표정·동작", "세라 · 손에 든 것 (이 컷의 상태)", "세라 · 자세 (이 컷의 상태)", "세라 · 서는 쪽", "팻말 · 이 컷에 넣음", "누리 · 이 컷 그림에서 뺌"],
+    "every change is listed by name");
+  eq([fixedPanel.changes[0], fixedPanel.changes[6], fixedPanel.changes[8], fixedPanel.note, fixedPanel.advice],
+    [{ label: "카메라", before: "medium shot, slight high angle", after: "upper body" }, { label: "세라 · 손에 든 것 (이 컷의 상태)", before: "book", after: "" }, { label: "세라 · 서는 쪽", before: "왼쪽", after: "자동" }, "쉬잇 동작이 장면 칸에 있어서 섞였어.", "세라와 누리 외형이 비슷하면 섞여."],
+    "with before and after, and the AI's note and advice");
+  const fixKept = B.applyFix(fixPanelNow, { camera: "close-up" }, { cast: fixCast });
+  eq([fixKept.changes, fixKept.panel.actors, fixKept.panel.mood], [[{ label: "카메라", before: "medium shot, slight high angle", after: "close-up" }, { label: "컴포지션", before: "finger at lips, sign in background", after: "sign in background" }], fixPanelNow.actors, "absurd"],
+    "a field the answer leaves out stays as it was, the actors too; a gesture that an actor already carries still leaves the whole-picture fields");
+  const sameSceneIn = B.applyFix({ ...fixPanelNow, actors: [] }, { camera: "wide shot", actors: [{ id: 1, expression: "", action: "walking", tags: "", side: "left" }] }, { cast: fixCast, earlier: { 1: { states: [{ slot: "held", tags: "rod" }, { slot: "outfit", tags: "coat" }], sameScene: true } } });
+  eq(sameSceneIn.panel.actors, [{ id: 1, tags: "walking", states: [{ slot: "outfit", tags: "coat" }, { slot: "held", tags: "rod" }], side: "left" }], "someone brought in inside the same scene arrives with every state they had, when the answer says nothing about states");
+  ok(/빈 답/.test((() => { try { B.applyFix(fixPanelNow, { note: "", camera: "", composition: "", interaction: "", mood: "", setting: "", common: "", actors: [], advice: "" }, { cast: fixCast }); } catch (x) { return x.message; } })())
+    && /컷 설정이 아닌 답/.test((() => { try { B.applyFix(fixPanelNow, ["x"], { cast: fixCast }); } catch (x) { return x.message; } })()), "an answer with nothing in it, or one that is no object, is refused and the panel is left alone");
+  const fixTidy = { ...fixPanelNow, composition: "sign in background" };
+  eq(B.applyFix(fixTidy, { ...Object.fromEntries(B.FIX_FIELDS.map((k) => [k, fixTidy[k]])), actors: fixPanelNow.actors.map((a) => ({ id: a.id, expression: "", action: "", tags: a.tags, states: a.states.filter((s) => B.MOMENT_SLOTS.includes(s.slot)), side: a.side })) }, { cast: fixCast }).changes, [],
+    "the same settings back means no change");
+  const fixCrowd = Array.from({ length: 8 }, (_, i) => ({ id: i + 1, name: `사람${i + 1}`, kind: "character", look: "boy" }));
+  eq(B.applyFix({ actors: [] }, { camera: "wide shot", actors: fixCrowd.map((c) => ({ id: c.id, expression: "", action: "standing", tags: "", states: [], side: "auto" })) }, { cast: fixCrowd }).panel.actors.length, B.MAX_ACTORS, "no more characters than one picture can take");
+  calls.length = 0;
+  script = [answer(fixedAnswer)];
+  const fixRun = await B.fixPanel({ body: fixBody, request: "쉬잇 하는 쪽만", jpeg: "QUJD", lines: ["쉬이…"], before: null, after: null, earlier: {} });
+  const fixSent = JSON.parse(calls[0].options.body);
+  ok(calls.length === 1 && fixSent.contents[0].parts.length === 3 && fixSent.contents[0].parts[2].inline_data.data === "QUJD" && fixSent.contents[0].parts[0].text.includes('"""쉬잇 하는 쪽만"""') && fixSent.contents[0].parts[0].text.includes("picture size: 1216x832")
+    && fixRun.sawPicture && fixRun.panel.camera === "upper body" && fixRun.changes.length >= 6, "one request with the prompt and the picture; the answer comes back applied");
+  eq([fixSent.generationConfig.responseSchema.properties.actors.items.properties.states.items.properties.slot.enum, Object.keys(fixSent.generationConfig.responseSchema.properties)], [["held", "face", "posture"], ["note", "camera", "composition", "interaction", "mood", "setting", "common", "actors", "advice"]],
+    "the answer's shape: the note first, the panel's own fields, and only states of the moment");
+  script = [answer(fixedAnswer)];
+  calls.length = 0;
+  await B.fixPanel({ body: fixBody, request: "x" });
+  ok(JSON.parse(calls[0].options.body).contents[0].parts.length === 1 && JSON.parse(calls[0].options.body).contents[0].parts[0].text.includes("No picture is attached"), "without a picture only the text goes out");
   // V6.9.1: Korean sound words come from a general-audience bank; pieces of verbs (휘감) are dropped
   eq(["휘감", "두근두근", "스으윽", "쏴아아", "쾅!", "두근…", "쪽쪽쪽", "꽈악", "아이", "놀람", "", "ドキッ", "저벅저벅"].map(B.sfxKnown),
     [false, true, true, true, true, true, true, true, false, false, false, true, true], "bank words, doubled, stretched or with a mark pass; made-up Korean words do not; other scripts are not judged");

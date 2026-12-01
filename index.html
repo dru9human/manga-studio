@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko" data-version="6.12.1" data-updated="2026-12-01T15:30:55+09:00">
+<html lang="ko" data-version="6.13.0" data-updated="2026-12-01T19:54:05+09:00">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -7,18 +7,18 @@
 <meta name="robots" content="noindex">
 <title>Manga Tag Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23bba4ff%22/%3E%3Cpath d=%22M8 7h7v18H8zM17 7h7v8h-7zM17 17h7v8h-7z%22 fill=%22%2322202b%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=6.12.1">
-<script defer src="vendor/fflate.js?v=6.12.1"></script>
-<script defer src="layout.js?v=6.12.1"></script>
-<script defer src="bubbles.js?v=6.12.1"></script>
-<script defer src="topics.js?v=6.12.1"></script>
-<script defer src="backend.js?v=6.12.1"></script>
-<script defer src="project.js?v=6.12.1"></script>
-<script defer src="app.js?v=6.12.1"></script>
+<link rel="stylesheet" href="styles.css?v=6.13.0">
+<script defer src="vendor/fflate.js?v=6.13.0"></script>
+<script defer src="layout.js?v=6.13.0"></script>
+<script defer src="bubbles.js?v=6.13.0"></script>
+<script defer src="topics.js?v=6.13.0"></script>
+<script defer src="backend.js?v=6.13.0"></script>
+<script defer src="project.js?v=6.13.0"></script>
+<script defer src="app.js?v=6.13.0"></script>
 </head>
 <body data-pane="story">
 <header class="topbar">
-  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.12.1</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
+  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.13.0</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
   <div class="top-actions"><span id="save-state" class="save-state" role="status">준비 중</span><button id="undo" class="icon-btn" title="실행 취소 · Ctrl+Z" aria-label="실행 취소">↶</button><button id="redo" class="icon-btn" title="다시 실행 · Ctrl+Shift+Z" aria-label="다시 실행">↷</button><span class="divider"></span><button id="import-btn" class="btn subtle" aria-haspopup="menu">파일</button><button id="export-btn" class="btn" aria-haspopup="menu" title="페이지를 PNG 그림으로 저장">저장</button><button id="api-settings" class="btn purple">⚙<span class="wide-only"> API 연결</span></button></div>
 </header>
 <div class="workspace">
@@ -153,7 +153,8 @@
       <div class="grid2 space-top"><label>대사 글꼴<select id="font-dialogue"></select></label><label>효과음 글꼴<select id="font-sfx"></select></label></div><p class="hint">글꼴은 Google Fonts에서 불러와.</p>
     </details>
   </div>
-  <div id="cut-bar" class="cut-bar" role="group" aria-label="선택한 컷"><span id="cut-bar-label" class="cut-bar-label"></span><button id="cut-redraw" class="btn primary small" type="button">↻ 다시 그리기</button><button id="cut-open" class="btn subtle small" type="button">✎ 컷 설정</button></div>
+  <div id="cut-bar" class="cut-bar" role="group" aria-label="선택한 컷"><span id="cut-bar-label" class="cut-bar-label"></span><button id="cut-redraw" class="btn primary small" type="button">↻ 다시 그리기</button><button id="cut-fix" class="btn purple small" type="button">✦ AI로 고치기</button><button id="cut-open" class="btn subtle small" type="button" aria-label="컷 설정 열기">✎ 설정</button></div>
+  <div id="fix-result" class="fix-result" role="status" hidden></div>
   <div class="paper-well" id="paper-dropzone"><div class="paper" id="paper"><svg id="page-svg" viewBox="0 0 1000 1400" role="group" aria-label="편집 가능한 만화 페이지"></svg></div></div>
   <div class="canvas-caption"><span id="canvas-help"></span><span>1000 × 1400 px</span></div>
   <div class="layout-note"><span class="note-icon">✦</span><div><strong>이 페이지의 연출</strong><p id="layout-reason"></p></div></div>
@@ -227,6 +228,7 @@
     <button id="open-debug" class="btn subtle full" type="button">🔍 프롬프트 살펴보기 <span id="debug-count" class="debug-count" hidden></span></button>
     <button class="anlas-chip" data-anlas type="button" title="눌러서 다시 확인" hidden></button>
     <button id="generate" class="btn primary full">✦ 선택 컷 이미지 1장 생성</button><p id="generate-status" class="hint" role="status">NovelAI 사이트에서 직접 뽑은 그림을 넣어도 돼. 여기서 생성하면 설정에 따라 Anlas가 들 수 있어.</p>
+    <button id="fix-open" class="btn purple full" type="button">✦ AI에게 말해서 이 컷 고치기</button><p class="hint">그림이 잘 안 나온 컷에 써. 바라는 걸 적으면 컷 나누기 AI가 이 컷의 구도와 프롬프트를 다시 잡아.</p>
     <button id="upload-image" class="btn subtle full">내 이미지 넣기</button>
     <div id="image-dropzone" class="image-dropzone" tabindex="0" role="button" aria-label="이미지를 선택 컷에 넣기">이미지를 여기에 끌어 놓거나 눌러서 선택 컷에 넣기<br><small>PNG · JPEG · WebP, 30MB 이하</small></div>
     <div id="result" class="result" hidden><img id="generated-image" alt="선택 컷 이미지"><div class="row between"><span id="seed-label" class="tiny muted"></span><button id="download-image" class="btn small">원본 저장 ↓</button></div></div>
@@ -270,6 +272,18 @@
   <p class="hint">이 컷에 실제로 보내는 프롬프트와, 태그마다 어느 설정에서 왔는지 보여 줘. 그림은 그리지 않아.</p>
   <div id="debug-body" class="debug-body"></div>
 </dialog>
+<dialog id="fix-dialog" class="fix-dialog"><form id="fix-form"><div class="row between"><div><span class="eyebrow">FIX THIS PANEL</span><h2 id="fix-title">AI로 컷 고치기</h2></div><button type="button" id="close-fix" class="icon-btn" aria-label="닫기">×</button></div>
+  <p class="hint" id="fix-intro"></p>
+  <label class="mini-label" for="fix-request">어떻게 바꿀까?</label>
+  <textarea id="fix-request" class="field" rows="3" maxlength="600" placeholder="예: 가리키는 쪽만 상반신으로 크게, 팻말은 뒤에 작게"></textarea>
+  <div id="fix-chips" class="fix-chips" role="group" aria-label="자주 쓰는 요청"><button type="button" class="state-chip" data-fix-chip="더 가까이서 크게">더 가까이</button><button type="button" class="state-chip" data-fix-chip="더 멀리서 전체가 보이게">더 멀리</button><button type="button" class="state-chip" data-fix-chip="구도를 다르게">구도 바꾸기</button><button type="button" class="state-chip" data-fix-chip="표정이 잘 보이게">표정 또렷하게</button><button type="button" class="state-chip" data-fix-chip="누가 뭘 하는지 헷갈리지 않게">동작 또렷하게</button><button type="button" class="state-chip" data-fix-chip="배경이 보이게">배경 보이게</button><button type="button" class="state-chip" data-fix-chip="가장 중요한 한 명만 그리기">한 명만</button></div>
+  <label class="check"><input id="fix-picture" type="checkbox"> <span id="fix-picture-label">지금 그림도 보여 주기</span></label>
+  <label class="check"><input id="fix-redraw" type="checkbox"> <span id="fix-redraw-label">고친 뒤 바로 다시 그리기</span></label>
+  <p class="hint">바꾸는 것: 카메라, 구도, 장면 칸, 누가 나오는지, 표정·동작, 그 컷의 자세·손에 든 것. 옷과 몸 상태, 대사, 칸 모양은 그대로 둬. 마음에 안 들면 ↶로 설정과 그림이 같이 돌아와.</p>
+  <div id="fix-last" class="fix-last" hidden></div>
+  <p id="fix-status" class="hint" role="status"></p>
+  <button type="submit" id="fix-go" class="btn primary full">✦ 고치기</button>
+</form></dialog>
 <dialog id="paste-dialog"><div class="row between"><div><span class="eyebrow">NO API KEY NEEDED</span><h2>채팅 AI로 컷 나누기</h2></div><button type="button" id="close-paste" class="icon-btn" aria-label="닫기">×</button></div>
   <ol class="steps"><li>아래 버튼으로 지시문을 복사해. 스토리와 페이지·컷 설정이 들어 있어.</li><li>Claude나 ChatGPT 같은 채팅 AI에 붙여넣고 답을 받아.</li><li>답변의 코드 블록을 통째로 복사해서 아래 칸에 붙여넣어.</li></ol>
   <button type="button" id="copy-chat-prompt" class="btn full">① 지시문 복사</button>

@@ -1876,3 +1876,82 @@ body.text-editing .toast {
 .idea-tools:not(:has(button:not([hidden]))) {
   display: none;
 }
+/* V6.13 ✦ AI로 고치기: the request dialog and the result above the page */
+.fix-dialog textarea {
+  min-height: 84px;
+}
+.fix-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 12px;
+}
+.fix-dialog .check {
+  font-size: 12px;
+  margin: 8px 0;
+  align-items: flex-start;
+  line-height: 1.4;
+}
+.fix-last .compact-detail {
+  margin: 10px 0 0;
+}
+.fix-result {
+  max-width: 640px;
+  margin: 0 auto 10px;
+  padding: 10px 12px;
+  border: 1px solid #695385;
+  border-radius: 12px;
+  background: #2a2438;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.fix-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fix-result-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.fix-result p,
+.fix-last p {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+.fix-result .compact-detail {
+  margin: 8px 0 0;
+}
+.fix-result .compact-detail summary,
+.fix-last .compact-detail summary {
+  font-size: 11px;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+.fix-advice {
+  color: #ffd27a;
+}
+.fix-changes {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.fix-changes s {
+  color: var(--muted);
+}
+.fix-new {
+  color: #cfe8c6;
+}
+@media (max-width: 980px) {
+  .cut-bar {
+    gap: 6px;
+  }
+  .cut-bar .btn.small {
+    padding: 9px 9px;
+  }
+}

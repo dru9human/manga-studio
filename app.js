@@ -583,6 +583,7 @@
     const chosen = state.pages[selected[0]]?.[selected[1]];
     $("cut-bar-label").textContent = `${label()} 컷`;
     $("cut-redraw").textContent = chosen?.image ? "↻ 다시 그리기" : "✦ 이 컷 그리기";
+    renderFixResult();
     $("free-layout").textContent = layout().mode === "free" ? "✓ 자유 배치 사용 중" : "✥ 자유 배치로 전환";
     $("free-layout").disabled = layout().mode === "free";
     $("canvas-help").textContent =
@@ -987,6 +988,13 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
             .join("")
         : `<p class="hint">이 컷에는 등장인물이 없어.</p>`
     }</section>
+${
+      p.fix
+        ? `<section data-debug="fix"><h3>✦ AI로 고친 기록</h3><p class="hint">${esc([p.fix.model, p.fix.at ? new Date(p.fix.at).toLocaleString("ko-KR") : "", p.fix.sawPicture ? "그림을 보고 고침" : "그림 없이 고침"].filter(Boolean).join(" · "))}</p>${
+            p.fix.request ? `<p>요청: ${esc(p.fix.request)}</p>` : `<p class="hint">요청 없이 그림만 보고 고쳤어.</p>`
+          }${p.fix.note ? `<p>${esc(p.fix.note)}</p>` : ""}${p.fix.advice ? `<p class="fix-advice"><b>직접 고칠 것</b> ${esc(p.fix.advice)}</p>` : ""}${table(["무엇", "전", "후"], p.fix.changes.map((c) => [esc(c.label), esc(c.before || "(없음)"), esc(c.after || "(뺌)")]))}</section>`
+        : ""
+    }
 <section data-debug="raw"><h3>컷 나누기 AI가 쓴 원본</h3>${
       mine.length ? `<p class="hint">이 컷에서 사이트가 바로잡은 것:</p><ul class="debug-list">${mine.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""
     }${raw ? `<div class="row between"><button class="btn small subtle" type="button" data-copy-raw>전체 복사</button></div><pre class="prompt-preview debug-raw">${esc(raw)}</pre>` : `<p class="hint">원본이 없어. 직접 만든 컷이거나 V6.3 이전에 나눈 컷이야.</p>`}${
@@ -1357,6 +1365,8 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       "helper-use",
       "idea-again",
       "cut-redraw",
+      "cut-fix",
+      "fix-open",
       "cut-open",
       "mode-view",
       "mode-text",
@@ -1857,6 +1867,116 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
       setBusy(false);
       refreshAnlas();
     }
+  }
+  /* ---- ✦ AI로 고치기: the story AI sets one panel's composition and prompt again, on the user's request ----
+     One undo step brings back both the old settings and the old picture. */
+  let fixDraft = { uid: "", text: "" }, // what was typed, kept when the request fails
+    lastFix = null; // { uid, at, entry }: the fix whose result is shown above the page
+  function neighbour(pi, ci, step) {
+    const flat = state.pages.flatMap((panels, a) => panels.map((p, b) => ({ p, a, b }))),
+      n = flat[flat.findIndex((v) => v.a === pi && v.b === ci) + step];
+    return n ? { summary: n.p.summary, camera: n.p.camera, sameScene: !!n.p.scene && n.p.scene === state.pages[pi][ci].scene } : null;
+  }
+  const fixChanges = (changes) =>
+    `<ul class="fix-changes">${changes.map((c) => `<li><b>${esc(c.label)}</b> ${c.before ? `<s>${esc(c.before)}</s>` : `<span class="muted">(없음)</span>`} → ${c.after ? `<span class="fix-new">${esc(c.after)}</span>` : `<span class="muted">(뺌)</span>`}</li>`).join("")}</ul>`;
+  function openFix() {
+    if (busy) return;
+    const ai = B.planner(),
+      p = panel();
+    if (!ai.ready) return openKeys(`컷을 AI로 고치려면 ${ai.name} 키가 필요해.`);
+    $("fix-title").textContent = `${label()} 컷 AI로 고치기`;
+    $("fix-intro").textContent = `${ai.name}에게 이 컷의 내용, 앞뒤 컷, 지금 프롬프트를 보내고 구도와 프롬프트를 다시 받아.`;
+    $("fix-request").value = fixDraft.uid === p.uid ? fixDraft.text : "";
+    $("fix-picture").disabled = !p.image;
+    $("fix-picture").checked = !!p.image && state.settings.fixPicture;
+    $("fix-picture-label").textContent = p.image ? `지금 그림도 보여 주기 (이 컷 그림이 ${ai.ro} 전송돼)` : "지금 그림도 보여 주기 (아직 그림이 없는 컷이야)";
+    $("fix-redraw").checked = state.settings.fixRedraw;
+    $("fix-redraw-label").textContent = B.keys.get("novelai") ? "고친 뒤 바로 다시 그리기" : "고친 뒤 바로 다시 그리기 (NovelAI 토큰이 없어서 설정만 고쳐)";
+    $("fix-last").hidden = !p.fix;
+    if (p.fix)
+      $("fix-last").innerHTML = `<details class="compact-detail"><summary>지난번에 고친 것${p.fix.request ? ` · “${esc(p.fix.request.slice(0, 40))}${p.fix.request.length > 40 ? "…" : ""}”` : ""}</summary>${p.fix.note ? `<p>${esc(p.fix.note)}</p>` : ""}${p.fix.advice ? `<p class="fix-advice">${esc(p.fix.advice)}</p>` : ""}${fixChanges(p.fix.changes)}</details>`;
+    $("fix-status").textContent = "";
+    $("fix-dialog").showModal();
+  }
+  async function fixCut() {
+    if (busy) return;
+    const [pi, ci] = selected,
+      p = state.pages[pi][ci],
+      ai = B.planner(),
+      request = $("fix-request").value.trim(),
+      showPicture = !!p.image && $("fix-picture").checked,
+      redraw = $("fix-redraw").checked,
+      cutLabel = label();
+    if (!request && !showPicture) return ($("fix-status").textContent = p.image ? "어떻게 바꿀지 적어 줘. 그림을 보여 주면 비워 둬도 돼. AI가 그림을 보고 알아서 고쳐." : "어떻게 바꿀지 적어 줘.");
+    if (p.image) state.settings.fixPicture = showPicture;
+    state.settings.fixRedraw = redraw;
+    fixDraft = { uid: p.uid, text: request };
+    $("fix-dialog").close();
+    const entry = historyEntry(),
+      body = generationBody(pi, ci),
+      earlier = {};
+    // where a cast member who is not in this panel was last seen, in case the AI brings them into the frame
+    for (const c of state.globals.cast) {
+      if (p.actors.some((a) => a.id === c.id)) continue;
+      const seen = previousActor(c.id, pi, ci);
+      if (seen) earlier[c.id] = { states: seen.actor.states, sameScene: seen.scene === p.scene };
+    }
+    setBusy(true, `${ai.i} ${cutLabel} 컷을 ${showPicture ? "그림과 같이 " : ""}다시 보는 중…`);
+    try {
+      const jpeg = showPicture ? await panelSnapshot(pi, ci, L.geometry(state.layouts[pi], state.settings).boxes[ci]) : null,
+        fixed = await B.fixPanel({
+          body,
+          request,
+          jpeg,
+          lines: p.texts.filter((t) => T.BALLOONS.includes(t.kind) || t.kind === "caption").map((t) => t.text.replace(/\n/g, " ")),
+          before: neighbour(pi, ci, -1),
+          after: neighbour(pi, ci, 1),
+          earlier,
+          ai: ai.id,
+        });
+      if (!fixed.changes.length) return toast(`${ai.i} ${cutLabel} 컷에서 바꿀 게 없다고 했어. ${fixed.advice || fixed.note || "요청을 더 자세히 적어 줘."}`, true);
+      remember(entry);
+      for (const k of B.FIX_FIELDS) p[k] = fixed.panel[k];
+      p.actors = fixed.panel.actors;
+      p.fix = { request, note: fixed.note, advice: fixed.advice, changes: fixed.changes, model: fixed.model || "", at: new Date().toISOString(), sawPicture: fixed.sawPicture, drawn: false };
+      fixDraft = { uid: "", text: "" };
+      lastFix = { uid: p.uid, at: p.fix.at, entry };
+      changed();
+      renderEditor();
+      let drawError = "";
+      if (redraw && B.keys.get("novelai")) {
+        $("busy-label").textContent = `${cutLabel} 컷을 고친 설정으로 다시 그리는 중…`;
+        try {
+          p.image = await renderPanelImage(pi, ci);
+          p.fix.drawn = true;
+          changed();
+          renderEditor();
+        } catch (e) {
+          drawError = e.message;
+        }
+      }
+      if (drawError) toast(`${cutLabel} 컷 설정은 고쳤는데 그림은 못 그렸어: ${drawError}`, true);
+      else toast(p.fix.drawn ? `${cutLabel} 컷을 고치고 다시 그렸어. 전이 나으면 ↶ 되돌리기를 눌러.` : `${cutLabel} 컷 설정을 고쳤어. 바뀐 걸 보고 ‘다시 그리기’를 눌러 줘.`);
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      setBusy(false);
+      renderFixResult();
+      refreshAnlas();
+    }
+  }
+  /* What the last fix did, above the page, while that panel is selected and the fix is still in place. */
+  function renderFixResult() {
+    const p = state.pages[selected[0]]?.[selected[1]],
+      show = !!lastFix && !!p?.fix && p.uid === lastFix.uid && p.fix.at === lastFix.at,
+      box = $("fix-result");
+    box.hidden = !show;
+    if (!show) return;
+    const f = p.fix,
+      canUndo = undoStack[undoStack.length - 1] === lastFix.entry;
+    box.innerHTML = `<div class="fix-result-head"><strong>✦ ${label()} 컷을 고쳤어${f.drawn ? "" : " · 아직 다시 안 그렸어"}</strong><span class="fix-result-actions">${canUndo ? `<button type="button" class="btn small" data-fix-undo>↶ 되돌리기</button>` : ""}<button type="button" class="icon-btn" data-fix-close aria-label="닫기">×</button></span></div>${
+      f.note ? `<p class="fix-note">${esc(f.note)}</p>` : ""
+    }${f.advice ? `<p class="fix-advice"><b>직접 고칠 것</b> ${esc(f.advice)}</p>` : ""}<details class="compact-detail"><summary>바꾼 것 ${f.changes.length}개</summary>${fixChanges(f.changes)}</details>`;
   }
   /* Draws every panel that has no picture yet, one after another. */
   async function generateAll(options = {}) {
@@ -3446,6 +3566,31 @@ ${info.dropped.length ? table(["태그", "누구 · 어디서", "왜 뺐나"], i
     $("save-page").onclick = savePage;
     $("generate").onclick = generate;
     $("cut-redraw").onclick = generate;
+    $("cut-fix").onclick = openFix;
+    $("fix-open").onclick = openFix;
+    $("close-fix").onclick = () => $("fix-dialog").close();
+    $("fix-form").onsubmit = (e) => {
+      e.preventDefault();
+      fixCut();
+    };
+    $("fix-chips").onclick = (e) => {
+      const chip = e.target.closest("[data-fix-chip]");
+      if (!chip) return;
+      const box = $("fix-request"),
+        have = box.value.trim();
+      if (!have.includes(chip.dataset.fixChip)) box.value = (have ? `${have}, ` : "") + chip.dataset.fixChip;
+    };
+    $("fix-result").onclick = (e) => {
+      if (e.target.closest("[data-fix-undo]")) {
+        if (busy || !lastFix || undoStack[undoStack.length - 1] !== lastFix.entry) return;
+        lastFix = null;
+        restoreHistory(undoStack, redoStack);
+        toast("고치기 전의 설정과 그림으로 되돌렸어.");
+      } else if (e.target.closest("[data-fix-close]")) {
+        lastFix = null;
+        renderFixResult();
+      }
+    };
     $("cut-open").onclick = () => {
       setPane("cut");
       // on a phone the panel settings replace the page: start at their top

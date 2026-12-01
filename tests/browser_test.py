@@ -121,6 +121,7 @@ class Mocks:
         self.anlas, self.cast_requests, self.grok = 10234, [], []
         self.writer, self.writer_script = [], []  # NovelAI text API: requests seen, and per-request answers to force (None = normal)
         self.effect_requests = []  # the picture pass for sound effects and marks
+        self.fix_requests, self.fix_answers = [], []  # ✦ AI로 고치기: what was asked, and answers to force
 
     def attach(self, context):
         context.route("https://generativelanguage.googleapis.com/**", self.on_gemini)
@@ -145,6 +146,16 @@ class Mocks:
                                     {"text": "이건 문장이라서 빠져", "x": 0.5, "y": 0.5, "size": "M", "rotation": 0, "vertical": False, "background": "light"}],
                             "marks": [{"mark": "shake", "x": 0.2, "y": 0.4, "size": "M", "rotation": 4, "background": "light"},
                                       {"mark": "dance", "x": 0.5, "y": 0.5, "size": "M", "rotation": 0, "background": "light"}]} for n in listed]}
+
+    FIXED = {"note": "가리키는 동작이 장면 칸에 있어서 둘 다 하고 있었어. 민우 쪽으로 옮기고 상반신으로 당겼어.", "camera": "upper body", "composition": "centered", "interaction": "",
+             "mood": "calm", "setting": "", "common": "pointing, sign",
+             "actors": [{"id": 1, "expression": "smile", "action": "pointing", "tags": "looking at viewer", "states": [{"slot": "posture", "tags": "standing"}, {"slot": "outfit", "tags": "must be ignored"}], "side": "auto"}],
+             "advice": ""}
+
+    def fix(self, text, pictures):
+        """Stand-in for the story AI asked to set one panel again."""
+        self.fix_requests.append({"prompt": text, "pictures": pictures})
+        return self.fix_answers.pop(0) if self.fix_answers else self.FIXED
 
     def placement(self, request):
         """Stand-in for the vision model: balloons along the top, sound effects bottom-left on 'dark' art."""
@@ -180,7 +191,10 @@ class Mocks:
             return route.fulfill(status=200, content_type="application/json", body=json.dumps({"models": models}))
         if "gemini-9-gone" in req.url:
             return route.fulfill(status=404, content_type="application/json", body=json.dumps({"error": {"message": "model not found"}}))
-        if "inline_data" in (req.post_data or ""):
+        if "fixing ONE manga panel" in (req.post_data or ""):
+            parts = json.loads(req.post_data)["contents"][0]["parts"]
+            text = json.dumps(self.fix(parts[0]["text"], [part["inline_data"] for part in parts if "inline_data" in part]))
+        elif "inline_data" in (req.post_data or ""):
             text = json.dumps(self.placement(json.loads(req.post_data)))
         elif "list its cast" in (req.post_data or ""):
             self.cast_requests.append(req.post_data)
@@ -227,7 +241,9 @@ class Mocks:
                       {"id": "grok-code-fast-1", "aliases": [], "input_modalities": ["text"], "output_modalities": ["text"]},
                       {"id": "grok-imagine-image", "aliases": [], "input_modalities": ["text"], "output_modalities": ["image"]}]
             return route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps({"models": models}))
-        if isinstance(content, list) and any(part.get("type") == "image_url" for part in content):
+        if "fixing ONE manga panel" in text:
+            answer = self.fix(text, [part["image_url"]["url"] for part in content if part.get("type") == "image_url"] if isinstance(content, list) else [])
+        elif isinstance(content, list) and any(part.get("type") == "image_url" for part in content):
             # Same stand-in vision model as for Gemini: turn the parts into Gemini's shape and reuse it.
             parts = [{"inline_data": {"mime_type": "image/jpeg", "data": part["image_url"]["url"].split(",", 1)[1]}} if part.get("type") == "image_url"
                      else {"text": part["text"]} for part in content]
@@ -2045,6 +2061,208 @@ def run_look_negative(browser, url, mocks):
     broken.close()
 
 
+def run_fix(browser, url, mocks):
+    """V6.13: ✦ AI로 고치기. The story AI is told what the user wants for ONE panel, sees its prompt (and its picture,
+    if allowed), and sets the panel's composition and prompt again; the panel is drawn again; one undo brings back
+    both the old settings and the old picture."""
+    context = browser.new_context(viewport={"width": 1280, "height": 900})
+    mocks.attach(context)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(url)
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    cut = lambda s, i: s["pages"][i[0]][i[1]]
+    page.click("#page-svg .panel-group[data-cut='1']")
+    page.click("#cut-fix")
+    ok(page.locator("#keys-dialog[open]").count() == 1 and not page.locator("#fix-dialog[open]").count(), "without a story AI key the button asks for the key first")
+    page.fill("#gemini-key", GEMINI_KEY)
+    page.fill("#novelai-key", NOVELAI_TOKEN)
+    page.click("#keys-form button[type=submit]")
+    page.wait_for_selector("#keys-dialog", state="hidden")
+
+    # ---- no picture yet: a request is needed; settings only when "draw again" is off ----
+    page.locator("#cast-list .cast-item").nth(2).locator("[data-cast-field='look']").fill("old silver digital camera")  # any edit: the project is saved
+    before = cut(state_now(page), (0, 1))
+    page.click("#cut-fix")
+    page.wait_for_selector("#fix-dialog[open]")
+    ok(page.inner_text("#fix-title") == "1-2 컷 AI로 고치기" and page.is_disabled("#fix-picture") and not page.is_checked("#fix-picture") and page.is_checked("#fix-redraw"),
+       "the dialog names the panel; a panel without a picture has nothing to show; drawing again is on")
+    page.click("#fix-go")
+    ok("적어 줘" in page.inner_text("#fix-status") and page.locator("#fix-dialog[open]").count() == 1 and not mocks.fix_requests, "with neither a request nor a picture nothing is sent")
+    page.fill("#fix-request", "가리키는 쪽만 상반신으로")
+    page.click("[data-fix-chip='더 가까이서 크게']")
+    page.click("[data-fix-chip='더 가까이서 크게']")
+    ok(page.input_value("#fix-request") == "가리키는 쪽만 상반신으로, 더 가까이서 크게", "a quick request is added to what was typed, once")
+    page.uncheck("#fix-redraw")
+    drawn = len(mocks.novelai)
+    page.click("#fix-go")
+    wait_idle(page)
+    sent = mocks.fix_requests[-1]
+    ok(len(mocks.fix_requests) == 1 and not sent["pictures"] and '"""가리키는 쪽만 상반신으로, 더 가까이서 크게"""' in sent["prompt"] and "No picture is attached" in sent["prompt"]
+       and "민우가 오래된 카메라를 건넨다." in sent["prompt"] and "boy, short white hair, blue eyes" in sent["prompt"] and "이거, 받아." in sent["prompt"]
+       and "the panel before (same scene): 비가 멎은 옥상" in sent["prompt"] and "rooftop, after rain, sunset, orange sky" in sent["prompt"] and "민우 only:" in sent["prompt"],
+       "the AI gets the request, the panel, its dialogue, its neighbours, the scene, the cast and what is sent now; no picture")
+    s = state_now(page)
+    after = cut(s, (0, 1))
+    ok([after["camera"], after["composition"], after["common"], after["mood"]] == ["upper body", "centered", "sign", "calm"],
+       f"the scene fields are the answer's; a gesture the actor carries is not also said for the whole picture: {after['common']}")
+    ok([(a["id"], a["tags"], a["side"], a["states"]) for a in after["actors"]] == [(1, "smile, pointing, looking at viewer", "auto", [{"slot": "posture", "tags": "standing"}])],
+       f"who is in the frame, what they do and where they stand is the answer's; only a state of the moment can be set: {after['actors']}")
+    ok(after["summary"] == before["summary"] and after["texts"] == before["texts"] and after["aspect"] == before["aspect"] and after["scene"] == before["scene"] and after["uid"] == before["uid"]
+       and s["layouts"] == state(page)["layouts"], "the story, the lettering, the shape and the scene stay as they were")
+    labels = [c["label"] for c in after["fix"]["changes"]]
+    ok(after["fix"]["request"].startswith("가리키는 쪽만") and not after["fix"]["drawn"] and not after["fix"]["sawPicture"] and "카메라" in labels and "민우 · 표정·동작" in labels
+       and "민우 · 자세 (이 컷의 상태)" in labels and "하람 · 이 컷 그림에서 뺌" in labels and "민우 · 서는 쪽" in labels, f"what was asked and what changed is kept with the panel: {labels}")
+    ok(len(mocks.novelai) == drawn and not after.get("image") and not s["settings"]["fixRedraw"], "with drawing again off nothing is drawn, and the choice is remembered")
+    strip = page.inner_text("#fix-result")
+    ok(page.locator("#fix-result").is_visible() and "1-2 컷을 고쳤어" in strip and "아직 다시 안 그렸어" in strip and "민우 쪽으로 옮기고" in strip and "바꾼 것 8개" in strip and page.locator("[data-fix-undo]").count() == 1,
+       f"the result is shown above the page with the AI's note and a way back: {strip}")
+    page.click("#fix-result summary")
+    ok("medium shot" in page.inner_text("#fix-result .fix-changes") and "upper body" in page.inner_text("#fix-result .fix-changes"), "the list shows before and after")
+    page.click("#open-debug")
+    page.wait_for_selector("#debug-dialog[open]")
+    record = page.inner_text("[data-debug='fix']")
+    ok("요청: 가리키는 쪽만 상반신으로" in record and "그림 없이 고침" in record and "upper body" in record and "{{standing}}" in page.locator("[data-debug-text='character']").first.inner_text(),
+       "the inspector keeps the record, and the prompt it shows is the fixed one")
+    page.click("#close-debug")
+    page.click("#page-svg .panel-group[data-cut='0']")
+    ok(page.locator("#fix-result").is_hidden(), "the result belongs to its panel: another panel does not show it")
+    page.click("#page-svg .panel-group[data-cut='1']")
+    page.click("[data-fix-undo]")
+    s = state_now(page)
+    ok(cut(s, (0, 1)) == before and page.locator("#fix-result").is_hidden() and "되돌렸어" in page.inner_text("#toast"), "the way back restores the panel exactly, and the result goes away")
+
+    # ---- with a picture: the picture is shown, the panel is drawn again, one undo brings back settings and picture ----
+    page.click("#cut-redraw")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('컷을 그렸어')", timeout=30000)
+    wait_idle(page)
+    s = state_now(page)
+    before = cut(s, (0, 1))
+    page.click("#fix-open")
+    page.wait_for_selector("#fix-dialog[open]")
+    ok(not page.is_disabled("#fix-picture") and page.is_checked("#fix-picture") and "Gemini로 전송돼" in page.inner_text("#fix-picture-label") and not page.is_checked("#fix-redraw") and page.input_value("#fix-request") == "",
+       "a drawn panel offers to show its picture, saying where it goes; the request box starts empty after a finished fix")
+    page.check("#fix-redraw")
+    drawn = len(mocks.novelai)
+    page.click("#fix-go")
+    wait_idle(page)
+    sent = mocks.fix_requests[-1]
+    ok(len(sent["pictures"]) == 1 and sent["pictures"][0]["mime_type"] == "image/jpeg" and len(sent["pictures"][0]["data"]) > 500 and "The user gave no instruction" in sent["prompt"]
+       and "The panel's current picture is attached" in sent["prompt"], "with the picture shown an empty request is fine: the AI is told to look")
+    s = state_now(page)
+    after = cut(s, (0, 1))
+    request = mocks.novelai[-1]
+    ok(len(mocks.novelai) == drawn + 1 and after["image"]["image"] != before["image"]["image"] and after["fix"]["drawn"] and after["fix"]["sawPicture"]
+       and "upper body" in request["input"] and "{{standing}}" in request["parameters"]["v4_prompt"]["caption"]["char_captions"][0]["char_caption"] and len(request["parameters"]["v4_prompt"]["caption"]["char_captions"]) == 1,
+       "the panel is drawn again once, from the fixed settings")
+    ok("고치고 다시 그렸어" in page.inner_text("#toast") and "아직 다시 안 그렸어" not in page.inner_text("#fix-result"), "the screen says it was fixed and drawn")
+    page.click("#undo")
+    s = state_now(page)
+    ok(cut(s, (0, 1)) == before, "one undo brings back the old settings and the old picture together")
+    page.click("#redo")
+    ok(cut(state_now(page), (0, 1))["camera"] == "upper body", "and redo applies the fix again")
+    page.click("#undo")
+
+    # ---- what the answer may and may not do ----
+    page.click("#page-svg .panel-group[data-cut='5']")  # the last panel of page 1 shows only the camera (a prop)
+    mocks.fix_answers.append({"note": "하람이 화면을 보는 걸로 바꿨어.", "camera": "close-up", "composition": "", "interaction": "", "mood": "", "setting": "", "common": "",
+                              "actors": [{"id": 2, "expression": "surprised", "action": "", "tags": "looking down", "states": [], "side": "right"}, {"id": 2, "expression": "x", "action": "", "tags": "", "states": [], "side": "auto"},
+                                         {"id": 99, "expression": "smile", "action": "", "tags": "", "states": [], "side": "auto"}, {"id": 3, "expression": "", "action": "", "tags": "close-up", "states": [], "side": "auto"}],
+                              "advice": "두 인물의 고정 외형이 비슷해. 하람 쪽에 다른 점을 하나 넣어 줘."})
+    page.click("#cut-fix")
+    page.fill("#fix-request", "하람도 나오게")
+    page.uncheck("#fix-redraw")
+    page.click("#fix-go")
+    wait_idle(page)
+    after = cut(state_now(page), (0, 5))
+    ok([(a["id"], a["tags"], a["side"], a["states"]) for a in after["actors"]] == [(2, "surprised, looking down", "right", []), (3, "close-up", "auto", [])],
+       f"an unknown id and a repeated one are dropped; someone brought into the frame has no state of the moment the answer did not give: {after['actors']}")
+    ok("직접 고칠 것" in page.inner_text("#fix-result") and "다른 점을 하나" in page.inner_text("#fix-result .fix-advice"), "what the user has to change by hand is shown")
+    page.click("[data-fix-undo]")
+    mocks.fix_answers.append({"note": "", "camera": "", "composition": "", "interaction": "", "mood": "", "setting": "", "common": "", "actors": [], "advice": ""})
+    before = cut(state_now(page), (0, 5))
+    page.click("#cut-fix")
+    page.fill("#fix-request", "뭔가 이상해")
+    page.click("#fix-go")
+    wait_idle(page)
+    ok("빈 답" in page.inner_text("#toast") and cut(state_now(page), (0, 5)) == before and page.locator("#fix-result").is_hidden(), "an empty answer changes nothing and says so")
+    page.click("#cut-fix")
+    ok(page.input_value("#fix-request") == "뭔가 이상해", "what was typed is still there to try again")
+    page.click("#close-fix")
+    same = {k: before[k] for k in ["camera", "composition", "interaction", "mood", "setting", "common"]}
+    mocks.fix_answers.append({"note": "지금 설정이 맞아.", **same, "actors": [{"id": 3, "expression": "", "action": "", "tags": before["actors"][0]["tags"], "states": [], "side": "auto"}], "advice": ""})
+    undo_off = page.is_disabled("#undo")
+    page.click("#cut-fix")
+    page.click("#fix-go")
+    wait_idle(page)
+    ok("바꿀 게 없다고" in page.inner_text("#toast") and "지금 설정이 맞아." in page.inner_text("#toast") and cut(state_now(page), (0, 5)) == before and page.is_disabled("#undo") == undo_off,
+       "an answer that changes nothing leaves no undo step")
+    # ---- the record stays with the project ----
+    page.click("#page-svg .panel-group[data-cut='1']")
+    page.click("#cut-fix")
+    page.fill("#fix-request", "민우만 크게")
+    page.uncheck("#fix-redraw")
+    page.click("#fix-go")
+    wait_idle(page)
+    settle(page)
+    page.reload()
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    page.click("#page-svg .panel-group[data-cut='1']")
+    kept = cut(state_now(page), (0, 1))
+    ok(kept["camera"] == "upper body" and kept["fix"]["request"] == "민우만 크게" and len(kept["fix"]["changes"]) == 8 and page.locator("#fix-result").is_hidden(), "after a reload the fixed panel and its record are still there; the result box is not")
+    page.click("#cut-fix")
+    page.wait_for_selector("#fix-dialog[open]")
+    ok("지난번에 고친 것" in page.inner_text("#fix-last") and "민우만 크게" in page.inner_text("#fix-last") and not page.is_checked("#fix-redraw"), "the dialog shows what was done last time, and remembers the switches")
+    page.click("#close-fix")
+    ok(not errors, f"no page errors: {errors}")
+    context.close()
+
+    # ---- on a phone, with Grok ----
+    phone = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+    mocks.attach(phone)
+    page = phone.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(url)
+    page.wait_for_selector("#quick-make")
+    page.tap("#api-settings")
+    page.fill("#grok-key", GROK_KEY)
+    page.fill("#novelai-key", NOVELAI_TOKEN)
+    page.click("#keys-form button[type=submit]")
+    page.tap("#pane-nav [data-pane='page']")
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    box = page.locator("#page-svg .panel-group[data-cut='1'] polygon.panel-frame").bounding_box()
+    page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    bar = page.locator("#cut-bar").bounding_box()
+    buttons = page.evaluate("""() => [...document.querySelectorAll('#cut-bar button')].map(e => { const r = e.getBoundingClientRect(); return [e.id, Math.round(r.left), Math.round(r.right), Math.round(r.height), e.scrollWidth > e.clientWidth + 1]; })""")
+    ok([b[0] for b in buttons] == ["cut-redraw", "cut-fix", "cut-open"] and all(b[1] >= bar["x"] and b[2] <= bar["x"] + bar["width"] + 1 and b[3] >= 38 and not b[4] for b in buttons)
+       and page.locator("#cut-bar-label").bounding_box()["width"] > 30, f"the bar holds draw, fix and settings, finger sized, inside the screen: {buttons}")
+    page.tap("#cut-redraw")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('컷을 그렸어')", timeout=30000)
+    wait_idle(page)
+    page.tap("#cut-fix")
+    page.wait_for_selector("#fix-dialog[open]")
+    dialog = page.locator("#fix-dialog").bounding_box()
+    ok(dialog["x"] >= 0 and dialog["x"] + dialog["width"] <= 390 and page.evaluate("document.querySelector('#fix-dialog').scrollWidth <= document.querySelector('#fix-dialog').clientWidth + 1")
+       and "Grok으로 전송돼" in page.inner_text("#fix-picture-label"), f"the dialog fits a phone: {dialog}")
+    page.screenshot(path=str(SHOTS / "phone_fix_dialog.png"))
+    page.fill("#fix-request", "더 가까이")
+    asked = len(mocks.fix_requests)
+    page.tap("#fix-go")
+    wait_idle(page)
+    sent = mocks.fix_requests[-1]
+    ok(len(mocks.fix_requests) == asked + 1 and len(sent["pictures"]) == 1 and sent["pictures"][0].startswith("data:image/jpeg;base64,") and '"""더 가까이"""' in sent["prompt"], "Grok gets the request and the picture")
+    after = state_now(page)["pages"][0][1]
+    ok(after["camera"] == "upper body" and after["fix"]["drawn"] and page.locator("#fix-result").is_visible()
+       and page.evaluate("document.documentElement.scrollWidth <= innerWidth") and page.locator("[data-fix-undo]").bounding_box()["height"] >= 38, "the panel is fixed and drawn; the result fits the phone")
+    page.screenshot(path=str(SHOTS / "phone_fix_result.png"))
+    page.tap("[data-fix-undo]")
+    ok(state_now(page)["pages"][0][1]["camera"] == "medium shot", "and the way back works with a finger")
+    ok(not errors, f"no page errors on the phone: {errors}")
+    phone.close()
+
+
 def main():
     if not CHROME:
         print("SKIP: no Chrome/Chromium found")
@@ -2062,6 +2280,7 @@ def main():
         run_save_desktop(browser, url, mocks)
         run_helper(browser, url, mocks)
         run_look_negative(browser, url, mocks)
+        run_fix(browser, url, mocks)
         browser.close()
     server.shutdown()
     print(f"PASS: {checks} browser checks (desktop + phone, Gemini/Grok/NovelAI mocked). Screenshots in {SHOTS}")

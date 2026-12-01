@@ -72,7 +72,21 @@
     // How the AI splits a story into panels: "auto" = long stories in two steps (storyboard, then all pages at
     // the same time); "once" = always one request, as before V6.10.
     planSplit: "auto",
+    // ✦ AI로 고치기: show the story AI the panel's current picture, and draw the panel again right after the fix.
+    fixPicture: true,
+    fixRedraw: true,
   };
+  /* The record of the last ✦ AI로 고치기 on a panel: what was asked, what the AI said and what it changed. */
+  function panelFix(f) {
+    if (!f || typeof f !== "object" || Array.isArray(f)) return null;
+    const text = (v, max) => (typeof v === "string" ? v.slice(0, max) : ""),
+      changes = (Array.isArray(f.changes) ? f.changes : [])
+        .filter((c) => c && typeof c === "object" && typeof c.label === "string")
+        .slice(0, 30)
+        .map((c) => ({ label: c.label.slice(0, 80), before: text(c.before, 600), after: text(c.after, 600) }));
+    if (!changes.length && !text(f.note, 1)) return null;
+    return { request: text(f.request, 600), note: text(f.note, 400), advice: text(f.advice, 500), changes, model: text(f.model, 80), at: text(f.at, 40), sawPicture: f.sawPicture === true, drawn: f.drawn === true };
+  }
   const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
   /* Who is in a brand-new panel: the first two characters of the cast, like the two-character editor did. */
   const defaultActors = (cast) =>
@@ -167,6 +181,8 @@
         ).filter((a) => cast.some((c) => c.id === a.id));
         v.scene = scenes.some((s) => s.id === Number(p.scene)) ? Number(p.scene) : 0;
         v.raw = typeof p.raw === "string" ? p.raw.slice(0, 6000) : "";
+        const fix = panelFix(p.fix);
+        if (fix) v.fix = fix;
         v.imageFit = p.imageFit === "contain" ? "contain" : "cover";
         v.imageZoom = L.clamp(p.imageZoom ?? 1, 1, 5);
         v.focusX = L.clamp(p.focusX ?? 50, 0, 100);
@@ -241,6 +257,8 @@
     settings.cameraFilter = obj.settings?.cameraFilter !== false;
     settings.fillBlankCast = obj.settings?.fillBlankCast !== false;
     settings.planSplit = obj.settings?.planSplit === "once" ? "once" : "auto";
+    settings.fixPicture = obj.settings?.fixPicture !== false;
+    settings.fixRedraw = obj.settings?.fixRedraw !== false;
     // Notes from the last planning run: which states were corrected and why.
     const info = obj.planInfo && typeof obj.planInfo === "object" ? obj.planInfo : {};
     const planInfo = {
