@@ -122,6 +122,7 @@ class Mocks:
         self.writer, self.writer_script = [], []  # NovelAI text API: requests seen, and per-request answers to force (None = normal)
         self.effect_requests = []  # the picture pass for sound effects and marks
         self.fix_requests, self.fix_answers = [], []  # ✦ AI로 고치기: what was asked, and answers to force
+        self.detail = False  # True: pictures as heavy as real ones (about half a megabyte), for the memory checks
 
     def attach(self, context):
         context.route("https://generativelanguage.googleapis.com/**", self.on_gemini)
@@ -198,7 +199,7 @@ class Mocks:
             text = json.dumps(self.placement(json.loads(req.post_data)))
         elif "list its cast" in (req.post_data or ""):
             self.cast_requests.append(req.post_data)
-            text = json.dumps({"cast": [{"id": 1, "name": "x", "kind": "character", "look": "ignored"}, {"id": 9, "name": "상어", "kind": "character", "look": "grey shark, white belly"}, {"id": 10, "name": "낚싯대", "kind": "prop", "look": "wooden fishing rod"}]})
+            text = json.dumps({"cast": [{"id": 1, "name": "x", "kind": "character", "look": "ignored"}, {"id": 9, "name": "여우", "kind": "character", "look": "red fox, white belly"}, {"id": 10, "name": "낚싯대", "kind": "prop", "look": "wooden fishing rod"}]})
         else:
             if "Reply with the JSON" in (req.post_data or ""):
                 text = json.dumps({"ok": True})
@@ -250,7 +251,7 @@ class Mocks:
             answer = self.placement({"contents": [{"parts": parts}]})
         elif "list its cast" in text:
             self.cast_requests.append(text)
-            answer = {"cast": [{"id": 1, "name": "x", "kind": "character", "look": "ignored"}, {"id": 9, "name": "상어", "kind": "character", "look": "grey shark, white belly"}, {"id": 11, "name": "등대", "kind": "prop", "look": "white lighthouse"}]}
+            answer = {"cast": [{"id": 1, "name": "x", "kind": "character", "look": "ignored"}, {"id": 9, "name": "여우", "kind": "character", "look": "red fox, white belly"}, {"id": 11, "name": "등대", "kind": "prop", "look": "white lighthouse"}]}
         elif "Reply with the JSON" in text:
             answer = {"ok": True}
         else:
@@ -338,6 +339,8 @@ class Mocks:
             for y in range(0, h, 64):
                 if (x // 64 + y // 64) % 2:
                     image.paste(((x // 4) % 255, (y // 5) % 255, 160), (x, y, x + 64, y + 64))
+        if self.detail:  # texture that does not compress, like a real drawing
+            image = Image.blend(image, Image.frombytes("RGB", (w, h), os.urandom(w * h * 3)), 0.35)
         fmt = "WEBP" if params.get("image_format") == "webp" else "PNG"
         raw = io.BytesIO()
         image.save(raw, fmt)
@@ -365,12 +368,26 @@ def backup(page):
     page.click("#backup-project")
 
 
+READ_SAVED = """() => new Promise((resolve, reject) => {
+        // V6.14.1: the record holds a mark where a picture was; the picture's text is in the "blobs" store.
+        const r = indexedDB.open('manga-tag-studio-v6', 1);
+        r.onsuccess = () => { const tx = r.result.transaction(['projects', 'blobs']), g = tx.objectStore('projects').get('current'), a = tx.objectStore('blobs').getAll(), k = tx.objectStore('blobs').getAllKeys();
+            tx.oncomplete = () => { const blobs = new Map(k.result.map((id, i) => [id, a.result[i]])), MARK = '\u0001blob:';
+                const un = (v) => typeof v === 'string' && v.startsWith(MARK) ? (blobs.has(v.slice(MARK.length)) ? blobs.get(v.slice(MARK.length)) : 'MISSING ' + v.slice(MARK.length))
+                    : Array.isArray(v) ? v.map(un) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([key, x]) => [key, un(x)])) : v;
+                r.result.close(); resolve(RAW ? { record: g.result, keys: k.result, sizes: a.result.map((x) => x.length) } : un(g.result)); };
+            tx.onerror = () => reject(tx.error); };
+        r.onerror = () => reject(r.error); })"""
+
+
 def state(page):
-    return page.evaluate("""() => new Promise((resolve, reject) => {
-        const r = indexedDB.open('manga-tag-studio-v5', 1);
-        r.onsuccess = () => { const g = r.result.transaction('projects').objectStore('projects').get('current');
-            g.onsuccess = () => resolve(g.result); g.onerror = () => reject(g.error); };
-        r.onerror = () => reject(r.error); })""")
+    """The project as it is saved in the browser, pictures put back in."""
+    return page.evaluate(READ_SAVED.replace("RAW", "false"))
+
+
+def saved_raw(page):
+    """The saved record as it is (marks instead of pictures), the ids of the saved pictures and their sizes."""
+    return page.evaluate(READ_SAVED.replace("RAW", "true"))
 
 
 def wait_idle(page, quiet=1200, timeout=90000):
@@ -506,7 +523,7 @@ def run_desktop(browser, url, mocks):
     # --- slant setting
     page.select_option("#doujin-slant", "0")
     straight = page.evaluate("""() => new Promise(r => setTimeout(() => {
-        const q = indexedDB.open('manga-tag-studio-v5', 1); q.onsuccess = () => { const g = q.result.transaction('projects').objectStore('projects').get('current');
+        const q = indexedDB.open('manga-tag-studio-v6', 1); q.onsuccess = () => { const g = q.result.transaction('projects').objectStore('projects').get('current');
         g.onsuccess = () => r(g.result.layouts.every(l => l.rects.every(v => Object.values(v.slants).every(s => Math.abs(s) < 0.01)))); }; }, 700))""")
     ok(straight, "slant 'none' straightens every automatic page")
     page.select_option("#doujin-slant", "1")
@@ -535,7 +552,7 @@ def run_desktop(browser, url, mocks):
     ok(len(page.input_value("#story")) == 60000 and "꽉 찼어" in page.inner_text("#story-count"), "the field stops at 60,000 characters and says so")
 
     # --- Gemini answers with no panels (a quiet refusal): retried once, then explained; nothing is replaced
-    page.fill("#story", "바닷가에 사는 무언가가 낚시를 하다가 상어를 만난다. 둘은 친구가 된다.")
+    page.fill("#story", "바닷가에 사는 무언가가 낚시를 하다가 여우를 만난다. 둘은 친구가 된다.")
     page.fill("#page-count", "2")
     before_pages = json.dumps(state(page)["pages"])
     plan_calls = len([g for g in mocks.gemini if g["body"] and "<story>" in g["body"]])
@@ -570,23 +587,23 @@ def run_desktop(browser, url, mocks):
     st, _ = plan_with(answer([], both))
     ok(names(st) == [(1, "민우"), (2, "하람"), (3, "낡은 카메라")] and who(st) == [(1, "grinning"), (2, "smiling")], f"an answer with an empty cast list keeps the cast and the actors: {who(st)}")
     page.click("#undo")
-    st, _ = plan_with(answer([{"id": 4, "name": "상어", "kind": "character", "look": "grey shark", "outfit": ""}], both + [{"id": 4, "tags": "biting", "states": [], "side": "auto"}]))
-    ok(names(st)[-1] == (4, "상어") and who(st) == [(1, "grinning"), (2, "smiling"), (4, "biting")], f"an answer that lists only the newcomer does not drop the others: {who(st)}")
+    st, _ = plan_with(answer([{"id": 4, "name": "여우", "kind": "character", "look": "red fox", "outfit": ""}], both + [{"id": 4, "tags": "biting", "states": [], "side": "auto"}]))
+    ok(names(st)[-1] == (4, "여우") and who(st) == [(1, "grinning"), (2, "smiling"), (4, "biting")], f"an answer that lists only the newcomer does not drop the others: {who(st)}")
     page.click("#undo")
     renumbered = [{"id": 1, "name": "민우", "kind": "character", "look": "rewritten by the planner", "outfit": "rewritten too"},
-                  {"id": 2, "name": "상어", "kind": "character", "look": "grey shark", "outfit": ""}, {"id": 3, "name": "하람", "kind": "character", "look": "", "outfit": ""}]
+                  {"id": 2, "name": "여우", "kind": "character", "look": "red fox", "outfit": ""}, {"id": 3, "name": "하람", "kind": "character", "look": "", "outfit": ""}]
     st, told = plan_with(answer(renumbered, [{"id": 2, "tags": "biting", "states": [], "side": "left"}, {"id": 3, "tags": "smiling", "states": [], "side": "right"}], [{"speaker": 3, "text": "안녕", "tone": "speech"}]))
-    ok(names(st) == [(1, "민우"), (2, "하람"), (3, "낡은 카메라"), (4, "상어")] and who(st) == [(2, "smiling"), (4, "biting")],
-       f"a renumbering answer: 하람 keeps 'smiling', the shark gets its own number, the prop is left alone: {names(st)} {who(st)}")
+    ok(names(st) == [(1, "민우"), (2, "하람"), (3, "낡은 카메라"), (4, "여우")] and who(st) == [(2, "smiling"), (4, "biting")],
+       f"a renumbering answer: 하람 keeps 'smiling', the fox gets its own number, the prop is left alone: {names(st)} {who(st)}")
     ok(st["pages"][0][0]["texts"][0]["speaker"] == 2, "the balloon still belongs to 하람")
     ok([(c["look"], c["outfit"]) for c in st["globals"]["cast"][:2]] == [("boy, short white hair, blue eyes", "dark jacket"), ("boy, short black hair, green eyes", "light jacket")], "the looks and outfits the user wrote are not overwritten")
     ok("등장인물 1개를 목록에 더했어" in told and "바로잡았어" in told and any("‘하람’: 답이 번호를 3번으로 바꿔 적었지만" in n for n in st["planInfo"]["notes"])
-       and any("‘상어’: 답이 2번을 썼지만 그 번호는 ‘하람’ 거라서 새 번호(4번)" in n for n in st["planInfo"]["notes"]), f"the corrections are reported: {told}")
+       and any("‘여우’: 답이 2번을 썼지만 그 번호는 ‘하람’ 거라서 새 번호(4번)" in n for n in st["planInfo"]["notes"]), f"the corrections are reported: {told}")
     # the same character listed twice can be folded into one
     ok(page.locator("#cast-list [data-cast-merge]").count() == 4, "every cast member can be merged into another")
     page.locator("#cast-list .cast-item").nth(3).locator("[data-cast-merge]").select_option("2")
     st = state_now(page)
-    ok(names(st) == [(1, "민우"), (2, "하람"), (3, "낡은 카메라")] and who(st) == [(2, "smiling")] and "‘상어’을(를) ‘하람’(으)로 합쳤어" in page.inner_text("#toast"), f"merging moves the panels over and removes the extra entry: {who(st)}")
+    ok(names(st) == [(1, "민우"), (2, "하람"), (3, "낡은 카메라")] and who(st) == [(2, "smiling")] and "‘여우’을(를) ‘하람’(으)로 합쳤어" in page.inner_text("#toast"), f"merging moves the panels over and removes the extra entry: {who(st)}")
     page.click("#undo"); page.click("#undo")
     # blank looks may be filled in, unless the switch is off
     haram = page.locator("#cast-list .cast-item").nth(1)
@@ -607,7 +624,7 @@ def run_desktop(browser, url, mocks):
     page.evaluate("window.MangaStudioTest = { retryWait: 0.2 }")
     mocks.novelai.clear()
     mocks.fail_next.append(429)
-    page.fill("#story", "바닷가에 사는 무언가가 낚시를 하다가 상어를 만난다. 둘은 친구가 된다.")
+    page.fill("#story", "바닷가에 사는 무언가가 낚시를 하다가 여우를 만난다. 둘은 친구가 된다.")
     page.fill("#page-count", "2")
     page.click("#quick-make")
     page.wait_for_function("document.querySelector('#batch-status').textContent.includes('효과음은 컷을 다 고친 뒤')", timeout=90000)
@@ -680,32 +697,32 @@ def run_desktop(browser, url, mocks):
     ok(page.locator("#cast-list .cast-item").count() == 4 and page.inner_text("#cast-count") == "4/12", "the cast list shows every member")
     page.click("#cast-add")
     fresh = page.locator("#cast-list .cast-item").last
-    fresh.locator("[data-cast-field='name']").fill("상어")
-    fresh.locator("[data-cast-field='look']").fill("grey shark, white belly")
-    ok(page.locator("#actor-list .actor-item").count() == 5 and "상어" in page.inner_text("#actor-list"), "a new cast member can be put into panels at once")
+    fresh.locator("[data-cast-field='name']").fill("여우")
+    fresh.locator("[data-cast-field='look']").fill("red fox, white belly")
+    ok(page.locator("#actor-list .actor-item").count() == 5 and "여우" in page.inner_text("#actor-list"), "a new cast member can be put into panels at once")
     page.locator("#actor-list .actor-item").last.locator("[data-actor-field='on']").check()
-    shark = page.locator("#actor-list .actor-item").last
-    shark.locator("[data-actor-field='tags']").fill("jumping")
-    shark.locator("[data-state-add]").click()
-    shark = page.locator("#actor-list .actor-item").last
-    ok(shark.locator("[data-state-field='slot']").input_value() == "outfit" and shark.locator("[data-state-badge]").inner_text() == "", "a new state row starts in the first free slot, without a badge until it has tags")
-    shark.locator("[data-state-field='slot']").select_option("face")
-    shark = page.locator("#actor-list .actor-item").last
-    shark.locator("[data-state-field='tags']").fill("open mouth")
-    ok(shark.locator("[data-state-badge]").inner_text() == "시작", "a state that was not there before is marked as a start")
-    shark.locator("[data-actor-field='side']").select_option("right")
+    fox = page.locator("#actor-list .actor-item").last
+    fox.locator("[data-actor-field='tags']").fill("jumping")
+    fox.locator("[data-state-add]").click()
+    fox = page.locator("#actor-list .actor-item").last
+    ok(fox.locator("[data-state-field='slot']").input_value() == "outfit" and fox.locator("[data-state-badge]").inner_text() == "", "a new state row starts in the first free slot, without a badge until it has tags")
+    fox.locator("[data-state-field='slot']").select_option("face")
+    fox = page.locator("#actor-list .actor-item").last
+    fox.locator("[data-state-field='tags']").fill("open mouth")
+    ok(fox.locator("[data-state-badge]").inner_text() == "시작", "a state that was not there before is marked as a start")
+    fox.locator("[data-actor-field='side']").select_option("right")
     settle(page)
     st = state(page)
-    shark_id = st["globals"]["cast"][-1]["id"]
-    ok(shark_id == 8 and st["pages"][0][0]["actors"] == [{"id": 1, "tags": "standing, smile", "states": [], "side": "left"}, {"id": 8, "tags": "jumping", "states": [{"slot": "face", "tags": "open mouth"}], "side": "right"}],
+    fox_id = st["globals"]["cast"][-1]["id"]
+    ok(fox_id == 8 and st["pages"][0][0]["actors"] == [{"id": 1, "tags": "standing, smile", "states": [], "side": "left"}, {"id": 8, "tags": "jumping", "states": [{"slot": "face", "tags": "open mouth"}], "side": "right"}],
        f"the panel stores who is in it, in cast order: {st['pages'][0][0]['actors']}")
-    ok("grey shark, white belly, {{open mouth}}, {{jumping}}" in page.locator("#preview-characters").text_content() and "상어" in page.locator("#preview-characters").text_content(), "the copy-paste prompts list every character of the panel")
+    ok("red fox, white belly, {{open mouth}}, {{jumping}}" in page.locator("#preview-characters").text_content() and "여우" in page.locator("#preview-characters").text_content(), "the copy-paste prompts list every character of the panel")
     scene_seed = st["scenes"][0]["seed"]
     mocks.novelai.clear()
     page.click("#generate")
     page.wait_for_function("document.querySelector('#generate-status').textContent.includes('완료')", timeout=30000)
     sent = mocks.novelai[-1]["parameters"]
-    ok([c["char_caption"] for c in sent["v4_prompt"]["caption"]["char_captions"]][-1] == "grey shark, white belly, {{open mouth}}, {{jumping}}" and sent["use_coords"] is True
+    ok([c["char_caption"] for c in sent["v4_prompt"]["caption"]["char_captions"]][-1] == "red fox, white belly, {{open mouth}}, {{jumping}}" and sent["use_coords"] is True
        and [c["centers"][0]["x"] for c in sent["v4_prompt"]["caption"]["char_captions"]] == [0.3, 0.7], "the edited cast, state and side reach NovelAI")
     ok(sent["seed"] != scene_seed, "drawing a panel again uses a new seed, so it gives a different picture")
     page.wait_for_function(f"document.querySelector('.inspector [data-anlas]').textContent === 'Anlas {mocks.anlas:,} 남음'", timeout=10000)
@@ -842,13 +859,13 @@ def run_desktop(browser, url, mocks):
     page.click("#cast-extract")
     page.wait_for_function("document.querySelector('#toast').textContent.includes('등장인물 1개를 더했어')", timeout=20000)
     names = [c["name"] for c in state_now(page)["globals"]["cast"]]
-    ok(names == ["민우", "하람", "낡은 카메라", "문어 괴물", "상어", "낚싯대"] and "Existing cast" in mocks.cast_requests[-1] and "상어" in mocks.cast_requests[-1],
+    ok(names == ["민우", "하람", "낡은 카메라", "문어 괴물", "여우", "낚싯대"] and "Existing cast" in mocks.cast_requests[-1] and "여우" in mocks.cast_requests[-1],
        f"cast from the story: new members are added, a repeated name is not doubled: {names}")
     page.locator("#cast-list .cast-item", has=page.locator("[data-cast-field='name'][value='낡은 카메라']")).locator("[data-cast-remove]").click()
-    page.locator("#cast-list .cast-item").nth(3).locator("[data-cast-remove]").click()  # 상어: used in a panel, asks first (auto-accepted)
+    page.locator("#cast-list .cast-item").nth(3).locator("[data-cast-remove]").click()  # 여우: used in a panel, asks first (auto-accepted)
     settle(page)
     st = state(page)
-    ok([c["name"] for c in st["globals"]["cast"]] == ["민우", "하람", "문어 괴물", "낚싯대"] and all(a["id"] != shark_id for p in st["pages"] for c in p for a in c["actors"])
+    ok([c["name"] for c in st["globals"]["cast"]] == ["민우", "하람", "문어 괴물", "낚싯대"] and all(a["id"] != fox_id for p in st["pages"] for c in p for a in c["actors"])
        and page.locator("#actor-list .actor-item").count() == 4, "removing a cast member also takes it out of every panel")
 
     # --- lettering mode: add, type, drag, resize, aim the tail, stickers, delete
@@ -1149,10 +1166,10 @@ def run_desktop(browser, url, mocks):
     page.fill("#plan-paste", '{"pages":[{"panels":[]}]}')
     page.click("#apply-pasted-plan")
     ok("컷이 하나도 없어" in page.inner_text("#paste-status"), f"an empty pasted plan is explained: {page.inner_text('#paste-status')}")
-    page.fill("#plan-paste", json.dumps({"페이지": [{"컷": ["상어가 나타난다", "둘이 웃는다"]}]}, ensure_ascii=False))
+    page.fill("#plan-paste", json.dumps({"페이지": [{"컷": ["여우가 나타난다", "둘이 웃는다"]}]}, ensure_ascii=False))
     page.click("#apply-pasted-plan")
     settle(page)
-    ok([p["summary"] for p in state(page)["pages"][0]] == ["상어가 나타난다", "둘이 웃는다"], "a pasted plan with Korean keys and plain sentences is applied")
+    ok([p["summary"] for p in state(page)["pages"][0]] == ["여우가 나타난다", "둘이 웃는다"], "a pasted plan with Korean keys and plain sentences is applied")
     page.click("#undo")
     page.click("#paste-plan")
     page.fill("#plan-paste", "{ this is not json")
@@ -1206,7 +1223,7 @@ def run_desktop(browser, url, mocks):
     page.wait_for_function("document.querySelector('#toast').textContent.includes('등장인물')", timeout=20000)
     settle(page)
     names = [c["name"] for c in state(page)["globals"]["cast"]]
-    ok("상어" in names and "등대" in names and len(mocks.grok) == 1 and "list its cast" in mocks.grok[0]["text"] and mocks.grok[0]["body"]["response_format"]["type"] == "json_object", f"Grok finds the cast: {names}")
+    ok("여우" in names and "등대" in names and len(mocks.grok) == 1 and "list its cast" in mocks.grok[0]["text"] and mocks.grok[0]["body"]["response_format"]["type"] == "json_object", f"Grok finds the cast: {names}")
     dialogs.clear()
     sent_before = len(mocks.placements)
     page.click("#quick-make")
@@ -1219,7 +1236,7 @@ def run_desktop(browser, url, mocks):
     ok(plan_req["auth"] == "Bearer " + GROK_KEY and GROK_KEY not in plan_req["url"] and plan_req["url"] == "https://api.x.ai/v1/chat/completions", "the Grok key travels in the Authorization header only")
     schema = plan_req["body"]["response_format"]
     ok(plan_req["body"]["model"] == "grok-4.7" and schema["type"] == "json_schema" and schema["json_schema"]["strict"] and "propertyOrdering" not in json.dumps(schema), "the plan is asked for as strict JSON Schema")
-    ok(plan_req["text"].startswith("You are a storyboard planner for a ") and "Existing cast:" in plan_req["text"] and "상어" in plan_req["text"], "the same planner prompt, with the cast Grok found")
+    ok(plan_req["text"].startswith("You are a storyboard planner for a ") and "Existing cast:" in plan_req["text"] and "여우" in plan_req["text"], "the same planner prompt, with the cast Grok found")
     seen = [g for g in mocks.grok if isinstance(g["body"]["messages"][0]["content"], list)]
     ok(seen and all(part["image_url"]["url"].startswith("data:image/jpeg;base64,") for g in seen for part in g["body"]["messages"][0]["content"] if part["type"] == "image_url"), "panel pictures go to Grok as JPEG image parts")
     ok(len(mocks.placements) > sent_before and len(mocks.gemini) == gemini_before, "the picture step ran on Grok; nothing went to Gemini")
@@ -1648,7 +1665,7 @@ def run_cut(browser, url, mocks):
     settle(page)
     names = [c["name"] for c in state(page)["globals"]["cast"]]
     toasts = page.evaluate("__toasts")
-    ok(len(seen) == 2 and "상어" in names, f"back on the page, the cut request is sent once more and the cast arrives: {names}")
+    ok(len(seen) == 2 and "여우" in names, f"back on the page, the cut request is sent once more and the cast arrives: {names}")
     ok(any("끊긴 Grok 요청을 다시 보내는 중" in t for t in toasts), f"the screen says it is sending again: {toasts}")
     ok(not errors, f"no page errors around the cut: {errors[:3]}")
     context.close()
@@ -1902,7 +1919,7 @@ def run_helper(browser, url, mocks):
        f"themes for one character are shown, and the plot writer's cast leaves her out too: {groups('#helper-theme-pick')} {page.inner_text('#writer-cast-names')} {page.locator('#helper-mix').is_hidden()}")
     page.click("#helper-cast .helper-chip >> nth=1")
     ok(groups("#helper-theme-pick") == ["둘 이상", "누구나"], "back in: themes for two")
-    page.fill("[data-cast='2'] [data-cast-field='look']", "shark furry, grey skin, white belly")
+    page.fill("[data-cast='2'] [data-cast-field='look']", "fox furry, grey skin, white belly")
     ok("종족 간 차이 발견" in opts("#helper-theme-pick"), "a character who is not human brings the species themes")
     page.click("#helper-tab-mix")
     ok("종족 본능 발현" in opts("#helper-event"), "and the species events")
@@ -1926,7 +1943,7 @@ def run_helper(browser, url, mocks):
     first = val("#story-idea")
     ask = mocks.writer[-1]["body"]["messages"][-1]["content"]
     ok(first == "민우와 하람가 폐쇄된 연구소에서 정체불명의 물약을(를) 겪는다. (1번째)", f"the idea is written into the idea box as one clean paragraph: {first}")
-    ok("장소: 폐쇄된 연구소" in ask and "사건: 정체불명의 물약" in ask and "- 민우: " in ask and "관계: 하람과 같은 반" in ask and "- 하람: shark furry, grey skin, white belly" in ask and "위 등장인물 2명을 모두" in ask and "다른 방향으로" not in ask,
+    ok("장소: 폐쇄된 연구소" in ask and "사건: 정체불명의 물약" in ask and "- 민우: " in ask and "관계: 하람과 같은 반" in ask and "- 하람: fox furry, grey skin, white belly" in ask and "위 등장인물 2명을 모두" in ask and "다른 방향으로" not in ask,
        "the request carries the place, the event and both characters with their looks and ties")
     ok(len(mocks.writer) == 1 and any("아이디어를 쓰는 중" in t for t in page.evaluate("__busy")) and page.is_checked("#writer-use-cast") and page.locator("#idea-back").is_visible() and page.locator("#idea-again").is_visible(),
        "one request, shown as working; the cast is switched on for the plot, and the old idea can be brought back")
@@ -2554,6 +2571,144 @@ def run_v614(browser, url, mocks):
     phone.close()
 
 
+def run_storage(browser, url, mocks):
+    """V6.14.1: editing a project full of pictures must not copy the pictures. Before, every undo step and every
+    save made another copy of all of them (a phone ran out of memory and reloaded the page), and every redraw of
+    the page wrote all of them into the markup. Pictures are now shared between copies, shown by short
+    addresses, and saved once, apart from the project record."""
+    context = browser.new_context(viewport={"width": 1280, "height": 900})
+    mocks.attach(context)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("dialog", lambda d: d.accept())
+    page.goto(url)
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    cdp = context.new_cdp_session(page)
+    cdp.send("Performance.enable")
+
+    def heap():
+        cdp.send("HeapProfiler.collectGarbage")
+        cdp.send("HeapProfiler.collectGarbage")
+        return {m["name"]: m["value"] for m in cdp.send("Performance.getMetrics")["metrics"]}["JSHeapUsedSize"] / 1048576
+
+    page.click("#api-settings")
+    page.fill("#novelai-key", NOVELAI_TOKEN)
+    page.click("#keys-form button[type=submit]")
+    page.wait_for_selector("#keys-dialog", state="hidden")
+    mocks.detail = True  # pictures as heavy as real ones (about half a megabyte each)
+    try:
+        page.click("#generate-all")
+        page.wait_for_function("document.querySelector('#batch-status').textContent.includes('8/8컷을 그렸어')", timeout=120000)
+        wait_idle(page)
+    finally:
+        mocks.detail = False
+    settle(page)
+    raw = saved_raw(page)
+    marks = [p["image"]["image"] for pg in raw["record"]["pages"] for p in pg]
+    megabytes = sum(raw["sizes"]) / 1048576
+    ok(len(raw["keys"]) == 8 and megabytes > 3 and all(m.startswith("\u0001blob:") and m[6:] in raw["keys"] for m in marks) and len(set(marks)) == 8 and len(json.dumps(raw["record"])) < 200000,
+       f"each picture is saved once, apart from the project; the record holds only a short mark for it: {len(raw['keys'])} pictures, {megabytes:.0f} MB, record {len(json.dumps(raw['record'])) // 1024} KB")
+    s = state(page)
+    ok(all(p["image"]["image"].startswith("data:image/webp;base64,") and len(p["image"]["image"]) > 300000 for pg in s["pages"] for p in pg), "read back, every picture is whole")
+
+    # ---- on screen: short addresses, not megabytes of markup ----
+    page.click("#page-tabs [data-page='0']")
+    hrefs = page.evaluate("[...document.querySelectorAll('#page-svg image')].map(e => e.getAttribute('href'))")
+    markup = page.evaluate("document.querySelector('#page-svg').innerHTML.length")
+    page.click("#page-svg .panel-group[data-cut='1']")
+    loaded = page.evaluate("""async () => { const im = document.querySelector('#generated-image'); await im.decode(); return [im.getAttribute('src').slice(0, 5), im.naturalWidth > 0]; }""")
+    ok(len(hrefs) == 6 and all(h.startswith("blob:") for h in hrefs) and markup < 200000 and loaded == ["blob:", True], f"the page shows pictures by short addresses ({markup // 1024} KB of markup) and they load: {loaded}")
+
+    # ---- editing does not copy pictures: memory stays where it was ----
+    before = heap()
+    for i, field in enumerate(["camera", "composition", "mood", "setting", "common", "interaction"] * 2):   # 12 edits = a full undo history
+        page.focus(f"[data-panel='{field}']")
+        page.keyboard.type(f" t{i}")
+    settle(page)
+    grown = heap() - before
+    ok(grown < megabytes * 2, f"twelve undo steps and their saves do not hold copies of the pictures: memory grew {grown:.1f} MB with {megabytes:.0f} MB of pictures (it used to grow by about twelve times the pictures)")
+    again = saved_raw(page)
+    ok(again["keys"] == raw["keys"] and [p["image"]["image"] for pg in again["record"]["pages"] for p in pg] == marks and again["record"]["pages"][0][1]["camera"].endswith(" t6"), "a text edit saves the small record only: the saved pictures are the same ones")
+    for _ in range(12):
+        page.click("#undo")
+    ok(page.is_disabled("#undo") and state_now(page)["pages"][0][1]["camera"] == s["pages"][0][1]["camera"] and len(saved_raw(page)["keys"]) == 8, "undo still goes all the way back, pictures in place")
+
+    # ---- a picture that is replaced leaves the storage; undo brings it back ----
+    old = s["pages"][0][1]["image"]["image"]
+    page.click("#cut-redraw")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('컷을 다시 그렸어')", timeout=30000)
+    wait_idle(page)
+    settle(page)
+    now = saved_raw(page)
+    ok(len(now["keys"]) == 8 and len(set(now["keys"]) - set(raw["keys"])) == 1 and state(page)["pages"][0][1]["image"]["image"] != old, "a redrawn panel: its new picture is saved and the old one is removed from the storage")
+    page.click("#undo")
+    ok(state_now(page)["pages"][0][1]["image"]["image"] == old and len(saved_raw(page)["keys"]) == 8, "undo saves the old picture again")
+    shown = page.evaluate("[...document.querySelectorAll('#page-svg image')].map(e => e.getAttribute('href'))")
+    page.click("#page-tabs [data-page='1']")
+    other = page.evaluate("[...document.querySelectorAll('#page-svg image')].map(e => e.getAttribute('href'))")
+    gone = page.evaluate("(urls) => Promise.all(urls.map((u) => fetch(u).then(() => true, () => false)))", shown)
+    ok(len(other) == 2 and not set(other) & set(shown) and not any(gone), "leaving a page gives its picture addresses back")
+    page.click("#page-tabs [data-page='0']")
+
+    # ---- what waits to be saved is saved when the page goes out of sight ----
+    page.click("#page-svg .panel-group[data-cut='1']")
+    page.fill("[data-panel='mood']", "quiet evening")
+    page.evaluate("() => { Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }")
+    page.wait_for_timeout(150)
+    ok(state(page)["pages"][0][1]["mood"] == "quiet evening", "an edit is saved at once when the page is hidden (a phone may not give it 0.4 seconds)")
+    page.evaluate("() => { delete document.visibilityState; }")
+
+    # ---- the project file still holds everything, and comes back whole ----
+    with page.expect_download() as info:
+        backup(page)
+    file = json.loads(pathlib.Path(info.value.path()).read_text(encoding="utf-8"))
+    ok(file["pages"][0][1]["image"]["image"] == old and "\u0001blob" not in json.dumps(file), "the project file has the pictures themselves, no marks")
+    page.reload()
+    page.wait_for_selector("#page-svg image")
+    back = state(page)
+    ok(len(page.evaluate("[...document.querySelectorAll('#page-svg image')].map(e => e.getAttribute('href'))")) == 6 and back["pages"][0][1]["image"]["image"] == old and back["pages"][0][1]["mood"] == "quiet evening"
+       and "읽지 못해서" not in page.inner_text("#toast"), "after a reload the project and its pictures are there")
+    loaded_keys = saved_raw(page)["keys"]
+    page.click("#page-svg .panel-group[data-cut='0']")
+    page.fill("[data-panel='mood']", "x")
+    settle(page)
+    ok(state(page)["pages"][0][0]["mood"] == "x" and saved_raw(page)["keys"] == loaded_keys, "pictures read from the storage keep their ids: an edit after a reload does not write them again")
+
+    # ---- a picture whose text is gone: that panel is empty, the rest is fine ----
+    victim = saved_raw(page)["record"]["pages"][0][2]["image"]["image"][6:]
+    page.evaluate("""(id) => new Promise((res) => { const r = indexedDB.open('manga-tag-studio-v6', 1); r.onsuccess = () => { const tx = r.result.transaction('blobs', 'readwrite'); tx.objectStore('blobs').delete(id); tx.oncomplete = () => { r.result.close(); res(); }; }; })""", victim)
+    page.reload()
+    page.wait_for_selector("#page-svg image")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('읽지 못해서')", timeout=10000)
+    ok("그림 1장을 읽지 못해서" in page.inner_text("#toast") and page.locator("#page-svg image").count() == 5, f"a lost picture is said and its panel left empty; the others show: {page.inner_text('#toast')}")
+    ok(not errors, f"no page errors: {errors}")
+    context.close()
+
+    # ---- carried over from the storage of V6.14 and earlier (everything in one record) ----
+    old_browser = browser.new_context(viewport={"width": 1280, "height": 900})
+    mocks.attach(old_browser)
+    page = old_browser.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(url)
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    file["title"] = "옛 저장소에서 온 프로젝트"
+    page.evaluate("""(project) => new Promise((res, rej) => {
+        const del = indexedDB.deleteDatabase('manga-tag-studio-v6');   // as if this version had never run here
+        del.onsuccess = del.onblocked = () => { const r = indexedDB.open('manga-tag-studio-v5', 1); r.onupgradeneeded = () => r.result.createObjectStore('projects');
+            r.onsuccess = () => { const tx = r.result.transaction('projects', 'readwrite'); tx.objectStore('projects').put(project, 'current'); tx.oncomplete = () => { r.result.close(); res(); }; tx.onerror = () => rej(tx.error); }; }; })""", file)
+    page.reload()
+    page.wait_for_selector("#page-svg image", timeout=30000)
+    settle(page, 1500)
+    carried, raw = state(page), saved_raw(page)
+    v5 = page.evaluate("""() => new Promise((res) => { const r = indexedDB.open('manga-tag-studio-v5', 1); r.onsuccess = () => { const g = r.result.transaction('projects').objectStore('projects').get('current'); g.onsuccess = () => { r.result.close(); res(g.result.pages[0][1].image.image.length); }; }; })""")
+    ok(carried["pages"][0][1]["image"]["image"] == old and len(raw["keys"]) == 8 and page.locator("#page-svg image").count() == 6 and v5 == len(old),
+       "a project saved by the earlier version is carried over whole, its pictures split off; the old storage is left as it was")
+    ok(not errors, f"no page errors: {errors}")
+    old_browser.close()
+
+
 def main():
     if not CHROME:
         print("SKIP: no Chrome/Chromium found")
@@ -2573,6 +2728,7 @@ def main():
         run_look_negative(browser, url, mocks)
         run_fix(browser, url, mocks)
         run_v614(browser, url, mocks)
+        run_storage(browser, url, mocks)
         browser.close()
     server.shutdown()
     print(f"PASS: {checks} browser checks (desktop + phone, Gemini/Grok/NovelAI mocked). Screenshots in {SHOTS}")

@@ -954,7 +954,7 @@ ${story}
       const byId = mine.find((m) => !claimed.has(m.id) && m.id === c.id),
         // Same number, another name: the same entry, unless both carry real names in the same script with
         // different looks (then the answer has reused the number for somebody else). "누리" and "Nuri" are
-        // one name written two ways; "하람" and "상어" are two characters.
+        // one name written two ways; "하람" and "여우" are two characters.
         sameEntry =
           byId &&
           byId.kind === c.kind &&

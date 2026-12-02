@@ -97,12 +97,12 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   const mine = [{ id: 1, name: "민우", look: "boy, white hair, blue eyes", outfit: "dark jacket" }, { id: 2, name: "하람", look: "boy, black hair, green eyes", outfit: "" }, { id: 3, name: "카메라", kind: "prop", look: "old camera" }];
   let rc = B.reconcileCast(mine, []);
   eq([rc.cast.map((c) => c.id), [...rc.map]], [[1, 2, 3], [[1, 1], [2, 2], [3, 3]]], "an answer without a cast leaves the editor's cast as it is, and its numbers keep their meaning");
-  rc = B.reconcileCast(mine, [{ id: 4, name: "상어", look: "grey shark" }]);
-  eq([rc.cast.map((c) => c.name), rc.map.get(1), rc.map.get(2), rc.map.get(4)], [["민우", "하람", "카메라", "상어"], 1, 2, 4], "an answer that lists only the newcomer does not remove anyone");
-  rc = B.reconcileCast(mine, [{ id: 1, name: "민우" }, { id: 2, name: "상어", kind: "character", look: "grey shark" }, { id: 3, name: "하람" }]);
-  eq([rc.cast.map((c) => `${c.id}:${c.name}:${c.kind}`), rc.map.get(2), rc.map.get(3)], [["1:민우:character", "2:하람:character", "3:카메라:prop", "4:상어:character"], 4, 2],
+  rc = B.reconcileCast(mine, [{ id: 4, name: "여우", look: "red fox" }]);
+  eq([rc.cast.map((c) => c.name), rc.map.get(1), rc.map.get(2), rc.map.get(4)], [["민우", "하람", "카메라", "여우"], 1, 2, 4], "an answer that lists only the newcomer does not remove anyone");
+  rc = B.reconcileCast(mine, [{ id: 1, name: "민우" }, { id: 2, name: "여우", kind: "character", look: "red fox" }, { id: 3, name: "하람" }]);
+  eq([rc.cast.map((c) => `${c.id}:${c.name}:${c.kind}`), rc.map.get(2), rc.map.get(3)], [["1:민우:character", "2:하람:character", "3:카메라:prop", "4:여우:character"], 4, 2],
      "a renumbering answer: the old member is found by name, the newcomer gets a free number, and nobody turns into a prop");
-  ok(rc.notes.some((n) => /‘하람’: 답이 번호를 3번으로 바꿔 적었지만 이름으로 찾아서 원래 번호\(2번\)에 맞췄어/.test(n)) && rc.notes.some((n) => /‘상어’: 답이 2번을 썼지만 그 번호는 ‘하람’ 거라서 새 번호\(4번\)로 등록했어/.test(n)), "and both corrections are written down");
+  ok(rc.notes.some((n) => /‘하람’: 답이 번호를 3번으로 바꿔 적었지만 이름으로 찾아서 원래 번호\(2번\)에 맞췄어/.test(n)) && rc.notes.some((n) => /‘여우’: 답이 2번을 썼지만 그 번호는 ‘하람’ 거라서 새 번호\(4번\)로 등록했어/.test(n)), "and both corrections are written down");
   rc = B.reconcileCast(mine, [{ id: 1, name: "Minwoo", kind: "character", look: "boy, white hair, blue eyes, scar", outfit: "red coat" }, { id: 9, name: "Haram", kind: "character", look: "boy, black hair, green eyes" }, { id: 8, name: " 민 우 ", look: "x" }]);
   eq(rc.cast.map((c) => [c.id, c.name, c.look, c.outfit]), [[1, "민우", "boy, white hair, blue eyes", "dark jacket"], [2, "하람", "boy, black hair, green eyes", ""], [3, "카메라", "old camera", ""], [4, "Minwoo", "boy, white hair, blue eyes, scar", "red coat"]],
      "names, looks and outfits the user wrote are never overwritten (민우 listed twice: the second listing becomes its own entry to merge by hand)");
@@ -115,20 +115,20 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   rc = B.reconcileCast(Array.from({ length: 12 }, (_, i) => ({ id: i + 1, name: "n" + i, look: "l" + i })), [{ id: 20, name: "넘침", look: "z" }]);
   ok(rc.cast.length === 12 && !rc.map.get(20) && rc.notes.some((n) => /꽉 차서 더하지 못했어/.test(n)), "a full cast does not grow, and says so");
   // the whole way through validatePlan: actors and speakers follow the matched numbers
-  const renumbered = B.validatePlan({ cast: [{ id: 1, name: "민우" }, { id: 2, name: "상어", kind: "character", look: "grey shark" }, { id: 3, name: "하람" }], scenes: [],
+  const renumbered = B.validatePlan({ cast: [{ id: 1, name: "민우" }, { id: 2, name: "여우", kind: "character", look: "red fox" }, { id: 3, name: "하람" }], scenes: [],
     pages: [{ panels: [{ summary: "a", actors: [{ id: 2, tags: "biting", states: [] }, { id: 3, tags: "smiling", states: [] }, { id: 3, tags: "dup" }, { id: 77, tags: "ghost" }], lines: [{ speaker: 3, text: "안녕" }, { speaker: 2, text: "크앙" }, { speaker: 77, text: "?" }] }] }] }, { cast: mine });
-  eq([renumbered.pages[0].panels[0].actors.map((a) => `${a.id}:${a.tags}`), renumbered.pages[0].panels[0].lines.map((l) => l.speaker), renumbered.cast.map((c) => c.name)], [["2:smiling", "4:biting"], [2, 4, 0], ["민우", "하람", "카메라", "상어"]],
-     "in the plan, 'smiling' stays with 하람 and 'biting' goes to the shark");
-  ok(renumbered.warnings.some((w) => /목록에 없는 번호의 등장인물이 1번 나와서/.test(w)) && renumbered.notes.some((n) => n.startsWith("등장인물 ‘상어’")), "unknown numbers are dropped with a warning; the cast notes come with the plan");
+  eq([renumbered.pages[0].panels[0].actors.map((a) => `${a.id}:${a.tags}`), renumbered.pages[0].panels[0].lines.map((l) => l.speaker), renumbered.cast.map((c) => c.name)], [["2:smiling", "4:biting"], [2, 4, 0], ["민우", "하람", "카메라", "여우"]],
+     "in the plan, 'smiling' stays with 하람 and 'biting' goes to the fox");
+  ok(renumbered.warnings.some((w) => /목록에 없는 번호의 등장인물이 1번 나와서/.test(w)) && renumbered.notes.some((n) => n.startsWith("등장인물 ‘여우’")), "unknown numbers are dropped with a warning; the cast notes come with the plan");
   const twice = B.validatePlan({ cast: [{ id: 5, name: "Nuri", kind: "character", look: "blue fish boy" }], scenes: [], pages: [{ panels: [{ summary: "a", actors: [{ id: 5, tags: "grinning", states: [] }] }] }] },
     { cast: [{ id: 1, name: "누리", look: "small lizardfolk, green skin" }, { id: 2, name: "카메라", kind: "prop", look: "old camera" }] });
   ok(twice.cast.length === 3 && twice.warnings.some((w) => /^‘누리’와\(과\) ‘Nuri’: 앞의 등장인물은 어느 컷에도 안 나오고 뒤의 등장인물이 새로 등록됐어/.test(w)), `a possible double under another name is pointed out, not guessed: ${twice.warnings}`);
-  ok(!B.validatePlan({ cast: [{ id: 5, name: "상어", look: "grey shark" }], scenes: [], pages: [{ panels: [{ summary: "a", actors: [{ id: 1, tags: "x", states: [] }, { id: 5, tags: "y", states: [] }] }] }] }, { cast: [{ id: 1, name: "누리", look: "small lizardfolk" }] }).warnings.length, "a newcomer next to the existing cast is no reason for a warning");
-  ok(!B.validatePlan({ cast: [{ id: 5, name: "상어", look: "grey shark" }], scenes: [], pages: [{ panels: [{ summary: "a", actors: [{ id: 5, tags: "y", states: [] }] }] }] }, { cast: [{ id: 1, name: "누리", look: "small lizardfolk" }] }).warnings.length, "nor is a newcomer with a clearly different name, even when the old cast sits this story out");
+  ok(!B.validatePlan({ cast: [{ id: 5, name: "여우", look: "red fox" }], scenes: [], pages: [{ panels: [{ summary: "a", actors: [{ id: 1, tags: "x", states: [] }, { id: 5, tags: "y", states: [] }] }] }] }, { cast: [{ id: 1, name: "누리", look: "small lizardfolk" }] }).warnings.length, "a newcomer next to the existing cast is no reason for a warning");
+  ok(!B.validatePlan({ cast: [{ id: 5, name: "여우", look: "red fox" }], scenes: [], pages: [{ panels: [{ summary: "a", actors: [{ id: 5, tags: "y", states: [] }] }] }] }, { cast: [{ id: 1, name: "누리", look: "small lizardfolk" }] }).warnings.length, "nor is a newcomer with a clearly different name, even when the old cast sits this story out");
   const untouched = B.validatePlan({ cast: [], scenes: [], pages: [{ panels: [{ summary: "a", actors: [{ id: 1, tags: "run", states: [] }, { id: 2, tags: "wave", states: [] }] }] }] }, { cast: mine });
   eq([untouched.pages[0].panels[0].actors.map((a) => a.id), untouched.cast.length], [[1, 2], 3], "an empty cast in the answer does not empty the panels");
-  eq(B.mergeCast([{ id: 1, name: "누리", look: "male, solo male" }, { id: 2, name: "빈칸" }], [{ id: 1, look: "x", outfit: "blue scarf" }, { id: 2, look: "shark", outfit: "sailor hat" }]).map((c) => [c.look, c.outfit]),
-     [["male, solo male", ""], ["shark", "sailor hat"]], "an outfit is only suggested for a blank entry; a look the user wrote keeps its empty outfit");
+  eq(B.mergeCast([{ id: 1, name: "누리", look: "male, solo male" }, { id: 2, name: "빈칸" }], [{ id: 1, look: "x", outfit: "blue scarf" }, { id: 2, look: "fox", outfit: "sailor hat" }]).map((c) => [c.look, c.outfit]),
+     [["male, solo male", ""], ["fox", "sailor hat"]], "an outfit is only suggested for a blank entry; a look the user wrote keeps its empty outfit");
   eq(B.normalizeCast(Array.from({ length: 30 }, (_, i) => ({ id: i + 1 }))).length, 12, "the cast is capped");
   eq(v.pages[0].panels[0].lines, [{ speaker: 2, text: "안녕", tone: "shout" }, { speaker: 0, text: "그날 밤", tone: "speech" }], "spoken lines are cleaned");
   eq(v.pages[0].panels[0].sfx, ["ざっ", "a".repeat(16)], "sound effects are cleaned and capped");
@@ -748,16 +748,16 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   ok(!B.ideaPrompt({ cast: shyGlobals.cast, place: "숲", event: "저주" }).includes("human ears"), "nor does the idea writer");
   calls.length = 0;
   script = [chat(plotText)];
-  await B.writePlot({ idea: "둘이 낚시를 간다", cast: [{ id: 1, name: "누리", look: "green lizardfolk", relation: "세라와\n같은 마을에서 자람" }, { id: 2, name: "세라", look: "shark furry" }] });
-  ok(JSON.parse(calls[0].options.body).messages[1].content.includes("성격과 말투는 그대로 살려서, 관계는 적힌 그대로):\n- 누리: green lizardfolk\n  관계: 세라와 같은 마을에서 자람\n- 세라: shark furry\n"), "written ties go to the plot writer with the character");
-  const ideaCast = [{ id: 1, name: "누리", look: "green lizardfolk, scales", outfit: "red scarf", personality: "장난꾸러기. 반말", relation: "세라와 같은 마을" }, { id: 2, name: "세라", look: "shark furry" }, { id: 3, name: "낚싯대", kind: "prop", look: "rod" }];
+  await B.writePlot({ idea: "둘이 낚시를 간다", cast: [{ id: 1, name: "누리", look: "green lizardfolk", relation: "세라와\n같은 마을에서 자람" }, { id: 2, name: "세라", look: "fox furry" }] });
+  ok(JSON.parse(calls[0].options.body).messages[1].content.includes("성격과 말투는 그대로 살려서, 관계는 적힌 그대로):\n- 누리: green lizardfolk\n  관계: 세라와 같은 마을에서 자람\n- 세라: fox furry\n"), "written ties go to the plot writer with the character");
+  const ideaCast = [{ id: 1, name: "누리", look: "green lizardfolk, scales", outfit: "red scarf", personality: "장난꾸러기. 반말", relation: "세라와 같은 마을" }, { id: 2, name: "세라", look: "fox furry" }, { id: 3, name: "낚싯대", kind: "prop", look: "rod" }];
   calls.length = 0;
   script = [chat('<think></think>아이디어: "해저 왕국 축제를 돕던 누리와 세라 앞에서\n산호가 마법을 터뜨린다."')];
   r = await B.writeIdea({ cast: ideaCast, place: "해저 왕국", event: "감정에 반응하는 마법" });
   eq([r.text, r.model], ["해저 왕국 축제를 돕던 누리와 세라 앞에서 산호가 마법을 터뜨린다.", "glm-4-6"], "the idea comes back as one plain paragraph: no label, no quotes, no line breaks");
   const ideaBody = JSON.parse(calls[0].options.body), ideaAsk = ideaBody.messages[1].content;
   ok(calls[0].url === "https://text.novelai.net/oa/v1/chat/completions" && ideaBody.max_tokens === 400 && ideaBody.messages[0].content.startsWith("너는 일반 독자용 만화의 이야기 아이디어를 내는 작가야."), "it is one short NovelAI text request, for a general-audience manga");
-  ok(ideaAsk.includes("장소: 해저 왕국\n사건: 감정에 반응하는 마법\n") && ideaAsk.includes("- 누리: green lizardfolk, scales, red scarf\n  성격·말투: 장난꾸러기. 반말\n  관계: 세라와 같은 마을\n- 세라: shark furry") && !ideaAsk.includes("낚싯대"),
+  ok(ideaAsk.includes("장소: 해저 왕국\n사건: 감정에 반응하는 마법\n") && ideaAsk.includes("- 누리: green lizardfolk, scales, red scarf\n  성격·말투: 장난꾸러기. 반말\n  관계: 세라와 같은 마을\n- 세라: fox furry") && !ideaAsk.includes("낚싯대"),
     "it carries the place, the event and every character with look, personality and ties (props are left out)");
   ok(["소재를 등장인물에 맞춰. 소재에 맞추려고 등장인물의 성격, 말투, 종족, 몸의 특징을 바꾸지 마.", "위 등장인물 2명을 모두, 적힌 이름 그대로 등장시켜. 빠뜨리지 말고, 주요 인물을 새로 만들지도 마.", "관계가 적혀 있지 않은 인물끼리는 관계를 정하지 마", "자연스러운 이유와 사건이 일어나는 계기", "결말은 쓰지 마.", "한두 문장"].every((s) => ideaAsk.includes(s)) && !ideaAsk.includes("다른 방향으로"),
     "with the rules: fit the material to the characters, everyone named and nobody added, no invented ties, a reason and a trigger, no ending, one or two sentences");

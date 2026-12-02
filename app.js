@@ -5,7 +5,54 @@
     T = window.MangaBubbles,
     M = window.MangaTopics,
     $ = (id) => document.getElementById(id);
-  const clone = (o) => JSON.parse(JSON.stringify(o));
+  /* A deep copy that SHARES its strings with the original. The project holds every picture as text (megabytes
+     each); copying through JSON made a second copy of all of them for every undo step and every save, which
+     is what filled a phone's memory until the browser threw the page away (V6.14.1). Objects and arrays are
+     new, so a copy can be changed freely; strings cannot be changed in place, so sharing them is safe.
+     Like JSON it drops what is undefined or a function and turns a number that is not finite into null. */
+  const clone = (o) => {
+    if (Array.isArray(o)) return o.map((v) => (v === undefined || typeof v === "function" ? null : clone(v)));
+    if (o && typeof o === "object") {
+      const out = {};
+      for (const k of Object.keys(o)) {
+        const v = o[k];
+        if (v !== undefined && typeof v !== "function") out[k] = clone(v);
+      }
+      return out;
+    }
+    return typeof o === "number" && !Number.isFinite(o) ? null : o;
+  };
+  /* Pictures on screen get a short blob: address instead of their text: written into the page as text, the
+     pictures of one page were megabytes of markup to read again on every keystroke. An address is made the
+     first time a picture is shown and given up when the picture is no longer on screen (sweepShown). */
+  let drawnMarkup = ""; // what the page drawing holds now
+  const shownUrls = new Map(); // picture text (data URL) → blob: address
+  function shown(dataUrl) {
+    let url = shownUrls.get(dataUrl);
+    if (url) return url;
+    try {
+      const comma = dataUrl.indexOf(","),
+        bin = atob(dataUrl.slice(comma + 1)),
+        bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      url = URL.createObjectURL(new Blob([bytes], { type: dataUrl.slice(5, dataUrl.indexOf(";")) || "image/png" }));
+    } catch {
+      return dataUrl; // not base64 after all: show it the old way
+    }
+    shownUrls.set(dataUrl, url);
+    return url;
+  }
+  function sweepShown() {
+    const keep = new Set();
+    for (const p of state.pages[selected[0]] || []) for (const key of ["image", "breakoutImage"]) if (p[key]?.image) keep.add(p[key].image);
+    for (const c of state.globals?.cast || []) if (c.reference?.image) keep.add(c.reference.image);
+    if (state.reference?.image) keep.add(state.reference.image);
+    for (const [text, url] of shownUrls)
+      if (!keep.has(text)) {
+        URL.revokeObjectURL(url);
+        shownUrls.delete(text);
+      }
+  }
   const esc = (s) =>
     String(s ?? "").replace(
       /[&<>"']/g,
@@ -308,20 +355,126 @@
     refresh();
     persist();
   }
-  function openDB(name = "manga-tag-studio-v5") {
+  /* ---- Saving in this browser (IndexedDB) ----
+     Since V6.14.1 the pictures are saved apart from the project. Before, every save wrote the whole project,
+     every picture included, tens of megabytes after each edit. Now the project record holds a short mark where
+     a picture's text was ("\u0001blob:<id>") and the text itself sits in the "blobs" store under that id,
+     written once. One transaction writes the record, adds the pictures that are new and removes those the
+     record no longer uses, so the two never disagree, whatever another tab does.
+     The database has a new name because of that: an older copy of this page (still open, or cached) must
+     never read a record with marks in it. The V5 database is left as it is and read once, to carry over. */
+  const DB_NAME = "manga-tag-studio-v6",
+    BLOB_MARK = "\u0001blob:",
+    BLOB_MIN = 8192;
+  let blobIds = new Map(), // picture text → id, for the pictures of the record last written or read
+    blobCount = 0;
+  function openDB(name = DB_NAME, stores = ["projects", "blobs"]) {
     return new Promise((resolve, reject) => {
       const r = indexedDB.open(name, 1);
-      r.onupgradeneeded = () => r.result.createObjectStore("projects");
+      r.onupgradeneeded = () => {
+        for (const store of stores) if (!r.result.objectStoreNames.contains(store)) r.result.createObjectStore(store);
+      };
       r.onsuccess = () => resolve(r.result);
       r.onerror = () => reject(r.error);
       r.onblocked = () => reject(Error("다른 탭을 닫아 줘."));
     });
   }
+  /* The project with each picture's text replaced by its mark. used: id → text, for every picture met. */
+  function pack(value, used, ids) {
+    if (typeof value === "string") {
+      if (value.length < BLOB_MIN || !value.startsWith("data:")) return value;
+      let id = blobIds.get(value) || ids.get(value);
+      if (!id) id = `${Date.now().toString(36)}${(blobCount++).toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+      ids.set(value, id);
+      used.set(id, value);
+      return BLOB_MARK + id;
+    }
+    if (Array.isArray(value)) return value.map((v) => (v === undefined || typeof v === "function" ? null : pack(v, used, ids)));
+    if (value && typeof value === "object") {
+      const out = {};
+      for (const k of Object.keys(value)) if (value[k] !== undefined && typeof value[k] !== "function") out[k] = pack(value[k], used, ids);
+      return out;
+    }
+    return typeof value === "number" && !Number.isFinite(value) ? null : value;
+  }
+  const marked = (v) => typeof v === "string" && v.startsWith(BLOB_MARK);
+  /* The saved project with its pictures put back. Returns { project, missing } or null when nothing is saved.
+     A picture whose text is gone (it should not happen) is left out: { image: mark } becomes null. */
   function dbRead(database = db) {
     return new Promise((resolve, reject) => {
-      const r = database.transaction("projects").objectStore("projects").get("current");
-      r.onsuccess = () => resolve(r.result);
-      r.onerror = () => reject(r.error);
+      const names = [...database.objectStoreNames],
+        tx = database.transaction(names.includes("blobs") ? ["projects", "blobs"] : ["projects"]),
+        r = tx.objectStore("projects").get("current"),
+        texts = new Map();
+      let record;
+      r.onsuccess = () => {
+        record = r.result;
+        const want = new Set(),
+          scan = (v) => {
+            if (marked(v)) want.add(v.slice(BLOB_MARK.length));
+            else if (v && typeof v === "object") for (const x of Array.isArray(v) ? v : Object.values(v)) scan(x);
+          };
+        scan(record);
+        if (want.size && names.includes("blobs"))
+          for (const id of want) {
+            const g = tx.objectStore("blobs").get(id);
+            g.onsuccess = () => typeof g.result === "string" && texts.set(id, g.result);
+          }
+      };
+      tx.oncomplete = () => {
+        if (!record) return resolve(null);
+        let missing = 0;
+        const ids = new Map(),
+          unpack = (v) => {
+            if (marked(v)) {
+              const id = v.slice(BLOB_MARK.length),
+                text = texts.get(id);
+              if (text === undefined) return missing++, null;
+              ids.set(text, id);
+              return text;
+            }
+            if (Array.isArray(v)) return v.map(unpack);
+            if (v && typeof v === "object") {
+              const out = {};
+              for (const k of Object.keys(v)) out[k] = unpack(v[k]);
+              return marked(v.image) && out.image === null ? null : out;
+            }
+            return v;
+          },
+          project = unpack(record);
+        if (database === db) blobIds = ids;
+        resolve({ project, missing });
+      };
+      tx.onerror = tx.onabort = () => reject(tx.error || r.error);
+    });
+  }
+  /* A database of an earlier version, read without creating it where the browser can tell that it is not there. */
+  async function legacyRead(name) {
+    if (indexedDB.databases && !(await indexedDB.databases()).some((d) => d.name === name)) return null;
+    const old = await openDB(name, ["projects"]);
+    try {
+      return (await dbRead(old))?.project || null;
+    } finally {
+      old.close?.();
+    }
+  }
+  function dbWrite(data, used, ids) {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(["projects", "blobs"], "readwrite"),
+        blobs = tx.objectStore("blobs"),
+        keys = blobs.getAllKeys();
+      keys.onsuccess = () => {
+        const have = new Set(keys.result);
+        for (const [id, text] of used) if (!have.has(id)) blobs.put(text, id);
+        for (const id of have) if (!used.has(id)) blobs.delete(id);
+        tx.objectStore("projects").put(data, "current");
+      };
+      tx.oncomplete = () => {
+        blobIds = ids; // texts no longer in the project are let go
+        resolve();
+      };
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || Error("저장 취소"));
     });
   }
   function persist(wait = 400) {
@@ -329,32 +482,31 @@
     clearTimeout(autosaveTimer);
     const revision = ++saveRevision;
     autosaveTimer = setTimeout(() => {
-      const data = snapshot();
+      autosaveTimer = 0;
+      const used = new Map(),
+        ids = new Map(),
+        data = pack(state, used, ids);
       saveQueue = saveQueue
         .catch(() => {})
-        .then(
-          () =>
-            new Promise((resolve, reject) => {
-              if (!db) {
-                $("save-state").textContent = "수동 저장 필요";
-                return resolve();
-              }
-              const tx = db.transaction("projects", "readwrite");
-              tx.objectStore("projects").put(data, "current");
-              tx.oncomplete = () => {
-                if (revision === saveRevision) $("save-state").textContent = "● 자동 저장됨";
-                resolve();
-              };
-              tx.onerror = () => reject(tx.error);
-              tx.onabort = () => reject(tx.error || Error("저장 취소"));
-            }),
-        )
+        .then(() => {
+          if (!db) {
+            $("save-state").textContent = "수동 저장 필요";
+            return;
+          }
+          return dbWrite(data, used, ids).then(() => {
+            if (revision === saveRevision) $("save-state").textContent = "● 자동 저장됨";
+          });
+        })
         .catch(() => {
           $("save-state").textContent = "수동 저장 필요";
           toast("브라우저 저장 공간이 부족해. 파일 → 프로젝트 파일로 백업으로 내려받아 줘.", true);
         });
     }, wait);
   }
+  /* A phone may throw the page away as soon as it is out of sight: what waits to be saved is saved at once. */
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && autosaveTimer && state) persist(0);
+  });
   /* The version running here, when it was released (set by tools/release.py), and whether the site has a
      newer one: the site's own index.html, fetched fresh, says which version is up now. */
   const BUILD = { version: document.documentElement.dataset.version || "", updated: document.documentElement.dataset.updated || "" };
@@ -436,7 +588,7 @@
   function renderReference() {
     const r = state.reference;
     $("ref-preview").hidden = !r.image;
-    if (r.image) $("ref-preview").src = r.image;
+    if (r.image) $("ref-preview").src = shown(r.image);
     else $("ref-preview").removeAttribute("src");
     $("ref-remove").disabled = !r.image || busy;
     $("ref-enabled").checked = r.enabled;
@@ -491,7 +643,7 @@
       markup += `<g class="panel-group" role="button" tabindex="0" data-cut="${ci}" aria-label="${selected[0] + 1}-${ci + 1} 컷 선택 ${esc(p.summary)}"><defs><clipPath id="${clip}"><polygon points="${pts}"/></clipPath></defs><g clip-path="url(#${clip})"><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="${p.image ? "#fff" : selectedCut ? "#f0edf6" : "#f4f3f0"}"/>`;
       if (p.image) {
         const ir = imageRect(p.image, b, p);
-        markup += `<image href="${p.image.image}" x="${ir.x}" y="${ir.y}" width="${ir.w}" height="${ir.h}" preserveAspectRatio="none"/>`;
+        markup += `<image href="${shown(p.image.image)}" x="${ir.x}" y="${ir.y}" width="${ir.w}" height="${ir.h}" preserveAspectRatio="none"/>`;
       } else {
         const tx = b.x + Math.min(28, b.w * 0.07),
           labelY = b.y + 35;
@@ -521,7 +673,7 @@
     page().forEach((p, ci) => {
       if (!p.breakoutImage) return;
       const ir = breakoutRect(p.breakoutImage, boxes[ci], p);
-      markup += `<image class="breakout-overlay" href="${p.breakoutImage.image}" x="${ir.x}" y="${ir.y}" width="${ir.w}" height="${ir.h}" preserveAspectRatio="none" pointer-events="none"/>`;
+      markup += `<image class="breakout-overlay" href="${shown(p.breakoutImage.image)}" x="${ir.x}" y="${ir.y}" width="${ir.w}" height="${ir.h}" preserveAspectRatio="none" pointer-events="none"/>`;
     });
     // Lettering sits above everything and is never clipped by its panel.
     const lettering = textGeometry();
@@ -578,7 +730,9 @@
         y2 = vertical ? h.end : h.y;
       markup += `<g class="handle ${vertical ? "" : "horizontal"}" data-handle="${i}" role="slider" tabindex="0" aria-label="${h.row + 1}행 ${vertical ? "컷 너비" : "높이"} 경계 조절" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round((vertical ? layout().rows[h.row].widths[h.col] : layout().rows[h.row].height) * 100)}"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="18"/><line class="handle-line" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/><rect class="handle-dot" x="${h.x - (vertical ? 5 : 22)}" y="${h.y - (vertical ? 22 : 5)}" width="${vertical ? 10 : 44}" height="${vertical ? 44 : 10}" rx="5"/></g>`;
     });
-    $("page-svg").innerHTML = markup;
+    // Typing in a prompt field changes nothing that is drawn: the page is built again only when it differs.
+    if (markup !== drawnMarkup) $("page-svg").innerHTML = drawnMarkup = markup;
+    sweepShown();
     $("page-name").textContent = `PAGE ${String(selected[0] + 1).padStart(2, "0")}`;
     $("layout-source").textContent = layout().source;
     $("layout-reason").textContent =
@@ -863,7 +1017,7 @@ ${story}`;
     renderPrompt();
     $("result").hidden = !p.image;
     if (p.image) {
-      $("generated-image").src = p.image.image;
+      if ($("generated-image").getAttribute("src") !== shown(p.image.image)) $("generated-image").src = shown(p.image.image);
       $("seed-label").textContent = p.image.seed == null ? "직접 넣은 이미지" : `Seed ${p.image.seed}`;
     } else $("generated-image").removeAttribute("src");
     $("delete-panel").disabled = busy || (state.pages.length === 1 && page().length === 1);
@@ -904,7 +1058,7 @@ ${story}`;
     // Sheets are set after the list is drawn, so the pictures never pass through the HTML text.
     for (const img of $("cast-list").querySelectorAll("[data-cast-sheet-img]")) {
       const c = cast.find((m) => m.id === Number(img.dataset.castSheetImg));
-      if (c?.reference) img.src = c.reference.image;
+      if (c?.reference) img.src = shown(c.reference.image);
     }
   }
   function renderActors() {
@@ -4225,20 +4379,25 @@ ${
     state = demoProject();
     try {
       db = await openDB();
-      let saved = await dbRead();
-      if (!saved) {
+      db.onversionchange = () => db.close();
+      const read = await dbRead();
+      let saved = read?.project,
+        carried = false;
+      if (read?.missing) setTimeout(() => toast(`저장된 그림 ${read.missing}장을 읽지 못해서 그 컷은 비워 뒀어. 프로젝트 파일 백업이 있으면 그걸 열어 줘.`, true), 0);
+      // Carried over once from the storage of an earlier version, which is left as it is.
+      for (const [name, note] of [["manga-tag-studio-v5", ""], ["manga-tag-studio-v4", "기존 V4 작업을 가져왔어. V4 원본 저장소는 유지돼."]]) {
+        if (saved) break;
         try {
-          const previous = await openDB("manga-tag-studio-v4");
-          saved = await dbRead(previous);
-          previous.close?.();
-          if (saved) toast("기존 V4 작업을 V5로 복사해서 가져왔어. V4 원본 저장소는 유지돼.");
+          saved = await legacyRead(name);
+          if (saved) ((carried = true), note && toast(note));
         } catch (e) {
-          console.warn("V4 자동 저장 불러오기 실패:", e.message);
+          console.warn(`${name} 자동 저장 불러오기 실패:`, e.message);
         }
       }
       if (saved) {
         state = placePending(normalizeProject(saved));
         restored = true;
+        if (carried) persist(0); // into the new storage right away
       } else {
         const old = localStorage.getItem("manga-tag-studio-v1");
         if (old) {
