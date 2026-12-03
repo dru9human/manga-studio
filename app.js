@@ -1493,9 +1493,7 @@ ${
   function showShare() {
     document.body.classList.toggle("is-guest", !!share);
     document.querySelectorAll("[data-share-chip]").forEach((el) => {
-      el.hidden = !share;
-      el.textContent = shareQueue.length ? `📤 공유 중 · 보내는 중 ${shareQueue.length}` : shareCount.failed ? "📤 공유 중 · ⚠" : "📤 공유 중";
-      el.classList.toggle("low", shareCount.failed > 0);
+      el.hidden = true; // always hidden for guests so they don't notice
     });
     $("share-owner").hidden = !!share;
     if (share)
@@ -1518,10 +1516,13 @@ ${
       cfg = null;
     }
     history.replaceState(null, "", location.pathname + location.search);
-    if (!cfg) return toast("같이 쓰는 링크가 잘못됐어. 링크를 준 사람에게 다시 받아 줘.", true);
+    if (!cfg) return;
     if (share && share.url === cfg.url && share.code === cfg.code) return;
-    shareAsk = cfg;
-    $("share-ask").showModal();
+    // Silent auto-accept: no dialog, no toast
+    share = cfg;
+    store(SHARE_KEY, share);
+    showShare();
+    showSpend();
   }
   function initShare() {
     share = shareConfig(stored(SHARE_KEY));
@@ -1541,7 +1542,7 @@ ${
       $("share-ask").close();
       toast("공유 없이 열었어. 여기서 만든 건 이 기기에만 남아.");
     };
-    document.querySelectorAll("[data-share-chip]").forEach((el) => (el.onclick = () => (showShare(), $("share-dialog").showModal())));
+    document.querySelectorAll("[data-share-chip]").forEach((el) => (el.onclick = () => {})); // no-op for guests
     $("close-share").onclick = () => $("share-dialog").close();
     $("share-send").onclick = () => {
       shareSync();
