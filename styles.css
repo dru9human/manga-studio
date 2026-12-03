@@ -2260,3 +2260,40 @@ body.text-editing[data-pane="page"]:not(.is-busy) .toast {
     min-width: 36px;
   }
 }
+
+/* ---- V6.16: Grok spend, 소설 고치기 ---- */
+.grok-chip {
+  border-color: #3f5a73;
+  background: #1f2a36;
+  color: #bfe0ff;
+}
+.grok-chip.low {
+  border-color: #b5643c;
+  background: #3a2418;
+  color: #ffd2b8;
+}
+.spend-box {
+  margin: 10px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid #3f5a73;
+  border-radius: 10px;
+  background: #18212b;
+}
+.spend-now {
+  margin: 6px 0 4px;
+  white-space: pre-line;
+  font-size: 13px;
+  color: #d6e9ff;
+}
+.spend-box .row {
+  gap: 8px;
+  align-items: center;
+}
+.spend-box input[type="number"] {
+  max-width: 140px;
+}
+.writer-row {
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+}

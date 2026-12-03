@@ -685,7 +685,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   ok(calls[0].url === "https://text.novelai.net/oa/v1/chat/completions" && calls[0].options.headers.Authorization === "Bearer pst-writer-777" && !calls[0].url.includes("pst-writer"), "NovelAI's chat endpoint with the token in a header, never in the URL");
   ok(plotCall.model === "glm-4-6" && plotCall.max_tokens === 2048 && plotCall.enable_thinking === false && plotCall.messages.length === 2 && plotCall.messages[0].role === "system", "an instruction-following model, the longest answer NovelAI allows, no thinking to eat it, rules as the system message");
   ok(/일반 독자용 만화의 원작/.test(plotCall.messages[0].content) && /옷차림, 눈에 보이는 행동, 짧은 대사/.test(plotCall.messages[0].content), "the writer rules: general audience, written so it can be drawn");
-  ok(plotCall.messages[1].content.includes("이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서, 성격과 말투는 그대로 살려서):\n- 꼬마: boy\n- 낚싯대 (소품): rod\n") && plotCall.messages[1].content.includes("1. 장면 제목 — 장소, 시간"), "asked to, the request carries the cast: names and looks, and the plot format");
+  ok(plotCall.messages[1].content.includes("이 등장인물로 써 (이름 그대로, 생김새는 적힌 태그만 우리말로 풀어서, 적히지 않은 머리색·옷·종족·나이는 지어내지 말고, 성격과 말투는 그대로 살려서):\n- 꼬마: boy\n- 낚싯대 (소품): rod\n") && plotCall.messages[1].content.includes("1. 장면 제목 — 장소, 시간"), "asked to, the request carries the cast: names and looks, and the plot format");
   ok(plotCall.messages[1].content.endsWith("아이디어:\n바닷가 꼬마가 거대한 문어를 낚다가 친구가 되는 이야기\n/nothink") && plotCall.messages[1].content.includes("아이디어에 나온 인물(이름, 성격, 말투, 관계), 장소, 시대, 사건은 바꾸지 말고 그대로 살려."),
     "the idea comes last, with the rule that its people, places and events are kept");
   // without the cast list (the writer's default), the idea alone decides who is in the story
@@ -720,7 +720,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   calls.length = 0;
   script = [chat("장면")];
   await B.writeScene({ idea: "i", plot: plotText, scene: "1. 출항", index: 0, total: 3, cast: [{ id: 1, name: "누리", look: "green lizardfolk", outfit: "raincoat" }] });
-  ok(JSON.parse(calls[0].options.body).messages[1].content.includes("이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서, 성격과 말투는 그대로 살려서):\n- 누리: green lizardfolk, raincoat\n\n전체 플롯:"), "asked to, a scene gets the cast's looks so the novel matches the pictures");
+  ok(JSON.parse(calls[0].options.body).messages[1].content.includes("이 등장인물로 써 (이름 그대로, 생김새는 적힌 태그만 우리말로 풀어서, 적히지 않은 머리색·옷·종족·나이는 지어내지 말고, 성격과 말투는 그대로 살려서):\n- 누리: green lizardfolk, raincoat\n\n이번에 쓸 부분 (1/3):\n1. 출항") && JSON.parse(calls[0].options.body).messages[1].content.includes("위 등장인물 목록에 적힌 생김새대로만 짧게 묘사해. ‘한 소년’, ‘누군가’처럼 이름 없이 부르지 말고"), "asked to, a scene gets the cast's looks right before the scene (V6.16), with the rule to describe them as written and by name");
   // V6.9: a character's personality from the cast list goes to the writer with the name and look
   calls.length = 0;
   script = [chat(plotText)];
@@ -902,6 +902,82 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
     ok(["whisper", "inner"].every((t) => B.FIX_SCHEMA.properties.lines.items.properties.tone.enum.includes(t)) && B.storyboardPrompt("이야기", 1, 2, 3, "rtl", { cast: cast15 }).includes("tone: speech | shout | whisper | thought | inner | narration") && B.chatPlanPrompt("s", 1, 2, 3).includes("drawn as a black balloon") && B.fixPrompt({ globals: g15, panel: empty, request: "x" }).includes("inner (unspoken, heavy or hidden: a black balloon)"), "the planner and the fix are told about whisper and inner");
     const toned = B.applyFix(fixPanelNow, { ...fixedAnswer, lines: [{ speaker: 1, text: "들키면 끝이야", tone: "inner" }, { speaker: 2, text: "저기…", tone: "whisper" }] }, { cast: fixCast, lines: [] });
     eq(toned.lines.map((l) => l.tone), ["inner", "whisper"], "inner and whisper lines are kept as they are");
+  }
+  // ---- V6.16: the writer keeps to the cast (nobody becomes "a boy" with made-up hair), 소설 고치기, Grok's cost ----
+  {
+    const cast16 = [{ id: 1, name: "하람", look: "fox, orange fur", personality: "느긋함" }, { id: 2, name: "도윤", look: "" }, { id: 3, name: "랜턴", kind: "prop", look: "old lantern" }, { id: 4, name: "민서" }];
+    const plain16 = B.castLine(cast16), furry16 = B.castLine(cast16, { furry: true }), beast16 = B.castLine(cast16, { nonhuman: [1] });
+    ok(plain16.includes("- 하람: fox, orange fur\n  성격·말투: 느긋함\n- 도윤: 생김새는 안 적혀 있어 (머리색, 옷, 몸을 지어내지 마)\n- 랜턴 (소품): old lantern\n- 민서: 생김새는 안 적혀 있어") && plain16.includes("적히지 않은 머리색·옷·종족·나이는 지어내지 말고") && !plain16.includes("동물 수인") && !plain16.includes("사람이 아님"),
+      "a character without a look is not given one; the list says to invent nothing that is not written");
+    ok(furry16.includes("이 만화의 인물은 모두 사람이 아니라 동물 수인(퍼리)이야.") && furry16.includes("‘한 소년’처럼 사람으로 보이게 쓰거나 사람 머리카락·사람 피부로 묘사하지 마.") && !furry16.includes("사람이 아님 ·"), "furry mode: every character is an animal person");
+    ok(beast16.includes("- 하람: 사람이 아님 · fox, orange fur") && beast16.includes("‘사람이 아님’이라고 적힌 인물은 생김새에 적힌 종족의 몸으로 묘사하고") && !beast16.includes("- 도윤: 사람이 아님"), "otherwise a character that is not human is marked one by one");
+    eq([B.castLine([{ id: 3, name: "랜턴", kind: "prop", look: "lantern" }], { furry: true }).includes("동물 수인"), B.castLine([], { furry: true })], [false, ""], "props alone are no reason to talk about animal people; no cast, no list");
+    B.configure({ storage: memoryStorage(), reset: true });
+    B.keys.set({ novelai: "pst-writer-777" });
+    const plot16 = "1. 동굴 — 동굴 어귀, 아침\n등장: 하람\n내용: 하람이 동굴에 들어간다.";
+    calls.length = 0;
+    script = [chat("장면"), chat("장면")];
+    await B.writeScene({ idea: "하람이 동굴을 탐험한다", plot: plot16, scene: plot16, index: 0, total: 1, cast: cast16.slice(0, 1), furry: true });
+    await B.writeScene({ idea: "주인공이 동굴을 탐험한다", plot: plot16, scene: plot16, index: 0, total: 1, cast: [], furry: true });
+    const [withCast, noCast] = calls.map((c) => JSON.parse(c.options.body).messages[1].content);
+    ok(withCast.indexOf("이 등장인물로 써") > withCast.indexOf("전체 플롯:") && withCast.indexOf("이 등장인물로 써") < withCast.indexOf("이번에 쓸 부분 (1/1)") && withCast.includes("동물 수인(퍼리)") && withCast.includes("이름 없이 부르지 말고"),
+      "the cast list comes right before the scene, with furry mode and the rule to name people as listed");
+    ok(noCast.includes("이 만화의 인물은 모두 사람이 아니라 동물 수인(퍼리)이야. 사람으로 쓰지 마.\n이번에 쓸 부분") && noCast.includes("아이디어에 나온 인물의 성격과 말투를 지켜."), "furry mode without a list still says the people are animal people");
+    calls.length = 0;
+    script = [chat(plotText)];
+    await B.writePlot({ idea: "하람이 동굴을 탐험한다", cast: cast16.slice(0, 2), furry: true });
+    ok(JSON.parse(calls[0].options.body).messages[1].content.includes("동물 수인(퍼리)이야. 생김새에 적힌 종족의 몸"), "and so does the plot writer");
+    ok(B.ideaPrompt({ cast: cast16.slice(0, 1), place: "동굴", event: "길을 잃음", furry: true }).includes("동물 수인(퍼리)") && B.ideaPrompt({ cast: [], place: "동굴", event: "길을 잃음", furry: true }).includes("동물 수인(퍼리)이야. 사람으로 쓰지 마.\n등장인물은 아직 정해지지 않았어"), "and the idea helper");
+    // the novel cut into parts that join back into it
+    const para16 = (n) => Array.from({ length: n }, (_, k) => `${k + 1}번째 문단. ` + "하람이 걸었다. ".repeat(10 + (k % 4) * 8)).join("\n\n");
+    for (const text of [para16(3), para16(14), para16(40) + "\n", "긴 문장입니다. ".repeat(500), "가".repeat(5000), "\n\n" + para16(6)]) {
+      const parts = B.novelParts(text);
+      ok(parts.join("") === text && parts.every((p) => p.length <= 1600) && (text.length < 1560 || parts.length > 1), `a novel of ${text.length} letters is cut into ${parts.length} parts that join back into it`);
+    }
+    eq([B.novelParts("").length, B.novelParts(" \n ").length, B.novelParts("짧다.").length], [0, 0, 1], "nothing to cut, or one short part");
+    const cuts16 = B.novelParts(para16(14));
+    ok(cuts16.slice(0, -1).every((p) => /\n$/.test(p)), "parts end where a paragraph ends");
+    // revising one part
+    const novel16 = cuts16.join(""), second = cuts16[1];
+    calls.length = 0;
+    script = [chat("그대로"), chat("“그대로.”"), chat(second.trim()), chat("고친 부분 (2/3):\n하람이 뛰었다. \"서둘러!\""), chat("하람이 뛰었다.", { finish_reason: "length" })];
+    const ask16 = (extra = {}) => B.reviseNovelPart({ idea: "동굴 탐험", plot: plot16, novel: novel16, part: second, index: 1, total: cuts16.length, notes: "대사를 더 급하게", cast: cast16.slice(0, 1), furry: true, ...extra });
+    const sameA = await ask16(), sameB = await ask16(), sameC = await ask16(), changed16 = await ask16(), cut16 = await ask16();
+    ok(sameA.same && sameB.same && sameC.same && [sameA, sameB, sameC].every((r) => r.text === second), "‘그대로’ (with or without quotes) or the same words: the part stays exactly as it was");
+    eq([changed16.same, changed16.text.trim(), changed16.text.endsWith("\n\n")], [false, "하람이 뛰었다. \"서둘러!\"", second.endsWith("\n\n")], "a revised part comes back without the label, with the part's own blank lines");
+    ok(cut16.same && cut16.cut && cut16.text === second, "an answer cut at the length limit is not used: the part stays");
+    const asked16 = JSON.parse(calls[0].options.body).messages[1].content;
+    ok(asked16.includes(`고칠 부분 (2/${cuts16.length}):\n${second.trim()}\n\n수정사항:\n대사를 더 급하게`) && asked16.includes("소설 전체 (참고용):\n" + novel16.slice(0, 40)) && asked16.includes("다른 말 없이 ‘그대로’라고만 답해") && asked16.includes("앞의 1부분은 이미 고쳤어") && asked16.includes("이 등장인물로 써") && asked16.includes("동물 수인(퍼리)") && asked16.includes("전체 플롯:\n1. 동굴"),
+      "the request: the plot, the whole novel, the cast, the part, the notes, and the rules (answer ‘그대로’ if nothing applies; do not repeat what earlier parts already did)");
+    ok(JSON.parse(calls[0].options.body).max_tokens === 2048 && JSON.parse(calls[0].options.body).temperature === 0.6, "one answer's length; as steady as a plot revision");
+    calls.length = 0;
+    await assert.rejects(ask16({ notes: "  " }), /소설 수정사항을 적어/); checks++;
+    eq([(await ask16({ part: "  \n" })).same, calls.length], [true, 0], "an empty part is not sent");
+    const long16 = "가".repeat(30000) + second + "나".repeat(30000);
+    script = [chat("그대로")];
+    await B.reviseNovelPart({ novel: long16, part: second, index: 5, total: 9, notes: "x" });
+    const around = JSON.parse(calls[0].options.body).messages[1].content;
+    ok(around.length < 20000 && around.includes(second.trim().slice(0, 30)) && !around.includes("전체 플롯:"), "a very long novel is shown around the part only; no plot, no plot heading");
+    // Grok: the cost xAI writes on each answer reaches the page, also when the answer is no good
+    const costs = [];
+    B.onCost((c) => costs.push(c));
+    B.configure({ storage: memoryStorage(), reset: true });
+    B.keys.set({ grok: "xai-test-0000", planner: "grok", grokModel: "grok-4.7" });
+    const priced = (obj, usage, finish = "stop") => response(200, { model: "grok-4.7", choices: [{ index: 0, finish_reason: finish, message: { role: "assistant", content: JSON.stringify(obj) } }], usage });
+    script = [grokList(xaiModels), priced({ ok: true }, { prompt_tokens: 120, completion_tokens: 8, total_tokens: 400, cost_in_usd_ticks: 37756000 })];
+    await B.checkGrok();
+    eq(costs.map((c) => [c.provider, c.ticks, c.model]), [["grok", 37756000, "grok-4.7"]], "a Grok answer's cost_in_usd_ticks is passed on to the page");
+    script = [grokList(xaiModels), priced({ ok: true }, { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 })];
+    await B.checkGrok();
+    script = [grokList(xaiModels), priced({}, { total_tokens: 900, cost_in_usd_ticks: 52000000 }, "length")];
+    await B.checkGrok().catch(() => {});
+    eq(costs.map((c) => c.ticks), [37756000, null, 52000000], "an answer without a cost says so (null); an answer that is no good was still paid for");
+    B.onCost((c) => {
+      throw Error("broken page");
+    });
+    script = [grokList(xaiModels), priced({ ok: true }, { cost_in_usd_ticks: 1 })];
+    ok((await B.checkGrok()).ok, "the page's bookkeeping never stops an answer");
+    B.onCost(null);
   }
   console.log(`PASS: ${checks} backend assertions (prompts, parsing, NovelAI request, ZIP, keys, errors, Grok, story writer).`);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -1302,6 +1302,72 @@ ${
     }
     return anlas;
   }
+  /* ---- Grok 사용 금액: what this browser's Grok requests cost, as xAI writes it on every answer ----
+     Kept in this browser only (like the keys, never in the project). xAI tells the balance itself only to a
+     management key at an address browsers are not let into, so the balance read in the xAI console can be
+     written down here once; from then on what was spent here is taken off it. */
+  const SPEND_KEY = "manga-studio:grok-spend",
+    TICKS = 1e10; // xAI's unit: 10^10 ticks to the dollar
+  const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`,
+    money = (n) => (n > 0 && n < 0.1 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`),
+    amount = (v) => Number.isFinite(v) && v >= 0;
+  function spendBook() {
+    let b = null;
+    try {
+      b = JSON.parse(localStorage.getItem(SPEND_KEY) || "null");
+    } catch {
+      b = null;
+    }
+    const days = b?.days && typeof b.days === "object" ? Object.fromEntries(Object.entries(b.days).filter(([k, v]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && amount(v))) : {},
+      balance = b?.balance && amount(b.balance.usd) && amount(b.balance.from) ? { usd: b.balance.usd, from: b.balance.from, at: String(b.balance.at || "") } : null;
+    return { days, total: amount(b?.total) ? b.total : 0, unknown: Number.isInteger(b?.unknown) && b.unknown > 0 ? b.unknown : 0, last: amount(b?.last) ? b.last : null, balance };
+  }
+  function saveSpend(b) {
+    b.days = Object.fromEntries(Object.keys(b.days).sort().slice(-70).map((k) => [k, b.days[k]])); // enough for this month
+    try {
+      localStorage.setItem(SPEND_KEY, JSON.stringify(b));
+    } catch {
+      /* private mode or full storage: the numbers on screen are still right until the page is closed */
+    }
+  }
+  function noteGrokCost({ ticks }) {
+    const b = spendBook();
+    if (ticks == null) b.unknown++;
+    else {
+      const day = dayKey();
+      b.days[day] = (b.days[day] || 0) + ticks;
+      b.total += ticks;
+      b.last = ticks;
+    }
+    saveSpend(b);
+    showSpend();
+  }
+  function spendNow(b = spendBook()) {
+    const month = dayKey().slice(0, 7),
+      sum = (keep) => Object.entries(b.days).reduce((n, [k, v]) => (keep(k) ? n + v : n), 0) / TICKS,
+      since = b.balance ? (b.total - b.balance.from) / TICKS : 0;
+    return { today: sum((k) => k === dayKey()), month: sum((k) => k.startsWith(month)), last: b.last == null ? null : b.last / TICKS, unknown: b.unknown, balance: b.balance, since, left: b.balance ? b.balance.usd - since : null };
+  }
+  function showSpend() {
+    const n = spendNow(),
+      shown = !!B.keys.get("grok") || n.month > 0 || n.left != null,
+      text = n.left != null ? `Grok 남은 약 ${money(Math.max(0, n.left))}` : `Grok 오늘 ${money(n.today)} · 이번 달 ${money(n.month)}`;
+    document.querySelectorAll("[data-grok-spend]").forEach((el) => {
+      el.hidden = !shown;
+      el.textContent = text;
+      el.title = `이 기기에서 Grok에 쓴 금액: 오늘 ${money(n.today)}, 이번 달 ${money(n.month)}. 눌러서 자세히 보기`;
+      el.classList.toggle("low", n.left != null && n.left < 1);
+    });
+    const when = n.balance?.at ? new Date(n.balance.at) : null;
+    $("grok-spend-now").textContent = [
+      `오늘 ${money(n.today)} · 이번 달 ${money(n.month)}${n.last != null ? ` · 마지막 요청 ${money(n.last)}` : ""}`,
+      n.left != null ? `남은 크레딧 약 ${money(Math.max(0, n.left))} (${when && !isNaN(when) ? `${when.getMonth() + 1}월 ${when.getDate()}일에 ` : ""}적은 ${money(n.balance.usd)}에서 이 기기에서 쓴 ${money(n.since)}을 뺀 값)` : "남은 크레딧은 아래에 한 번 적어 두면 보여 줘.",
+      n.unknown ? `금액이 안 적혀 온 요청 ${n.unknown}번은 빠져 있어.` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    if (document.activeElement !== $("grok-balance")) $("grok-balance").value = n.balance ? String(Math.round(Math.max(0, n.left) * 100) / 100) : "";
+  }
   /* Ready-made colours for a balloon: [key, name, { fill, line, color }]. "" is the project's own look. */
   const BALLOON_COLORS = [
     ["", "기본", {}],
@@ -1761,6 +1827,7 @@ ${
     $("planner-choice").value = s.planner;
     // Buttons and notes name the AI that will actually be used ("Gemini로", "Grok으로").
     document.querySelectorAll("[data-ai]").forEach((el) => (el.textContent = ai[el.dataset.ai] ?? ai.name));
+    showSpend();
   }
   function openKeys(message = "") {
     status();
@@ -1810,7 +1877,8 @@ ${
   }
   /* The last NovelAI problem stays under the writer until the next request works, so it can be read in full. */
   let writerNote = "",
-    writerFrom = ""; // where in NovelAI's reply the text was found, when it was not the usual place
+    writerFrom = "", // where in NovelAI's reply the text was found, when it was not the usual place
+    writerSent = ""; // which characters went to the writer last time
   /* The story writer's boxes follow the project (also after undo, redo and opening another project). */
   function renderWriter(boxes = true) {
     const w = state.writer,
@@ -1821,6 +1889,7 @@ ${
       const plot = n ? w.plots[w.plotIndex].text : "";
       if ($("story-plot").value !== plot) $("story-plot").value = plot;
       if ($("story-output").value !== w.novel) $("story-output").value = w.novel;
+      if ($("novel-notes").value !== w.novelNotes) $("novel-notes").value = w.novelNotes;
     }
     const notes = n ? w.plots[w.plotIndex].notes : "";
     $("plot-version").textContent = n ? `${w.plotIndex + 1}/${n}번째 버전${notes ? ` · 고친 내용: ${notes}` : ""}` : "아직 없음";
@@ -1828,8 +1897,9 @@ ${
     $("plot-next").disabled = busy || !n || w.plotIndex >= n - 1;
     $("writer-status").textContent =
       writerNote ||
-      (w.novel ? `소설 ${w.novel.length.toLocaleString()}자${w.model ? ` · ${w.model}` : ""}` : w.model ? `쓰는 모델: ${w.model}` : "") +
-        (writerFrom ? ` · 글을 읽은 곳: ${writerFrom}` : "");
+      [w.novel ? `소설 ${w.novel.length.toLocaleString()}자${w.model ? ` · ${w.model}` : ""}` : w.model ? `쓰는 모델: ${w.model}` : "", writerSent, writerFrom ? `글을 읽은 곳: ${writerFrom}` : ""].filter(Boolean).join(" · ");
+    $("novel-back").hidden = !w.novelPrev;
+    $("novel-back").disabled = busy;
     $("writer-status").classList.toggle("warn", !!writerNote);
     const names = state.globals.cast.filter((c) => c.name && !w.helper.skip.includes(c.id)).map((c) => c.name);
     renderHelper();
@@ -2830,8 +2900,24 @@ ${
         renderWriter();
       }
     };
-    // The project's cast goes to the writer only when asked; otherwise the idea decides who is in the story.
-    const writerCast = (w) => (w.useCast ? state.globals.cast.filter((c) => !w.helper.skip.includes(c.id)) : []);
+    /* Who the writer is told about. With ‘등장인물 목록의 인물로 쓰기’ on: the cast list, less those sitting this
+       story out. Off: only the cast members the idea, the plot or the novel name, so that nobody named there is
+       given an invented face (V6.16: a novel opened on "a boy" with made-up hair and clothes). Furry mode and
+       characters that are not human (topics.js) go along, so that nobody turns into a person. */
+    const writerWho = (w, text = "") => {
+      const cast = w.useCast
+          ? state.globals.cast.filter((c) => c.name && !w.helper.skip.includes(c.id))
+          : state.globals.cast.filter((c) => c.name && c.name.length >= 2 && text.includes(c.name)),
+        nonhuman = M ? cast.filter((c) => c.kind === "character" && M.nonhuman(c)).map((c) => c.id) : [];
+      return { cast, furry: state.globals.furry === true, nonhuman };
+    };
+    // What went to the writer last time, under it: a novel that ignores the cast is often one that never got it.
+    const sentNote = (w, who) => {
+      const people = who.cast.filter((c) => c.kind !== "prop").map((c) => c.name),
+        waiting = !w.useCast && state.globals.cast.some((c) => c.kind !== "prop" && c.name && !people.includes(c.name));
+      writerSent = people.length ? `보낸 등장인물: ${people.join(", ")}${who.furry ? " (퍼리)" : ""}` : "등장인물 목록은 안 보냈어";
+      return !people.length && waiting ? " 등장인물 목록은 안 보냈어. 목록에 적은 생김새·성격대로 쓰려면 ‘등장인물 목록의 인물로 쓰기’를 켜 줘." : "";
+    };
     // ---- idea helper: draw or choose material, then have an idea written for these characters ----
     const helper = () => state.writer.helper,
       helperCtx = () => M.context(helperPeople()),
@@ -2892,7 +2978,7 @@ ${
         w.idea = $("story-idea").value.slice(0, 5000);
         const again = JSON.stringify(w.ideaFrom) === JSON.stringify(subject) && w.idea.trim(),
           before = historyEntry(),
-          r = await B.writeIdea({ ...subject, cast: people, avoid: again ? w.idea : "" });
+          r = await B.writeIdea({ ...subject, cast: people, avoid: again ? w.idea : "", furry: state.globals.furry === true, nonhuman: M ? people.filter((c) => M.nonhuman(c)).map((c) => c.id) : [] });
         remember(before);
         const replaced = w.idea.trim() && w.idea.trim() !== r.text;
         if (replaced) w.ideaPrev = w.idea;
@@ -2938,11 +3024,12 @@ ${
         w.idea = $("story-idea").value.slice(0, 5000);
         if (!w.idea.trim()) throw Error("아이디어를 먼저 적어 줘.");
         if (w.plots.length && !confirm("새 플롯을 만들까? 지금 플롯은 이전 버전으로 남아.")) return;
-        const before = historyEntry(),
-          r = await B.writePlot({ idea: w.idea, cast: writerCast(w) });
+        const who = writerWho(w, w.idea),
+          before = historyEntry(),
+          r = await B.writePlot({ idea: w.idea, ...who });
         remember(before);
         addPlot(w, r, "");
-        toast(`플롯을 만들었어 (${w.model}).${r.cut ? " 길이 제한에 걸려 끝이 잘렸을 수 있어." : ""} 고칠 게 있으면 수정사항에 적고 ‘플롯 고치기’를 눌러 줘.`);
+        toast(`플롯을 만들었어 (${w.model}).${r.cut ? " 길이 제한에 걸려 끝이 잘렸을 수 있어." : ""} 고칠 게 있으면 수정사항에 적고 ‘플롯 고치기’를 눌러 줘.${sentNote(w, who)}`);
       });
     $("revise-plot").onclick = () =>
       writerCall("NovelAI가 플롯을 고치는 중…", async () => {
@@ -2950,8 +3037,10 @@ ${
           notes = $("plot-notes").value.trim();
         if (!w.plots.length) throw Error("고칠 플롯이 없어. 먼저 ‘플롯 만들기’를 눌러 줘.");
         if (!notes) throw Error("수정사항을 적어 줘.");
-        const before = historyEntry(),
-          r = await B.revisePlot({ idea: w.idea, plot: w.plots[w.plotIndex].text, notes, cast: writerCast(w) });
+        const who = writerWho(w, `${w.idea}\n${w.plots[w.plotIndex].text}\n${notes}`),
+          before = historyEntry(),
+          r = await B.revisePlot({ idea: w.idea, plot: w.plots[w.plotIndex].text, notes, ...who });
+        sentNote(w, who);
         remember(before);
         addPlot(w, r, notes);
         w.notes = "";
@@ -2964,7 +3053,9 @@ ${
         if (!plot.trim()) throw Error("먼저 플롯을 만들거나 적어 줘.");
         if (w.novel.trim() && !confirm("지금 소설을 새로 쓴 소설로 바꿀까?\n실행 취소로 되돌릴 수 있어.")) return;
         const before = historyEntry(),
-          scenes = B.plotScenes(plot);
+          scenes = B.plotScenes(plot),
+          who = writerWho(w, `${w.idea}\n${plot}`),
+          missing = sentNote(w, who);
         let novel = "",
           cut = false,
           written = 0;
@@ -2974,8 +3065,8 @@ ${
           for (const [i, scene] of scenes.entries()) {
             if (batch.stop) break;
             $("busy-label").textContent = `NovelAI가 소설을 쓰는 중 ${i + 1}/${scenes.length}`;
-            const r = await B.writeScene({ idea: w.idea, plot, scene, index: i, total: scenes.length, before: novel, cast: writerCast(w) });
-            if (!written) remember(before); // one undo step for the whole novel, taken when it starts to change
+            const r = await B.writeScene({ idea: w.idea, plot, scene, index: i, total: scenes.length, before: novel, ...who });
+            if (!written) (remember(before), (w.novelPrev = "")); // one undo step for the whole novel, taken when it starts to change
             novel = (novel ? novel + "\n\n" : "") + r.text;
             written++;
             cut ||= r.cut;
@@ -2994,8 +3085,76 @@ ${
           $("stop-batch").hidden = true;
         }
         if (written < scenes.length) return toast(`장면 ${written}/${scenes.length}개까지 쓰고 멈췄어. 쓴 부분은 남겨 뒀어.`);
-        toast(`소설을 썼어: 장면 ${scenes.length}개, ${novel.length.toLocaleString()}자.${cut ? " 어떤 장면은 길이 제한에 걸려 끝이 잘렸을 수 있어." : ""} 읽어 보고 고친 다음 ‘이 소설로 만화 만들기’를 눌러 줘.`);
+        toast(`소설을 썼어: 장면 ${scenes.length}개, ${novel.length.toLocaleString()}자.${cut ? " 어떤 장면은 길이 제한에 걸려 끝이 잘렸을 수 있어." : ""} 고칠 게 있으면 소설 수정사항에 적고 ‘소설 고치기’를 눌러 줘.${missing}`);
       });
+    /* 소설 고치기: the novel on screen, revised by the notes part by part (about 1,200 characters each; one answer
+       holds about 2,000). A part the notes do not touch stays word for word. One undo step, and the novel as
+       it was before stays one tap away (↶ 고치기 전 소설). */
+    $("novel-notes").oninput = () => ((writer().novelNotes = $("novel-notes").value.slice(0, 2000)), persist());
+    $("revise-novel").onclick = () =>
+      writerCall("NovelAI가 소설을 고치는 중…", async () => {
+        const w = writer(),
+          notes = $("novel-notes").value.trim();
+        w.novel = $("story-output").value.slice(0, 60000);
+        if (!w.novel.trim()) throw Error("고칠 소설이 없어. 먼저 ‘이 플롯으로 소설 쓰기’를 눌러 줘.");
+        if (!notes) throw Error("소설 수정사항을 적어 줘. 예: 첫 장면 대사를 더 짧게.");
+        const original = w.novel,
+          plot = w.plots[w.plotIndex]?.text || "",
+          parts = B.novelParts(original),
+          who = writerWho(w, `${w.idea}\n${plot}\n${original}\n${notes}`),
+          before = historyEntry(),
+          kept = []; // parts whose answer was cut at the length limit: left as they were
+        let changed = 0,
+          asked = 0;
+        sentNote(w, who);
+        batch = { stop: false, stopLabel: "지금 고치는 부분까지만 하고 멈출게…" };
+        $("stop-batch").hidden = parts.length < 2;
+        try {
+          for (let i = 0; i < parts.length && !batch.stop; i++) {
+            $("busy-label").textContent = parts.length > 1 ? `NovelAI가 소설을 고치는 중 ${i + 1}/${parts.length}` : "NovelAI가 소설을 고치는 중…";
+            const r = await B.reviseNovelPart({ idea: w.idea, plot, novel: parts.join(""), part: parts[i], index: i, total: parts.length, notes, ...who });
+            asked++;
+            w.model = r.model;
+            if (r.cut) kept.push(i + 1);
+            if (r.same) continue;
+            if (!changed) (remember(before), (w.novelPrev = original)); // one undo step, taken when it starts to change
+            parts[i] = r.text;
+            changed++;
+            // each revised part is kept at once, so a failure or a stop halfway loses nothing
+            w.novel = parts.join("").slice(0, 60000);
+            $("story-output").value = w.novel;
+            persist();
+          }
+        } catch (e) {
+          if (changed) throw new Error(`${asked}/${parts.length}부분까지 보고 멈췄어. 고친 ${changed}부분은 남겨 뒀어. ${e.message}`);
+          throw e;
+        } finally {
+          batch = null;
+          $("stop-batch").hidden = true;
+        }
+        if (changed) w.novelNotes = "";
+        persist();
+        toast(
+          [
+            changed ? `소설을 고쳤어: ${parts.length}부분 중 ${changed}부분을 바꿨어.` : "바꿀 곳이 없대. 어느 장면의 누구 대사인지처럼 더 구체적으로 적어 줘.",
+            kept.length ? `${kept.join(", ")}번째 부분은 답이 길이 제한에 걸려서 그대로 뒀어.` : "",
+            asked < parts.length ? `${asked}/${parts.length}부분까지 보고 멈췄어.` : "",
+            changed ? "전이 나으면 ‘↶ 고치기 전 소설’을 눌러." : "",
+          ]
+            .filter(Boolean)
+            .join(" "),
+          !changed,
+        );
+      });
+    $("novel-back").onclick = () => {
+      const w = writer();
+      if (busy || !w.novelPrev) return;
+      remember();
+      [w.novel, w.novelPrev] = [w.novelPrev, $("story-output").value.slice(0, 60000)];
+      persist();
+      renderWriter();
+      toast("고치기 전 소설로 돌아갔어. 한 번 더 누르면 고친 소설로 바뀌어.");
+    };
     $("use-story").onclick = () => {
       const novel = $("story-output").value.trim();
       if (!novel) return toast("아직 소설이 없어. ‘이 플롯으로 소설 쓰기’를 먼저 눌러 줘.", true);
@@ -3445,6 +3604,33 @@ ${
           await refreshAnlas();
         }),
     );
+    document.querySelectorAll("[data-grok-spend]").forEach(
+      (el) =>
+        (el.onclick = () => {
+          openKeys();
+          $("grok-spend-box").scrollIntoView({ block: "center" });
+        }),
+    );
+    $("grok-balance-save").onclick = () => {
+      const raw = $("grok-balance").value.trim(),
+        value = Number(raw),
+        b = spendBook();
+      if (raw && !(Number.isFinite(value) && value >= 0 && value < 1e7)) return toast("남은 크레딧은 0 이상의 달러 금액으로 적어 줘. 예: 25", true);
+      b.balance = raw ? { usd: Math.round(value * 100) / 100, from: b.total, at: new Date().toISOString() } : null;
+      saveSpend(b);
+      showSpend();
+      toast(raw ? `남은 크레딧을 ${money(b.balance.usd)}로 적어 뒀어. 이제 Grok을 쓸 때마다 이 기기에서 쓴 만큼 빼서 보여 줄게.` : "남은 크레딧 표시를 껐어. 쓴 금액만 보여 줄게.");
+    };
+    $("grok-spend-reset").onclick = () => {
+      if (!confirm("이 기기의 Grok 사용 기록을 지울까?\n적어 둔 남은 크레딧도 같이 지워져.")) return;
+      try {
+        localStorage.removeItem(SPEND_KEY);
+      } catch {
+        /* nothing was stored */
+      }
+      showSpend();
+      toast("Grok 사용 기록을 지웠어.");
+    };
     // ---- lettering: balloons, sound effects, stickers ----
     for (const [id, presets] of [
       ["font-dialogue", T.DIALOGUE_FONTS],
@@ -4756,6 +4942,7 @@ ${
   }
   async function init() {
     let restored = false;
+    B.onCost(noteGrokCost);
     // A request the phone cut (another app, a network switch) is sent again once the page is back: say so.
     B.configure({
       onNetwork: ({ provider, state: step, away, collecting }) =>

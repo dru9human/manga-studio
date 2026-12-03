@@ -1365,6 +1365,21 @@ ${story}
       return grokAsk(model, prompt, schema, subject, "");
     }
   }
+  /* What each Grok request cost, as xAI writes it on the answer: usage.cost_in_usd_ticks, the amount billed
+     after discounts, 10^10 ticks to the dollar. The page adds it up (app.js). xAI tells the balance itself only
+     to a management key, from an address browsers are not let into (checked 2026-12-03). */
+  let costHook = null;
+  const onCost = (fn) => (costHook = typeof fn === "function" ? fn : null);
+  function noteCost(result, model) {
+    const usage = result?.usage,
+      raw = usage?.cost_in_usd_ticks,
+      ticks = raw == null || raw === "" ? NaN : Number(raw);
+    try {
+      costHook?.({ provider: "grok", model: String(result?.model || model || ""), ticks: Number.isFinite(ticks) && ticks >= 0 ? Math.round(ticks) : null, tokens: Number(usage?.total_tokens) || 0 });
+    } catch {
+      /* the page's bookkeeping never stops an answer */
+    }
+  }
   async function grokAsk(model, prompt, schema, subject, effort) {
     const body = {
       model,
@@ -1375,6 +1390,7 @@ ${story}
       ...(effort ? { reasoning_effort: effort } : {}),
     };
     const { result, handedOver } = await grokSend(body, !!effort && effort !== "high");
+    noteCost(result, model); // billed even when the answer turns out to be no good
     const choice = result?.choices?.[0];
     grokLastWay = handedOver ? "deferred" : "direct";
     if (!choice) throw aiRefusal("grok", "NO_ANSWER", subject);
@@ -2900,26 +2916,41 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
   /* The idea leads. Its people, their nature and ties, its places and events are kept; only gaps are filled. */
   const IDEA_RULES = `아이디어에 나온 인물(이름, 성격, 말투, 관계), 장소, 시대, 사건은 바꾸지 말고 그대로 살려.
 아이디어에 없는 인물, 장소, 물건은 이야기에 꼭 필요할 때만 새로 넣어.`;
-  /* The project's cast, only when the writer is asked to use it: names to keep, and how each looks (the same
-     tags the pictures use), so the novel describes them the way they will be drawn. */
-  function castLine(cast) {
+  /* The project's cast, for the writer: names to keep, and how each looks (the same tags the pictures use), so
+     the novel describes them the way they will be drawn. Nothing that is not written down is to be invented:
+     without a look, a character got a made-up face, hair and clothes (V6.16).
+     who = { furry: the project draws everyone as an animal person (퍼리 모드), nonhuman: ids of characters
+     whose look or name says they are not human (topics.js) }: those must not turn into "a boy" with hair. */
+  function castLine(cast, who = {}) {
     const list = normalizeCast(cast).filter((c) => c.name);
     if (!list.length) return "";
+    const beast = new Set((who.nonhuman || []).map(Number)),
+      furry = who.furry === true && list.some((c) => c.kind === "character");
     const one = (c) => {
       const look = [c.look, c.outfit].map((t) => String(t || "").trim()).filter(Boolean).join(", "),
         nature = String(c.personality || "").replace(/\s*\n\s*/g, " ").trim(),
-        ties = String(c.relation || "").replace(/\s*\n\s*/g, " ").trim();
-      return `- ${c.name}${c.kind === "prop" ? " (소품)" : ""}${look ? `: ${look}` : ""}${nature ? `\n  성격·말투: ${nature}` : ""}${ties ? `\n  관계: ${ties}` : ""}`;
+        ties = String(c.relation || "").replace(/\s*\n\s*/g, " ").trim(),
+        person = c.kind === "character",
+        about = [person && !furry && beast.has(c.id) ? "사람이 아님" : "", look || (person ? "생김새는 안 적혀 있어 (머리색, 옷, 몸을 지어내지 마)" : "")].filter(Boolean).join(" · ");
+      return `- ${c.name}${person ? "" : " (소품)"}${about ? `: ${about}` : ""}${nature ? `\n  성격·말투: ${nature}` : ""}${ties ? `\n  관계: ${ties}` : ""}`;
     };
     // Ties are only mentioned when somebody has one written down: the line would otherwise invite inventing them.
-    const tied = list.some((c) => c.relation);
-    return `이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서, 성격과 말투는 그대로 살려서${tied ? ", 관계는 적힌 그대로" : ""}):\n${list.map(one).join("\n")}\n`;
+    const tied = list.some((c) => c.relation),
+      kind = furry
+        ? "이 만화의 인물은 모두 사람이 아니라 동물 수인(퍼리)이야. 생김새에 적힌 종족의 몸(털, 비늘, 귀, 꼬리, 주둥이 같은 것)으로 묘사하고, ‘한 소년’처럼 사람으로 보이게 쓰거나 사람 머리카락·사람 피부로 묘사하지 마.\n"
+        : list.some((c) => c.kind === "character" && beast.has(c.id))
+          ? "‘사람이 아님’이라고 적힌 인물은 생김새에 적힌 종족의 몸으로 묘사하고, 사람으로 바꾸지 마.\n"
+          : "";
+    return `이 등장인물로 써 (이름 그대로, 생김새는 적힌 태그만 우리말로 풀어서, 적히지 않은 머리색·옷·종족·나이는 지어내지 말고, 성격과 말투는 그대로 살려서${tied ? ", 관계는 적힌 그대로" : ""}):\n${kind}${list.map(one).join("\n")}\n`;
   }
+  /* Furry mode without a cast list: the story's people are still animal people, as they will be drawn. */
+  const furryLine = (who = {}, cast = []) =>
+    who.furry === true && !normalizeCast(cast).some((c) => c.name && c.kind === "character") ? "이 만화의 인물은 모두 사람이 아니라 동물 수인(퍼리)이야. 사람으로 쓰지 마.\n" : "";
   /* The idea helper: one or two sentences to start a story from, for the characters as they are. The subject
      is a place and an event, or a ready-made theme (topics.js); the characters are never bent to fit it. */
   const IDEA_WRITER = `너는 일반 독자용 만화의 이야기 아이디어를 내는 작가야. 한국어로 써.
 인사말, 설명, 제목, 번호, 따옴표 없이 아이디어 문장만 써.`;
-  function ideaPrompt({ cast, place, event, theme, avoid }) {
+  function ideaPrompt({ cast, place, event, theme, avoid, furry = false, nonhuman = [] }) {
     const people = normalizeCast(cast).filter((c) => c.kind === "character" && c.name),
       subject = cleanText(theme, 60) ? `주제: ${cleanText(theme, 60)}` : `장소: ${cleanText(place, 60)}\n사건: ${cleanText(event, 60)}`,
       other = cleanText(avoid, 1000);
@@ -2927,7 +2958,7 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
       "아래 소재로, 만화의 출발점이 될 이야기 아이디어를 한두 문장으로 써 줘.",
       subject,
       "",
-      people.length ? castLine(people).trimEnd() : "등장인물은 아직 정해지지 않았어. 이름을 지어내지 말고 ‘주인공’이라고만 써.",
+      people.length ? castLine(people, { furry, nonhuman }).trimEnd() : `${furryLine({ furry })}등장인물은 아직 정해지지 않았어. 이름을 지어내지 말고 ‘주인공’이라고만 써.`,
       "",
       "규칙:",
       ...(people.length
@@ -2983,19 +3014,19 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
     if (!head.test(blocks[0])) blocks.splice(0, 2, `${blocks[0]}\n${blocks[1]}`);
     return blocks;
   }
-  async function writePlot({ idea, cast, scenes = "4~6" }) {
+  async function writePlot({ idea, cast, scenes = "4~6", furry = false, nonhuman = [] }) {
     const text = cleanText(idea, 5000);
     if (!text) throw new ApiError("아이디어를 먼저 적어 줘.", { provider: "NovelAI" });
     return novelaiChat(
       [
         { role: "system", content: WRITER_RULES },
         // The idea comes last, right before the answer, so it is what the model has most in mind.
-        { role: "user", content: `아래 아이디어로 만화 플롯을 장면 ${scenes}개로 짜 줘.\n${IDEA_RULES}\n${castLine(cast)}\n${PLOT_FORMAT}\n\n아이디어:\n${text}` },
+        { role: "user", content: `아래 아이디어로 만화 플롯을 장면 ${scenes}개로 짜 줘.\n${IDEA_RULES}\n${castLine(cast, { furry, nonhuman })}${furryLine({ furry }, cast)}\n${PLOT_FORMAT}\n\n아이디어:\n${text}` },
       ],
       { maxTokens: 2048, temperature: 0.8 },
     );
   }
-  async function revisePlot({ idea, plot, notes, cast }) {
+  async function revisePlot({ idea, plot, notes, cast, furry = false, nonhuman = [] }) {
     const current = cleanText(plot, 20000),
       wish = cleanText(notes, 2000);
     if (!current) throw new ApiError("고칠 플롯이 없어. 먼저 플롯을 만들어 줘.", { provider: "NovelAI" });
@@ -3005,27 +3036,132 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
         { role: "system", content: WRITER_RULES },
         {
           role: "user",
-          content: `수정사항을 반영해서 플롯 전체를 다시 써 줘. 수정사항과 상관없는 장면은 글자 그대로 둬.\n${IDEA_RULES}\n${castLine(cast)}\n${PLOT_FORMAT}\n\n아이디어:\n${cleanText(idea, 5000)}\n\n지금 플롯:\n${current}\n\n수정사항:\n${wish}`,
+          content: `수정사항을 반영해서 플롯 전체를 다시 써 줘. 수정사항과 상관없는 장면은 글자 그대로 둬.\n${IDEA_RULES}\n${castLine(cast, { furry, nonhuman })}${furryLine({ furry }, cast)}\n${PLOT_FORMAT}\n\n아이디어:\n${cleanText(idea, 5000)}\n\n지금 플롯:\n${current}\n\n수정사항:\n${wish}`,
         },
       ],
       { maxTokens: 2048, temperature: 0.6 },
     );
   }
-  /* One scene of the novel. `before` is the end of what is already written, so the scenes join up. */
-  async function writeScene({ idea, plot, scene, index, total, before = "", cast }) {
-    const tail = String(before ?? "").slice(-1500);
+  /* One scene of the novel. `before` is the end of what is already written, so the scenes join up.
+     The cast list comes right before the scene, where the model looks last (V6.16: put first, it was
+     passed over, and a scene opened on "a boy" with invented hair and clothes). */
+  async function writeScene({ idea, plot, scene, index, total, before = "", cast, furry = false, nonhuman = [] }) {
+    const tail = String(before ?? "").slice(-1500),
+      people = castLine(cast, { furry, nonhuman }),
+      rules = [
+        `${total > 1 ? "이 장면만" : "이 플롯 전체를"} 소설 문장으로 써 줘. ${total > 1 ? "700~1200자" : "1500~2000자"}.`,
+        "장면 첫머리에 장소와 시간을 밝혀.",
+        people
+          ? "인물이 처음 나올 때 이름을 밝히고, 위 등장인물 목록에 적힌 생김새대로만 짧게 묘사해. ‘한 소년’, ‘누군가’처럼 이름 없이 부르지 말고, 목록에 없는 생김새는 지어내지 마. 등장인물의 성격과 말투를 목록대로 지켜."
+          : "인물이 처음 나올 때 생김새와 옷차림을 짧게 묘사해. 아이디어에 나온 인물의 성격과 말투를 지켜.",
+        "대사는 큰따옴표로 써.",
+      ];
     return novelaiChat(
       [
         { role: "system", content: WRITER_RULES },
         {
           role: "user",
-          content: `아이디어:\n${cleanText(idea, 5000)}\n\n${castLine(cast)}${cast?.length ? "\n" : ""}전체 플롯:\n${cleanText(plot, 20000)}\n\n${tail ? `바로 앞에 쓴 글의 끝부분:\n${tail}\n\n` : ""}이번에 쓸 부분 (${index + 1}/${total}):\n${cleanText(scene, 4000)}\n\n${
-            total > 1 ? "이 장면만" : "이 플롯 전체를"
-          } 소설 문장으로 써 줘. ${total > 1 ? "700~1200자" : "1500~2000자"}. 장면 첫머리에 장소와 시간을 밝히고, 인물이 처음 나올 때 생김새와 옷차림을 짧게 묘사해. 아이디어에 나온 인물의 성격과 말투를 지켜. 대사는 큰따옴표로 써.`,
+          content: `아이디어:\n${cleanText(idea, 5000)}\n\n전체 플롯:\n${cleanText(plot, 20000)}\n\n${tail ? `바로 앞에 쓴 글의 끝부분:\n${tail}\n\n` : ""}${people ? `${people}\n` : furryLine({ furry }, cast)}이번에 쓸 부분 (${index + 1}/${total}):\n${cleanText(scene, 4000)}\n\n${rules.join(" ")}`,
         },
       ],
       { maxTokens: 2048, temperature: 0.85 },
     );
+  }
+  /* ---- 소설 고치기: the novel revised by notes, part by part ----
+     One answer holds about 2,000 characters, so a novel is cut into parts of about `size` characters where a
+     paragraph ends (inside a very long paragraph, where a sentence ends). The parts cover the whole text,
+     the blank lines included, so putting them back together gives the novel again. */
+  function novelParts(text, size = 1200) {
+    const s = String(text ?? "");
+    if (!s.trim()) return [];
+    const stops = (re) => [...s.matchAll(re)].map((m) => m.index + m[0].length).filter((i) => i > 0 && i < s.length),
+      lines = stops(/\n+/g),
+      sentences = stops(/[.!?。…]["”’」』)]*\s+/g),
+      parts = [];
+    let start = 0;
+    while (start < s.length) {
+      if (s.length - start <= size * 1.3) {
+        parts.push(s.slice(start));
+        break;
+      }
+      const pick = (list) => list.filter((i) => i > start && i - start <= size).pop() ?? null;
+      let end = pick(lines) ?? pick(sentences);
+      if (end == null) {
+        // a paragraph longer than a part without a sentence end in reach: the next one if it is near,
+        // otherwise a space (or, in text without any, just the length of a part)
+        const near = Math.min(...[lines.find((i) => i > start), sentences.find((i) => i > start)].filter((i) => i != null), Infinity),
+          space = s.lastIndexOf(" ", start + size);
+        end = near - start <= size * 1.6 ? near : space > start + size * 0.5 ? space + 1 : start + size;
+      }
+      if (end - start < size * 0.4 && s.length - end > 0) {
+        // a short part only because a paragraph ends early: take the next paragraph end in reach instead
+        const later = lines.filter((i) => i > start && i - start <= size * 1.3).pop();
+        if (later) end = later;
+      }
+      parts.push(s.slice(start, end));
+      start = end;
+    }
+    return parts;
+  }
+  /* A part that is to stay as it is: the model answers "그대로" (as asked), or with the same words. */
+  const SAME = /^\s*["'“”‘’「]?\s*그대로\s*(?:[.!。]|입니다|이야|야)?\s*["'“”‘’」]?\s*$/;
+  /* One part, revised. `novel` is the whole novel as it stands (the parts before this one already revised),
+     for the story around it. → { text: the part to put back (its own blank lines kept), same, cut, model } */
+  async function reviseNovelPart({ idea, plot, novel, part, index, total, notes, cast, furry = false, nonhuman = [] }) {
+    const wish = cleanText(notes, 2000),
+      body = String(part ?? "");
+    if (!body.trim()) return { text: body, same: true, cut: false, model: writerModel };
+    if (!wish) throw new ApiError("소설 수정사항을 적어 줘.", { provider: "NovelAI" });
+    const whole = String(novel ?? ""),
+      at = Math.max(0, whole.indexOf(body.trim())),
+      // the novel around the part; a very long one is shown from a little before the part to a little after it
+      around = whole.length <= 16000 ? whole : whole.slice(Math.max(0, at - 9000), at + body.length + 5000),
+      people = castLine(cast, { furry, nonhuman });
+    const r = await novelaiChat(
+      [
+        { role: "system", content: WRITER_RULES },
+        {
+          role: "user",
+          content: [
+            "소설의 한 부분을 수정사항에 맞게 고쳐 줘.",
+            "",
+            ...(cleanText(plot, 20000) ? ["전체 플롯:", cleanText(plot, 20000), ""] : []),
+            "소설 전체 (참고용):",
+            around,
+            "",
+            people ? people.trimEnd() : furryLine({ furry }, cast).trimEnd(),
+            "",
+            `고칠 부분 (${index + 1}/${total}):`,
+            body.trim(),
+            "",
+            "수정사항:",
+            wish,
+            "",
+            "규칙:",
+            "- 고칠 부분만 고쳐서, 고친 부분 전체를 답해. 수정사항과 상관없는 문장은 글자 그대로 둬.",
+            "- 이 부분에 수정사항과 관계있는 내용이 없으면 다른 말 없이 ‘그대로’라고만 답해.",
+            ...(index > 0 ? [`- 앞의 ${index}부분은 이미 고쳤어. 거기서 이미 반영된 수정사항(새 장면, 새 대사 같은 것)을 이 부분에 또 넣지 마.`] : []),
+            "- 앞뒤 부분과 자연스럽게 이어지게 써. 다른 부분의 내용을 옮겨 오거나 되풀이하지 마.",
+            people ? "- 등장인물의 이름, 생김새, 성격, 말투는 목록대로 지켜." : "- 인물의 이름, 생김새, 성격, 말투는 소설에 나온 그대로 지켜.",
+            "- 대사는 큰따옴표로 써. 제목이나 설명은 붙이지 마.",
+          ]
+            .filter((line, i, all) => line !== "" || all[i - 1] !== "")
+            .join("\n"),
+        },
+      ],
+      { maxTokens: 2048, temperature: 0.6 },
+    );
+    const answer = String(r.text ?? "")
+      .replace(/^\s*(?:고칠|고친)\s*부분[^\n:]*[:：]\s*/, "")
+      .replace(/^\s*-{3,}\s*\n|\n\s*-{3,}\s*$/g, "")
+      .trim();
+    const flat = (t) => t.replace(/\s+/g, "");
+    if (!answer || SAME.test(answer) || flat(answer) === flat(body)) return { ...r, text: body, same: true };
+    // an answer cut at the length limit would end the part in the middle of a sentence: the part stays
+    if (r.cut) return { ...r, text: body, same: true };
+    const lead = body.match(/^\s*/)[0],
+      trail = body.match(/\s*$/)[0];
+    return { ...r, text: lead + answer + trail, same: false };
   }
 
   return {
@@ -3041,6 +3177,10 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
     chatPlanPrompt,
     writeIdea,
     ideaPrompt,
+    castLine,
+    novelParts,
+    reviseNovelPart,
+    onCost,
     ideaText,
     storyBlocks,
     outlinePrompt,

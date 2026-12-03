@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko" data-version="6.15.0" data-updated="2026-12-03T09:16:56+09:00">
+<html lang="ko" data-version="6.16.0" data-updated="2026-12-03T15:23:59+09:00">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -7,18 +7,18 @@
 <meta name="robots" content="noindex">
 <title>Manga Tag Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23bba4ff%22/%3E%3Cpath d=%22M8 7h7v18H8zM17 7h7v8h-7zM17 17h7v8h-7z%22 fill=%22%2322202b%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=6.15.0">
-<script defer src="vendor/fflate.js?v=6.15.0"></script>
-<script defer src="layout.js?v=6.15.0"></script>
-<script defer src="bubbles.js?v=6.15.0"></script>
-<script defer src="topics.js?v=6.15.0"></script>
-<script defer src="backend.js?v=6.15.0"></script>
-<script defer src="project.js?v=6.15.0"></script>
-<script defer src="app.js?v=6.15.0"></script>
+<link rel="stylesheet" href="styles.css?v=6.16.0">
+<script defer src="vendor/fflate.js?v=6.16.0"></script>
+<script defer src="layout.js?v=6.16.0"></script>
+<script defer src="bubbles.js?v=6.16.0"></script>
+<script defer src="topics.js?v=6.16.0"></script>
+<script defer src="backend.js?v=6.16.0"></script>
+<script defer src="project.js?v=6.16.0"></script>
+<script defer src="app.js?v=6.16.0"></script>
 </head>
 <body data-pane="story">
 <header class="topbar">
-  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.15.0</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
+  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.16.0</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
   <div class="top-actions"><span id="save-state" class="save-state" role="status">준비 중</span><button id="undo" class="icon-btn" title="실행 취소 · Ctrl+Z" aria-label="실행 취소">↶</button><button id="redo" class="icon-btn" title="다시 실행 · Ctrl+Shift+Z" aria-label="다시 실행">↷</button><span class="divider"></span><button id="import-btn" class="btn subtle" aria-haspopup="menu">파일</button><button id="export-btn" class="btn" aria-haspopup="menu" title="페이지를 PNG 그림으로 저장">저장</button><button id="api-settings" class="btn purple">⚙<span class="wide-only"> API 연결</span></button></div>
 </header>
 <div class="workspace">
@@ -40,7 +40,7 @@
   <div class="row wrap"><button id="ai-plan" class="btn subtle grow">컷만 나누기 · <span data-ai="name">Gemini</span></button><button id="paste-plan" class="btn subtle grow">채팅 AI로 컷 나누기</button></div>
   <div class="row wrap"><button id="manual-plan" class="btn subtle grow">문장으로 임시 분할</button><button id="demo-btn" class="btn subtle">예제 열기</button></div>
   <p class="hint">AI 컷 나누기는 한 번에 최대 48컷 · 직접 만드는 페이지는 최대 20장 · 채팅 AI 방식은 API 키 없이 Claude·ChatGPT 답변을 붙여넣어.</p>
-  <div class="api-pills"><span id="planner-status" title="컷 나누기 AI · ⚙ API 연결에서 바꿀 수 있어">컷 나누기 AI 확인 중</span><span id="novelai-status">NovelAI 확인 중</span><button class="anlas-chip" data-anlas type="button" title="눌러서 다시 확인" hidden></button></div>
+  <div class="api-pills"><span id="planner-status" title="컷 나누기 AI · ⚙ API 연결에서 바꿀 수 있어">컷 나누기 AI 확인 중</span><span id="novelai-status">NovelAI 확인 중</span><button class="anlas-chip" data-anlas type="button" title="눌러서 다시 확인" hidden></button><button class="anlas-chip grok-chip" data-grok-spend type="button" hidden></button></div>
   
   <details class="compact-detail" id="writer"><summary>✦ 소설 쓰기 · NovelAI</summary>
     <div class="story-writer">
@@ -67,7 +67,7 @@
       <textarea id="story-idea" class="field" rows="3" aria-label="아이디어" placeholder="예: 바닷가 마을 꼬마가 거대한 문어를 낚다가 친구가 되는 이야기. 코믹하게."></textarea>
       <div class="idea-tools"><button type="button" id="idea-back" class="btn small subtle" hidden>↶ 이전 아이디어</button><button type="button" id="idea-again" class="btn small subtle" hidden>↻ 아이디어만 다시</button></div>
       <label class="check writer-cast"><input type="checkbox" id="writer-use-cast"> 등장인물 목록의 인물로 쓰기 <span id="writer-cast-names" class="muted"></span></label>
-      <p class="hint">켜면 아래 ‘등장인물’에 적은 이름·생김새·성격을 같이 보내. 그러면 아이디어 칸엔 줄거리만 적으면 돼. 끄면 아이디어에 나온 인물로 써.</p>
+      <p class="hint">켜면 아래 ‘등장인물’에 적은 이름·생김새·성격을 모두 같이 보내. 그러면 아이디어 칸엔 줄거리만 적으면 돼. 끄면 아이디어·플롯에 이름이 나온 인물만 같이 보내. 누구를 보냈는지는 소설 칸 아래에 나와.</p>
       <button id="gen-plot" class="btn subtle full" type="button">플롯 만들기</button>
       <div class="row between space-top"><span class="field-label tight">2. 플롯</span><span class="row plot-steps"><button id="plot-prev" class="btn small subtle" type="button" aria-label="이전 플롯">◀ 이전</button><button id="plot-next" class="btn small subtle" type="button" aria-label="다음 플롯">다음 ▶</button></span></div>
       <p id="plot-version" class="tiny muted plot-version">아직 없음</p>
@@ -76,6 +76,8 @@
       <button id="revise-plot" class="btn subtle full" type="button">플롯 고치기 · 새 버전으로</button>
       <button id="gen-novel" class="btn subtle full space-top" type="button">4. 이 플롯으로 소설 쓰기</button>
       <textarea id="story-output" class="field space-top" rows="9" aria-label="소설" placeholder="소설이 여기에 나와. 장면마다 차례로 써. 직접 고쳐도 돼."></textarea>
+      <label class="field-label">소설 수정사항<textarea id="novel-notes" class="field" rows="2" placeholder="예: 첫 장면 대사를 더 짧게, 동굴 장면을 더 무섭게"></textarea></label>
+      <div class="row writer-row"><button id="revise-novel" class="btn subtle grow" type="button">소설 고치기</button><button id="novel-back" class="btn small subtle" type="button" hidden>↶ 고치기 전 소설</button></div>
       <p id="writer-status" class="tiny muted" role="status"></p>
       <button id="use-story" class="btn primary full" type="button">5. 이 소설로 만화 만들기</button>
     </div>
@@ -182,7 +184,7 @@
   <div class="stage-actions"><button id="relayout" class="btn purple">✦ 동인지식 재배치 · 다른 안 보기</button><button id="relayout-all" class="btn subtle">모든 페이지 다시 배치</button></div>
   <div class="stage-actions layout-options"><label>사선<select id="doujin-slant"><option value="0">없음</option><option value="1">보통</option><option value="2">강하게</option></select></label><label class="check"><input type="checkbox" id="doujin-bleed"> 강조 컷을 종이 끝까지</label></div>
   <p class="hint centered">재배치는 컷 내용·프롬프트·이미지를 그대로 두고 칸 모양만 바꿔. 누를 때마다 다른 안이 나와. 컷의 중요도·호흡·권장 비율을 바꾸면 배치에 반영돼. AI를 쓰지 않아서 키가 필요 없어.</p>
-  <div class="stage-actions"><button id="generate-all" class="btn primary">✦ 빈 컷 모두 그리기</button><button id="effects-batch" class="btn purple" type="button">♪ 효과음 한꺼번에 넣기</button><button class="anlas-chip" data-anlas type="button" title="눌러서 다시 확인" hidden></button></div>
+  <div class="stage-actions"><button id="generate-all" class="btn primary">✦ 빈 컷 모두 그리기</button><button id="effects-batch" class="btn purple" type="button">♪ 효과음 한꺼번에 넣기</button><button class="anlas-chip" data-anlas type="button" title="눌러서 다시 확인" hidden></button><button class="anlas-chip grok-chip" data-grok-spend type="button" hidden></button></div>
   <p id="batch-status" class="hint centered" role="status">NovelAI 토큰이 있으면 이미지가 없는 컷을 순서대로 그려서 넣어.</p>
   <details class="compact-detail legacy-layouts"><summary>예전 배치 방식 · 프리셋과 행 배치</summary>
     <div class="stage-actions"><button id="preset-tall" class="btn subtle">▥ 세로 강조 프리셋</button><button id="preset-spotlight" class="btn subtle">▣ 대형 강조 프리셋</button><button id="rule-layout" class="btn subtle">중요도 행 배치</button><button id="grid-layout" class="btn subtle">균등 행 배치</button></div>
@@ -286,6 +288,13 @@
   <label class="field-label">Gemini 모델 <span class="muted">비워 두면 쓸 수 있는 모델을 자동 선택</span><input id="gemini-model" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="자동 선택"></label>
   <label class="field-label">Grok API 키 <span class="muted">xAI 콘솔(console.x.ai)에서 발급</span><input id="grok-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="새 키 입력 · 비워 두면 기존 키 유지"></label>
   <label class="field-label">Grok 모델 <span class="muted">비워 두면 쓸 수 있는 가장 새 모델을 자동 선택</span><input id="grok-model" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="자동 선택"></label>
+  <div id="grok-spend-box" class="spend-box">
+    <div class="row between"><b>Grok 사용 금액</b><button type="button" id="grok-spend-reset" class="btn small subtle">기록 지우기</button></div>
+    <p id="grok-spend-now" class="spend-now"></p>
+    <span class="mini-label">남은 크레딧 적어 두기 <span class="muted">xAI 콘솔에서 본 금액, 달러</span></span>
+    <div class="row"><input id="grok-balance" class="field" type="number" min="0" step="0.01" inputmode="decimal" placeholder="예: 25" aria-label="남은 크레딧 (달러)"><button type="button" id="grok-balance-save" class="btn small">적용</button></div>
+    <p class="hint">Grok에 보낼 때마다 xAI가 알려 주는 실제 금액을 이 기기에서 더해. 적어 둔 잔액에서 그 뒤로 쓴 만큼 빼서 보여 줘. 다른 기기나 다른 앱에서 같은 키로 쓴 건 안 빠지니까, 가끔 <a href="https://console.x.ai/team/default/billing" target="_blank" rel="noopener">xAI 콘솔 → Billing</a>에서 보고 다시 적어 줘. 잔액을 사이트가 직접 못 읽는 건, xAI가 잔액 주소를 브라우저에서 못 부르게 막아 둬서야.</p>
+  </div>
   <label class="field-label">NovelAI Persistent API Token <span class="muted">그림 생성용</span><input id="novelai-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="새 토큰 입력 · 비워 두면 기존 토큰 유지"></label>
   <p class="hint">NovelAI 토큰은 NovelAI 사이트의 계정 설정에서 ‘Get Persistent API Token’으로 만들어.</p>
   <label class="check"><input id="remember-keys" type="checkbox" checked> 이 기기에 저장해 두기</label>

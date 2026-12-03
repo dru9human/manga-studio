@@ -136,7 +136,7 @@ assert.deepEqual(P.normalizeProject(clone(withBreakout)),withBreakout);checks++;
 const b=P.breakoutRect({width:100,height:200},{x:100,y:100,w:200,h:400},{breakoutScale:1,breakoutX:0,breakoutY:0});
 near(b.x,100);near(b.y,100);near(b.w,200);near(b.h,400);
 // The story writer's work travels with the project (V6.8); older projects open with an empty writer.
-assert.deepEqual(migrated.writer,{idea:'',plots:[],plotIndex:0,notes:'',novel:'',model:'',useCast:false,helper:{open:false,tab:'mix',place:'',event:'',lockPlace:false,lockEvent:false,theme:'',skip:[]},ideaPrev:'',ideaFrom:null});checks++;
+assert.deepEqual(migrated.writer,{idea:'',plots:[],plotIndex:0,notes:'',novel:'',novelNotes:'',novelPrev:'',model:'',useCast:false,helper:{open:false,tab:'mix',place:'',event:'',lockPlace:false,lockEvent:false,theme:'',skip:[]},ideaPrev:'',ideaFrom:null});checks++;
 // V6.12 idea helper: its state travels with the project, cleaned
 assert.deepEqual([migrated.writer.helper,migrated.writer.ideaPrev,migrated.writer.ideaFrom],[{open:false,tab:'mix',place:'',event:'',lockPlace:false,lockEvent:false,theme:'',skip:[]},'',null]);checks++;
 {const w=P.normalizeProject({...legacy,writer:{idea:'a',helper:{open:true,tab:'theme',place:'숲',event:'저주',lockPlace:true,lockEvent:'yes',theme:'마법의 거울',skip:[2,'3',2,-1,'x',1.5]},ideaPrev:'전 아이디어',ideaFrom:{place:'숲',event:'저주',theme:''}}}).writer;
@@ -145,10 +145,12 @@ assert.deepEqual([P.normalizeProject({...legacy,writer:{ideaFrom:{theme:'마법�
 assert.equal(migrated.settings.planSplit,'auto');checks++; // older projects plan long stories in two steps
 assert.deepEqual(['once','auto','bogus',undefined].map(v=>P.normalizeProject({...legacy,settings:{...legacy.settings,planSplit:v}}).settings.planSplit),['once','auto','auto','auto']);checks++;
 const written=P.normalizeProject({...legacy,writer:{idea:'문어 이야기',plots:[{text:'1. 출항',notes:''},{text:'  ',notes:'x'},'bad',{text:'1. 출항\n2. 입질',notes:'2번 추가'}],plotIndex:7,notes:'다음 수정',novel:'소설 본문',model:'glm-4-6',useCast:true,token:'NOT_A_REAL_TOKEN'}});
-assert.deepEqual(written.writer,{idea:'문어 이야기',plots:[{text:'1. 출항',notes:''},{text:'1. 출항\n2. 입질',notes:'2번 추가'}],plotIndex:1,notes:'다음 수정',novel:'소설 본문',model:'glm-4-6',useCast:true,helper:{open:false,tab:'mix',place:'',event:'',lockPlace:false,lockEvent:false,theme:'',skip:[]},ideaPrev:'',ideaFrom:null});checks++;
+assert.deepEqual(written.writer,{idea:'문어 이야기',plots:[{text:'1. 출항',notes:''},{text:'1. 출항\n2. 입질',notes:'2번 추가'}],plotIndex:1,notes:'다음 수정',novel:'소설 본문',novelNotes:'',novelPrev:'',model:'glm-4-6',useCast:true,helper:{open:false,tab:'mix',place:'',event:'',lockPlace:false,lockEvent:false,theme:'',skip:[]},ideaPrev:'',ideaFrom:null});checks++;
 check(!JSON.stringify(written).includes('NOT_A_REAL')&&P.normalizeProject(clone(written)).writer.plots.length===2,'empty or broken plot versions are dropped, the index stays on a real version, nothing else rides along');
 const many=P.normalizeProject({pages:[[{summary:'a'}]],writer:{plots:Array.from({length:25},(_,i)=>({text:'v'+i})),plotIndex:'abc',novel:'가'.repeat(70000),idea:5}});
 check(many.writer.plots.length===20&&many.writer.plots[0].text==='v5'&&many.writer.plotIndex===0&&many.writer.novel.length===60000&&many.writer.idea==='','the newest 20 versions are kept and every field has a size limit');
+{const w=P.normalizeProject({pages:[[{summary:'a'}]],writer:{novel:'고친 소설',novelPrev:'가'.repeat(70000),novelNotes:'나'.repeat(3000)}}).writer;check(w.novelPrev.length===60000&&w.novelNotes.length===2000&&w.novel==='고친 소설','V6.16: the novel notes and the novel before the last revision travel with the project, size-limited');}
+{const w=P.normalizeProject({pages:[[{summary:'a'}]],writer:{novelPrev:5,novelNotes:null}}).writer;check(w.novelPrev===''&&w.novelNotes==='','bad values become empty');}
 // Pages and cuts for a novel from the writer (V6.9): a page a scene at least, ~800 characters a page, ≤ 48 panels.
 assert.deepEqual([P.planFit(3,3000),P.planFit(5,5000),P.planFit(6,7200),P.planFit(0,300),P.planFit(1,60000),P.planFit(3,160),P.planFit(2,4400)],
   [{pages:4,min:4,max:6},{pages:6,min:4,max:6},{pages:9,min:4,max:5},{pages:1,min:3,max:5},{pages:12,min:4,max:4},{pages:3,min:3,max:5},{pages:6,min:4,max:6}]);checks++;

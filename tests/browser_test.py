@@ -123,6 +123,8 @@ class Mocks:
         self.effect_requests = []  # the picture pass for sound effects and marks
         self.fix_requests, self.fix_answers = [], []  # ✦ AI로 고치기: what was asked, and answers to force
         self.detail = False  # True: pictures as heavy as real ones (about half a megabyte), for the memory checks
+        self.grok_cost = 25000000  # what each Grok answer says it cost, in xAI's ticks (10^10 to the dollar): $0.0025
+        self.novel_fixes = []  # 소설 고치기: the parts asked about
 
     def attach(self, context):
         context.route("https://generativelanguage.googleapis.com/**", self.on_gemini)
@@ -260,7 +262,7 @@ class Mocks:
                 return route.fulfill(status=503, headers=cors, content_type="application/json", body=json.dumps({"error": "Service unavailable"}))
         reply = {"id": "test", "object": "chat.completion", "model": body["model"],
                  "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": json.dumps(answer, ensure_ascii=False), "refusal": None}}],
-                 "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}
+                 "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2, **({} if self.grok_cost is None else {"cost_in_usd_ticks": self.grok_cost})}}
         if self.grok_deferred and body.get("deferred"):
             job = f"job-{len(self.grok_polls)}-{len(self.grok_jobs)}-{len(self.grok)}"
             self.grok_jobs[job] = {"polls": 1, "reply": reply}
@@ -296,7 +298,13 @@ class Mocks:
             return route.fulfill(status=200, headers=cors, content_type="application/json", body=json.dumps(reply, ensure_ascii=False))
         prompt = body["messages"][-1]["content"]
         part = re.search(r"이번에 쓸 부분 \((\d+)/(\d+)\)", prompt)
-        if part:
+        fixing = re.search(r"고칠 부분 \((\d+)/(\d+)\):\n(.*?)\n\n수정사항:", prompt, re.S)
+        if fixing:
+            # 소설 고치기: a part with a quoted line gets it louder; the others stay ("그대로")
+            self.novel_fixes.append({"part": int(fixing.group(1)), "of": int(fixing.group(2)), "text": fixing.group(3), "prompt": prompt})
+            said = fixing.group(3)
+            text = said.replace("말했다", "외쳤다") if "말했다" in said else "그대로"
+        elif part:
             text = f"<think></think>장면 {part.group(1)} 본문. 부두의 아침, 노란 비옷을 입은 누리가 말했다. \"오늘은 큰 거 잡는다!\""
         elif "이야기 아이디어를 한두 문장으로" in prompt:
             # the idea helper: an idea naming the characters and the subject it was given
@@ -1282,9 +1290,10 @@ def run_desktop(browser, url, mocks):
     ok(req["body"]["model"] == "glm-4-6" and req["body"]["enable_thinking"] is False and req["body"]["stream"] is False and req["body"]["max_tokens"] == 2048
        and req["body"]["messages"][-1]["content"].endswith("\n/nothink"), "GLM-4.6 without thinking (flag and /nothink), not streamed, with the longest answer NovelAI allows")
     ok("일반 독자용" in req["body"]["messages"][0]["content"] and req["body"]["messages"][1]["content"].endswith("아이디어:\n누리가 거대한 문어를 낚다가 친구가 되는 이야기. 코믹하게.\n/nothink")
-       and "이 등장인물로 써" not in req["body"]["messages"][1]["content"], "general-audience rules; the idea goes last, and the project's cast list is not pushed in")
+       and "- 누리: 사람이 아님 · green lizardfolk\n- 문어: 사람이 아님 · red octopus\n" in req["body"]["messages"][1]["content"],
+       "general-audience rules; the idea goes last; with the switch off, the cast members the idea names still go along (V6.16), marked when they are not human")
     ok(not page.is_checked("#writer-use-cast") and page.inner_text("#writer-cast-names") == "(누리, 문어)", "using the cast list is off at first; its names are shown next to the switch")
-    ok(page.inner_text("#plot-version") == "1/1번째 버전" and page.inner_text("#writer-status") == "쓰는 모델: glm-4-6", f"version 1 of the plot: {page.inner_text('#plot-version')} / {page.inner_text('#writer-status')}")
+    ok(page.inner_text("#plot-version") == "1/1번째 버전" and page.inner_text("#writer-status") == "쓰는 모델: glm-4-6 · 보낸 등장인물: 누리, 문어", f"version 1 of the plot: {page.inner_text('#plot-version')} / {page.inner_text('#writer-status')}")
     page.check("#writer-use-cast")
     note = "2번에서 문어가 먼저 장난치게, 그리고 3번은 노을 지는 해변에서 둘이 나란히 앉아 웃으면서 내일 또 오자고 약속하게 해 줘"  # longer than one line: the version line must show all of it
     page.fill("#plot-notes", note)
@@ -1293,7 +1302,7 @@ def run_desktop(browser, url, mocks):
     page.wait_for_selector("#busy-status", state="hidden")
     asked = mocks.writer[-1]["body"]["messages"][1]["content"]
     ok("지금 플롯:\n1. 출항" in asked and "문어가 미끼를 문다." in asked and asked.endswith("수정사항:\n" + note + "\n/nothink"), "a revision sends the plot on screen, the notes last")
-    ok("이 등장인물로 써 (이름 그대로, 생김새는 영어 태그를 우리말로 풀어서, 성격과 말투는 그대로 살려서):\n- 누리: green lizardfolk\n- 문어: red octopus" in asked and state_now(page)["writer"]["useCast"] is True, "switched on, the cast list goes with the request: names and looks")
+    ok("이 등장인물로 써 (이름 그대로, 생김새는 적힌 태그만 우리말로 풀어서, 적히지 않은 머리색·옷·종족·나이는 지어내지 말고, 성격과 말투는 그대로 살려서):\n‘사람이 아님’이라고 적힌 인물은 생김새에 적힌 종족의 몸으로 묘사하고, 사람으로 바꾸지 마.\n- 누리: 사람이 아님 · green lizardfolk\n- 문어: 사람이 아님 · red octopus" in asked and state_now(page)["writer"]["useCast"] is True, "switched on, the cast list goes with the request: names and looks")
     ok(page.inner_text("#plot-version") == "2/2번째 버전 · 고친 내용: " + note and page.input_value("#plot-notes") == "", "it becomes version 2, labelled with all of its notes; the notes box empties")
     ok(page.evaluate("(() => { const e = document.querySelector('#plot-version'); return e.scrollWidth <= e.clientWidth + 1 && e.getBoundingClientRect().height > 20; })()"), "a long note wraps onto more lines instead of being cut")
     page.click("#plot-prev")
@@ -1322,11 +1331,11 @@ def run_desktop(browser, url, mocks):
     ok(any("지금 소설을 새로 쓴 소설로 바꿀까" in d for d in dialogs), "writing again asks before replacing the novel")
     scenes = [r["body"]["messages"][1]["content"] for r in mocks.writer[start:]]
     ok(len(scenes) == 3 and all("이 장면만 소설 문장으로" in t for t in scenes) and [t.count("이번에 쓸 부분 (") for t in scenes] == [1, 1, 1], "the novel is written one scene at a time")
-    ok(all("- 누리: green lizardfolk" in t and "성격과 말투를 지켜" in t for t in scenes), "with the cast list on, each scene knows how the characters look")
+    ok(all("- 누리: 사람이 아님 · green lizardfolk" in t and "성격과 말투를 목록대로 지켜" in t and t.index("이 등장인물로 써") > t.index("전체 플롯:") for t in scenes), "with the cast list on, each scene knows how the characters look")
     ok("바로 앞에 쓴 글의 끝부분:\n장면 1 본문." in scenes[1] and "바로 앞에 쓴 글" not in scenes[0] and "내일 또 놀자!" in scenes[0], "each scene sees the end of the one before, and the plot as edited by hand")
     novel = page.input_value("#story-output")
     ok([novel.count(f"장면 {i} 본문.") for i in (1, 2, 3)] == [1, 1, 1] and novel.count("\n\n") == 2, "the three scenes are joined in order")
-    ok(page.inner_text("#writer-status") == f"소설 {len(novel):,}자 · glm-4-6", f"the status line counts the novel: {page.inner_text('#writer-status')}")
+    ok(page.inner_text("#writer-status") == f"소설 {len(novel):,}자 · glm-4-6 · 보낸 등장인물: 누리, 문어", f"the status line counts the novel and names who went to the writer: {page.inner_text('#writer-status')}")
     page.click("#undo")
     ok(page.input_value("#story-output").count("본문.") == 1, "one undo takes the whole new novel back")
     page.click("#redo")
@@ -1399,7 +1408,7 @@ def run_desktop(browser, url, mocks):
     page.wait_for_function("document.querySelector('#story-plot').value.includes('숫자로 온 플롯')", timeout=20000)
     page.wait_for_selector("#busy-status", state="hidden")
     ok(page.input_value("#story-plot") == "1. 출항 — 부두, 아침\n등장: 누리\n내용: 숫자로 온 플롯\n\n2. 친구 — 해변, 저녁\n등장: 누리, 문어\n내용: 둘이 웃는다."
-       and page.inner_text("#plot-version") == "4/4번째 버전" and page.inner_text("#writer-status") == "소설 " + f"{len(novel):,}자 · glm-4-6", f"NovelAI's token numbers are turned into the plot: {page.input_value('#story-plot')!r} / {page.inner_text('#writer-status')}")
+       and page.inner_text("#plot-version") == "4/4번째 버전" and page.inner_text("#writer-status") == "소설 " + f"{len(novel):,}자 · glm-4-6 · 보낸 등장인물: 누리, 문어", f"NovelAI's token numbers are turned into the plot: {page.input_value('#story-plot')!r} / {page.inner_text('#writer-status')}")
     ok(page.evaluate("performance.getEntriesByType('resource').filter(e => e.name.includes('vendor/glm4-tokens.txt')).length") == 1, "the token table is loaded once, when NovelAI first sends numbers")
 
     # --- V6.9: a character's personality and reference sheet, from the cast list, for the writer and for NovelAI
@@ -1414,7 +1423,7 @@ def run_desktop(browser, url, mocks):
     page.wait_for_function("document.querySelector('#plot-version').textContent.startsWith('5/5')", timeout=20000)
     page.wait_for_selector("#busy-status", state="hidden")
     asked = mocks.writer[-1]["body"]["messages"][1]["content"]
-    ok("- 누리: green lizardfolk\n  성격·말투: 착하지만 지독한 장난꾸러기. 반말, 바다 말장난\n- 문어: red octopus\n" in asked and asked.endswith("아이디어:\n누리가 거대한 문어를 낚다가 친구가 되는 이야기. 코믹하게.\n/nothink"),
+    ok("- 누리: 사람이 아님 · green lizardfolk\n  성격·말투: 착하지만 지독한 장난꾸러기. 반말, 바다 말장난\n- 문어: 사람이 아님 · red octopus\n" in asked and asked.endswith("아이디어:\n누리가 거대한 문어를 낚다가 친구가 되는 이야기. 코믹하게.\n/nothink"),
        "the writer is told each character's personality; the idea box holds only the idea")
     sheet = io.BytesIO()
     Image.new("RGBA", (900, 1200), (255, 120, 40, 0)).save(sheet, "PNG")  # see-through: must turn white, not black
@@ -1948,7 +1957,7 @@ def run_helper(browser, url, mocks):
     first = val("#story-idea")
     ask = mocks.writer[-1]["body"]["messages"][-1]["content"]
     ok(first == "민우와 하람가 폐쇄된 연구소에서 정체불명의 물약을(를) 겪는다. (1번째)", f"the idea is written into the idea box as one clean paragraph: {first}")
-    ok("장소: 폐쇄된 연구소" in ask and "사건: 정체불명의 물약" in ask and "- 민우: " in ask and "관계: 하람과 같은 반" in ask and "- 하람: fox furry, grey skin, white belly" in ask and "위 등장인물 2명을 모두" in ask and "다른 방향으로" not in ask,
+    ok("장소: 폐쇄된 연구소" in ask and "사건: 정체불명의 물약" in ask and "- 민우: " in ask and "관계: 하람과 같은 반" in ask and "- 하람: 사람이 아님 · fox furry, grey skin, white belly" in ask and "위 등장인물 2명을 모두" in ask and "다른 방향으로" not in ask,
        "the request carries the place, the event and both characters with their looks and ties")
     ok(len(mocks.writer) == 1 and any("아이디어를 쓰는 중" in t for t in page.evaluate("__busy")) and page.is_checked("#writer-use-cast") and page.locator("#idea-back").is_visible() and page.locator("#idea-again").is_visible(),
        "one request, shown as working; the cast is switched on for the plot, and the old idea can be brought back")
@@ -2989,6 +2998,157 @@ def run_v615(browser, url, mocks):
     context.close()
 
 
+def run_v616(browser, url, mocks):
+    """V6.16: the novel keeps to the cast (characters the idea names go along, furry mode, non-human marks, the cast
+    list right before the scene); 소설 고치기 part by part, one undo, ↶ 고치기 전 소설; what Grok cost, and the balance
+    written down by hand."""
+    context = browser.new_context(viewport={"width": 1280, "height": 900})
+    mocks.attach(context)
+    page = context.new_page()
+    errors, dialogs = [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("dialog", lambda d: (dialogs.append(d.message), d.accept()))
+    page.goto(url)
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    chip = page.locator(".api-pills [data-grok-spend]")
+    ok(not chip.is_visible() and page.locator(".stage-actions [data-grok-spend]").count() == 1, "without a Grok key and with nothing spent, no Grok chip")
+    page.click("#api-settings")
+    page.fill("#grok-key", GROK_KEY)
+    page.fill("#novelai-key", NOVELAI_TOKEN)
+    page.click("#keys-form button[type=submit]")
+    page.wait_for_selector("#keys-dialog", state="hidden")
+    ok(chip.is_visible() and chip.inner_text() == "Grok 오늘 $0.00 · 이번 달 $0.00", f"with a Grok key the chip shows what was spent: {chip.inner_text()}")
+    busy_done = lambda: page.wait_for_selector("#busy-status", state="hidden", timeout=30000)
+    toast_has = lambda text: page.wait_for_function(f"document.querySelector('#toast').textContent.includes({json.dumps(text)})", timeout=30000)
+    clear_toast = lambda: page.evaluate("document.querySelector('#toast').textContent = ''")
+
+    # ---- who goes to the writer ----
+    page.click("#writer summary")
+    ok(not page.is_checked("#writer-use-cast"), "the cast switch is off at first")
+    page.fill("#story-idea", "어느 날 주인공이 동굴을 탐험한다.")
+    clear_toast()
+    page.click("#gen-plot")
+    toast_has("플롯을 만들었어")
+    busy_done()
+    asked = mocks.writer[-1]["body"]["messages"][1]["content"]
+    ok("이 등장인물로 써" not in asked and "등장인물 목록은 안 보냈어. 목록에 적은 생김새·성격대로 쓰려면 ‘등장인물 목록의 인물로 쓰기’를 켜 줘." in page.inner_text("#toast")
+       and page.inner_text("#writer-status").endswith("등장인물 목록은 안 보냈어"), "an idea naming nobody sends no list, and the note says how to send it")
+    page.fill("#story-idea", "민우가 동굴을 탐험한다.")
+    clear_toast()
+    page.click("#gen-plot")
+    toast_has("플롯을 만들었어")
+    busy_done()
+    asked = mocks.writer[-1]["body"]["messages"][1]["content"]
+    ok("- 민우: boy, short white hair, blue eyes, dark jacket" in asked and "- 하람" not in asked and "낡은 카메라" not in asked and "등장인물 목록은 안 보냈어" not in page.inner_text("#toast")
+       and page.inner_text("#writer-status").endswith("보낸 등장인물: 민우"), "with the switch off, the character the idea names goes along with its look; the others do not")
+    # furry mode: everyone is an animal person, in the plot, the scenes and the revision
+    page.evaluate("(() => { const el = document.querySelector('[data-global=furry]'); el.checked = true; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); })()")
+    ok(state_now(page)["globals"]["furry"] is True, "furry mode on")
+    page.check("#writer-use-cast")
+    start = len(mocks.writer)
+    clear_toast()
+    page.click("#gen-novel")
+    toast_has("소설을 썼어")
+    busy_done()
+    scenes = [r["body"]["messages"][1]["content"] for r in mocks.writer[start:]]
+    ok(len(scenes) >= 1 and all("이 만화의 인물은 모두 사람이 아니라 동물 수인(퍼리)이야." in t and "- 민우: boy, short white hair" in t and "- 하람: boy" in t and t.index("이 등장인물로 써") > t.index("전체 플롯:") and t.index("이 등장인물로 써") < t.index("이번에 쓸 부분") for t in scenes)
+       and "‘소설 고치기’를 눌러 줘" in page.inner_text("#toast") and page.inner_text("#writer-status").endswith("보낸 등장인물: 민우, 하람 (퍼리)"),
+       "each scene gets the whole cast (switch on) right before the scene, told they are animal people; the toast points to 소설 고치기")
+
+    # ---- 소설 고치기 ----
+    a = "동굴 입구는 조용했다. 바람이 차가웠다. " * 33
+    b = "민우가 말했다. \"조심해, 바닥이 미끄러워.\" 하람이 고개를 끄덕였다. " * 17
+    c = "둘은 횃불을 들고 안쪽으로 걸어 들어갔다. " * 29
+    novel_text = f"{a.strip()}\n\n{b.strip()}\n\n{c.strip()}"
+    page.fill("#story-output", novel_text)
+    settle(page)
+    clear_toast()
+    page.click("#revise-novel")
+    toast_has("소설 수정사항을 적어 줘")
+    ok(len(mocks.novel_fixes) == 0, "no notes, no request")
+    page.fill("#novel-notes", "대사를 더 크게")
+    settle(page)
+    ok(state_now(page)["writer"]["novelNotes"] == "대사를 더 크게", "the notes are kept with the project as they are typed")
+    before = page.input_value("#story-output")
+    clear_toast()
+    page.click("#revise-novel")
+    toast_has("소설을 고쳤어")
+    busy_done()
+    fixes = mocks.novel_fixes
+    revised = page.input_value("#story-output")
+    ok(len(fixes) == 2 and [f["part"] for f in fixes] == [1, 2] and all(f["of"] == 2 for f in fixes) and fixes[0]["text"] == a.strip() and "말했다" in fixes[1]["text"],
+       f"the novel is revised in parts that end where a paragraph ends: {[(f['part'], len(f['text'])) for f in fixes]}")
+    ok("앞의 1부분은 이미 고쳤어" in fixes[1]["prompt"] and "동물 수인(퍼리)" in fixes[0]["prompt"] and "- 민우: boy" in fixes[0]["prompt"] and "대사를 더 크게" in fixes[0]["prompt"], "each part knows the cast, furry mode, the notes, and that the parts before it are done")
+    ok(revised.startswith(a.strip() + "\n\n") and "외쳤다" in revised and "말했다" not in revised and revised.endswith(c.strip()), "the part the notes do not touch stays word for word; the other is changed; the blank lines stay")
+    ok("2부분 중 1부분을 바꿨어" in page.inner_text("#toast") and page.input_value("#novel-notes") == "" and page.locator("#novel-back").is_visible(), f"the toast says how much changed; the notes box empties; ↶ appears: {page.inner_text('#toast')}")
+    page.click("#undo")
+    ok(page.input_value("#story-output") == before and page.input_value("#novel-notes") == "대사를 더 크게", "one undo takes the whole revision back, notes included")
+    page.click("#redo")
+    ok(page.input_value("#story-output") == revised, "redo brings it again")
+    page.click("#novel-back")
+    ok(page.input_value("#story-output") == before and "고치기 전 소설로 돌아갔어" in page.inner_text("#toast"), "↶ 고치기 전 소설 shows the novel as it was")
+    page.click("#novel-back")
+    ok(page.input_value("#story-output") == revised, "and once more, the revised one")
+    settle(page)
+    page.reload()
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    page.click("#pane-nav [data-pane='story']") if page.locator("#pane-nav").is_visible() else None
+    page.evaluate("document.querySelector('#writer').open = true")
+    ok(page.input_value("#story-output") == revised and page.locator("#novel-back").is_visible(), "the revision and the way back survive a reload")
+    # nothing to change
+    page.fill("#novel-notes", "주인공 이름을 바꿔")
+    start = len(mocks.novel_fixes)
+    clear_toast()
+    page.click("#revise-novel")
+    toast_has("바꿀 곳이 없대")
+    busy_done()
+    ok(page.input_value("#story-output") == revised and len(mocks.novel_fixes) == start + 2 and page.input_value("#novel-notes") == "주인공 이름을 바꿔", "when no part has anything to change the novel and the notes stay, and the toast asks for clearer notes")
+    # a new novel forgets the way back
+    clear_toast()
+    page.click("#gen-novel")
+    toast_has("소설을 썼어")
+    busy_done()
+    ok(not page.locator("#novel-back").is_visible(), "writing a new novel forgets the old way back (undo still has it)")
+    page.screenshot(path=str(SHOTS / "v616_writer.png"))
+
+    # ---- what Grok cost ----
+    mocks.grok_cost = 123000000  # $0.0123
+    page.click("#api-settings")
+    page.click("#diagnose")
+    page.wait_for_function("document.querySelector('#diagnose-log').textContent.includes('Grok')", timeout=30000)
+    page.wait_for_timeout(500)
+    page.click("#close-keys")
+    ok(re.fullmatch(r"Grok 오늘 \$0\.012 · 이번 달 \$0\.012", chip.inner_text() or "") is not None, f"a Grok answer's cost is added up: {chip.inner_text()}")
+    chip.click()
+    page.wait_for_selector("#keys-dialog[open]")
+    now = page.inner_text("#grok-spend-now")
+    ok("오늘 $0.012 · 이번 달 $0.012 · 마지막 요청 $0.012" in now and "남은 크레딧은 아래에 한 번 적어 두면 보여 줘." in now and page.locator("#grok-spend-box a[href='https://console.x.ai/team/default/billing']").count() == 1,
+       f"the chip opens the details, with the way to the real balance in the xAI console: {now}")
+    page.fill("#grok-balance", "-3")
+    page.click("#grok-balance-save")
+    toast_has("0 이상의 달러 금액")
+    page.fill("#grok-balance", "25")
+    page.click("#grok-balance-save")
+    toast_has("25.00로 적어 뒀어")
+    ok(chip.inner_text() == "Grok 남은 약 $25.00" and "남은 크레딧 약 $25.00" in page.inner_text("#grok-spend-now"), "a balance written down is shown on the chip")
+    page.click("#diagnose")
+    page.wait_for_function("document.querySelector('#grok-spend-now').textContent.includes('$24.99')", timeout=30000)
+    ok(chip.inner_text() == "Grok 남은 약 $24.99" and "적은 $25.00에서 이 기기에서 쓴 $0.012을 뺀 값" in page.inner_text("#grok-spend-now"), f"what is spent afterwards is taken off it: {page.inner_text('#grok-spend-now')}")
+    mocks.grok_cost = None
+    page.click("#diagnose")
+    page.wait_for_function("document.querySelector('#grok-spend-now').textContent.includes('금액이 안 적혀 온 요청 1번')", timeout=30000)
+    ok(chip.inner_text() == "Grok 남은 약 $24.99", "an answer without a cost is counted apart and changes nothing")
+    saved = json.dumps(state_now(page), ensure_ascii=False)
+    ok("cost" not in saved and "24.9" not in saved and "grok-spend" not in saved and page.evaluate("JSON.parse(localStorage.getItem('manga-studio:grok-spend')).balance.usd") == 25,
+       "the spending is kept in this browser only, never in the project")
+    page.click("#grok-spend-reset")
+    ok(any("Grok 사용 기록을 지울까" in d for d in dialogs) and chip.inner_text() == "Grok 오늘 $0.00 · 이번 달 $0.00" and page.input_value("#grok-balance") == "", "기록 지우기 asks, then starts from nothing")
+    page.click("#close-keys")
+    mocks.grok_cost = 25000000
+    ok(not errors, f"no page errors: {errors[:3]}")
+    context.close()
+
+
 def main():
     if not CHROME:
         print("SKIP: no Chrome/Chromium found")
@@ -3010,6 +3170,7 @@ def main():
         run_v614(browser, url, mocks)
         run_storage(browser, url, mocks)
         run_v615(browser, url, mocks)
+        run_v616(browser, url, mocks)
         browser.close()
     server.shutdown()
     print(f"PASS: {checks} browser checks (desktop + phone, Gemini/Grok/NovelAI mocked). Screenshots in {SHOTS}")
