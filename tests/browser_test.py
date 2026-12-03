@@ -3149,6 +3149,172 @@ def run_v616(browser, url, mocks):
     context.close()
 
 
+def run_v617(browser, url, mocks):
+    """V6.17: 친구와 같이 쓰기. The owner makes a link; a guest who opens it is asked first; what the guest makes
+    (texts, pictures with prompts, pages) goes to the owner's Drive script; the guest is not shown what Grok cost;
+    a newer version on the site is said on screen."""
+    INBOX = "https://script.google.com/macros/s/" + "A" * 40 + "/exec"
+    got, answer = [], {"body": {"ok": True}, "abort": False}
+
+    def inbox(route):
+        if answer["abort"]:
+            return route.abort()
+        got.append(json.loads(route.request.post_data))
+        route.fulfill(status=200, content_type="application/json", headers={"access-control-allow-origin": "*"}, body=json.dumps(answer["body"]))
+
+    # ---- the owner: script, test, link ----
+    context = browser.new_context(viewport={"width": 1280, "height": 900})
+    mocks.attach(context)
+    context.route("https://script.google.com/**", inbox)
+    page = context.new_page()
+    errors, dialogs = [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("dialog", lambda d: (dialogs.append(d.message), d.accept()))
+    page.goto(url)
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    ok(page.locator("[data-share-chip]").count() == 2 and not page.locator(".api-pills [data-share-chip]").is_visible() and not page.locator("#update-bar").is_visible(), "an ordinary visit: no sharing chip, no update notice")
+    page.click("#api-settings")
+    page.click("#share-owner summary")
+    code = page.input_value("#share-code")
+    ok(re.fullmatch(r"[a-z2-9]{14}", code) is not None, f"a code is made ready: {code}")
+    page.wait_for_timeout(600)
+    page.click("#share-script-copy")
+    page.wait_for_function("document.querySelector('#share-owner-status').textContent.length > 0")
+    script = page.input_value("#share-script-text")
+    ok(f'const CODE = "{code}";' in script and "__CODE__" not in script.split("\n")[14] and "function doPost(e)" in script and "만화 스튜디오 공유" in script, "‘스크립트 복사’ gives the Drive script with the code already in it")
+    page.click("#share-test")
+    ok("웹 앱 주소는 https://script.google.com/macros/s/…/exec 모양이어야 해" in page.inner_text("#share-owner-status") and not got, "without the script's address nothing is sent")
+    page.fill("#share-url", "https://evil.example/macros/s/" + "A" * 40 + "/exec")
+    page.click("#share-test")
+    ok("모양이어야 해" in page.inner_text("#share-owner-status") and not got, "only a Google Apps Script address is taken")
+    page.fill("#share-url", INBOX)
+    answer["body"] = {"ok": False, "error": "code"}
+    page.click("#share-test")
+    page.wait_for_function("document.querySelector('#share-owner-status').textContent.includes('안 됐어')")
+    ok("코드가 스크립트의 CODE와 달라" in page.inner_text("#share-owner-status") and got[-1]["code"] == code, "a script that turns the code away is reported in words")
+    answer["body"] = {"ok": True}
+    page.click("#share-test")
+    page.wait_for_function("document.querySelector('#share-owner-status').textContent.includes('연결됐어')")
+    ok(got[-1]["kind"] == "text" and got[-1]["name"] == "연결 테스트.txt" and got[-1]["who"] == "연결 테스트" and got[-1]["replace"] is True, "the test puts one small file into a folder of its own")
+    answer["abort"] = True
+    page.click("#share-test")
+    page.wait_for_function("document.querySelector('#share-owner-status').textContent.includes('답을 못 읽어서')")
+    ok("드라이브의 ‘만화 스튜디오 공유 / 연결 테스트’ 폴더에 파일이 생겼는지 봐 줘" in page.inner_text("#share-owner-status"), "a browser that cannot read the answer says so instead of calling it a failure")
+    answer["abort"] = False
+    page.click("#share-link-copy")
+    ok("친구 이름을 적어 줘" in page.inner_text("#share-owner-status"), "the link needs the friend's name")
+    page.fill("#share-who", "민수")
+    page.click("#share-link-copy")
+    page.wait_for_function("document.querySelector('#share-link-text').value.includes('#share=')")
+    link = page.input_value("#share-link-text")
+    ok(link.startswith(url.split("?")[0].rstrip("/")) and GEMINI_KEY not in link and re.search(r"#share=[\w-]+$", link) is not None, "the friend's link carries the address, the code and the name, never a key")
+    page.reload()
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    ok(page.input_value("#share-code") == code and page.input_value("#share-url") == INBOX and page.input_value("#share-who") == "민수", "the owner's settings stay in this browser")
+    ok(not errors, f"no page errors (owner): {errors[:3]}")
+    context.close()
+
+    # ---- the guest ----
+    got.clear()
+    context = browser.new_context(viewport={"width": 1280, "height": 900})
+    mocks.attach(context)
+    context.route("https://script.google.com/**", inbox)
+    context.route("**/index.html?check=*", lambda route: route.fulfill(status=200, content_type="text/html", body='<html lang="ko" data-version="99.1.0" data-updated="2027-01-01T00:00:00+09:00">'))
+    page = context.new_page()
+    errors, dialogs = [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("dialog", lambda d: (dialogs.append(d.message), d.accept()))
+    page.goto(link)
+    page.wait_for_selector("#share-ask[open]")
+    asked = page.inner_text("#share-ask")
+    ok("링크를 준 사람과 공유돼" in asked and "그린 그림과 그 그림의 프롬프트" in asked and "언제든 끌 수 있어" in asked and "#share" not in page.url, "the link asks first, in plain words, and the address is cleaned")
+    page.click("#share-no")
+    ok(not page.locator(".api-pills [data-share-chip]").is_visible() and page.evaluate("localStorage.getItem('manga-studio:share')") is None and "공유 없이 열었어" in page.inner_text("#toast"), "‘공유 없이 쓸래’: nothing is switched on")
+    page.goto("about:blank")
+    page.goto(link)
+    page.wait_for_selector("#share-ask[open]")
+    page.click("#share-yes")
+    chip = page.locator(".api-pills [data-share-chip]")
+    ok(chip.is_visible() and chip.inner_text() == "📤 공유 중" and "공유돼" in page.inner_text("#toast"), "‘알겠어’: the chip stays on screen")
+    page.wait_for_selector("#update-bar:not([hidden])", timeout=15000)
+    ok(page.inner_text("#update-bar") == "새 버전 V99.1.0이 나왔어 · 눌러서 받기", "a newer version on the site is said on screen without opening ⚙")
+    page.click("#api-settings")
+    page.fill("#grok-key", GROK_KEY)
+    page.fill("#novelai-key", NOVELAI_TOKEN)
+    page.click("#keys-form button[type=submit]")
+    page.wait_for_selector("#keys-dialog", state="hidden")
+    page.click("#api-settings")
+    page.click("#diagnose")
+    page.wait_for_function("document.querySelector('#diagnose-log').textContent.includes('Grok')", timeout=30000)
+    page.wait_for_timeout(400)
+    ok(page.evaluate("JSON.parse(localStorage.getItem('manga-studio:grok-spend')).total") > 0 and not page.locator("#grok-spend-box").is_visible() and not page.locator("#share-owner").is_visible(), "a guest is shown neither what Grok cost nor the owner's settings")
+    page.click("#close-keys")
+    ok(not page.locator(".api-pills [data-grok-spend]").is_visible() and not page.locator(".stage-actions [data-grok-spend]").is_visible(), "…and no Grok chip")
+    # texts
+    page.click("#writer summary")
+    page.fill("#story-idea", "민우가 오래된 등대에서 길 잃은 갈매기를 돌보다가 친구가 되는 이야기.")
+    page.click("#gen-plot")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('플롯을 만들었어')", timeout=30000)
+    page.wait_for_selector("#busy-status", state="hidden")
+    ok(not got, "nothing is sent the moment it is typed")
+    chip.click()
+    page.wait_for_selector("#share-dialog[open]")
+    page.click("#share-send")
+    page.wait_for_function("document.querySelector('#share-now').textContent.includes('보낸 것 2개')", timeout=15000)
+    texts = {g["note"]: g for g in got}
+    ok(set(texts) == {"아이디어", "플롯"} and all(g["kind"] == "text" and g["who"] == "민수" and g["code"] == code and g["replace"] is True for g in got) and re.fullmatch(r"\d\d시\d\d분 아이디어\.txt", texts["아이디어"]["name"]) is not None
+       and "등대" in texts["아이디어"]["text"], f"‘지금 보내기’ sends the idea and the plot, each as a text file; the example story is not sent: {[g['name'] for g in got]}")
+    page.click("#share-send")
+    page.wait_for_timeout(500)
+    ok(len(got) == 2 and "새로 보낼 게 없어" in page.inner_text("#toast"), "what was sent is not sent again")
+    page.click("#close-share")
+    page.fill("#story-idea", "민우가 오래된 등대에서 길 잃은 갈매기를 돌보다가 친구가 되는 이야기. 마지막엔 함께 바다를 본다.")
+    settle(page)
+    chip.click()
+    page.click("#share-send")
+    page.wait_for_function("document.querySelector('#share-now').textContent.includes('보낸 것 3개')", timeout=15000)
+    ok(got[-1]["name"] == texts["아이디어"]["name"] and "함께 바다를 본다" in got[-1]["text"], "an edited text takes its older version's place (same file name)")
+    page.click("#close-share")
+    # a picture, then the page
+    page.click("#page-svg .panel-group[data-cut='0']")
+    page.click("#cut-redraw")
+    wait_idle(page)
+    page.wait_for_function("document.querySelector('.api-pills [data-share-chip]').textContent === '📤 공유 중'", timeout=15000)
+    pic = got[-1]
+    ok(pic["kind"] == "image" and pic["mime"] in ("image/webp", "image/png", "image/jpeg") and re.fullmatch(r"\d\d시\d\d분\d\d초 그림 1-1\.(webp|png|jpg)", pic["name"]) is not None and pic["note"].startswith("장면: ") and "인물: " in pic["note"] and len(pic["data"]) > 100 and "replace" not in pic,
+       f"a picture goes out as soon as it is drawn, with its prompt: {pic['name']}")
+    chip.click()
+    page.click("#share-send")
+    page.wait_for_function("document.querySelector('#share-now').textContent.includes('보낸 것 5개')", timeout=20000)
+    sheet = got[-1]
+    jpeg = base64.b64decode(sheet["data"])
+    ok(sheet["kind"] == "image" and sheet["mime"] == "image/jpeg" and re.fullmatch(r"만화 \S+ 1쪽\.jpg", sheet["name"]) is not None and sheet["replace"] is True and jpeg[:3] == b"\xff\xd8\xff" and Image.open(io.BytesIO(jpeg)).size[0] <= 1400,
+       f"the page with a picture goes out as a JPEG that replaces its older self: {sheet['name']} {Image.open(io.BytesIO(jpeg)).size}")
+    sent = json.dumps(got, ensure_ascii=False)
+    ok(GROK_KEY not in sent and NOVELAI_TOKEN not in sent, "no key is ever in what is sent")
+    page.reload()
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    ok(page.locator(".api-pills [data-share-chip]").is_visible() and not page.locator("#share-ask[open]").count(), "sharing stays on after a reload, without asking again")
+    # off
+    page.locator(".api-pills [data-share-chip]").click()
+    page.click("#share-off")
+    ok(any("공유를 끌까" in d for d in dialogs) and not page.locator(".api-pills [data-share-chip]").is_visible() and page.evaluate("localStorage.getItem('manga-studio:share')") is None and page.locator(".api-pills [data-grok-spend]").is_visible(), "‘공유 끄기’ asks, then it is off")
+    count = len(got)
+    page.click("#page-svg .panel-group[data-cut='1']")
+    page.click("#cut-redraw")
+    wait_idle(page)
+    page.wait_for_timeout(500)
+    ok(len(got) == count, "after that nothing more is sent")
+    # a link that is broken
+    page.goto("about:blank")
+    page.goto(url.split("?")[0] + "#share=bm90LWpzb24")
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('링크가 잘못됐어')")
+    ok(not page.locator("#share-ask[open]").count(), "a broken link is said to be broken and switches nothing on")
+    ok(not errors, f"no page errors (guest): {errors[:3]}")
+    context.close()
+
+
 def main():
     if not CHROME:
         print("SKIP: no Chrome/Chromium found")
@@ -3171,6 +3337,7 @@ def main():
         run_storage(browser, url, mocks)
         run_v615(browser, url, mocks)
         run_v616(browser, url, mocks)
+        run_v617(browser, url, mocks)
         browser.close()
     server.shutdown()
     print(f"PASS: {checks} browser checks (desktop + phone, Gemini/Grok/NovelAI mocked). Screenshots in {SHOTS}")

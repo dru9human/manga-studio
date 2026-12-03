@@ -500,6 +500,7 @@
     });
   }
   function persist(wait = 400) {
+    shareTouch();
     $("save-state").textContent = "저장 대기";
     clearTimeout(autosaveTimer);
     const revision = ++saveRevision;
@@ -866,6 +867,7 @@
     body.reference = await referencePayload(body.panel);
     const result = await B.generateImage(body),
       im = await bitmap(result.image);
+    sharePicture(pi, ci, result.image, body);
     return safeImage({ ...result, width: im.width, height: im.height });
   }
   /* The same text the app sends to NovelAI, split the way NovelAI's own screen has it. */
@@ -1302,6 +1304,366 @@ ${
     }
     return anlas;
   }
+  /* ---- 친구와 같이 쓰기: what a guest makes is collected in the owner's Google Drive ----
+     The owner puts a small Apps Script (docs/drive-inbox.gs) into their own Google account and makes a link
+     that carries its address, a code and the guest's name (#share=…, never a key). Whoever opens that link is
+     asked first, and from then on what they make here is sent to that script: the writer's texts and the
+     story, every picture drawn (with its prompt) and each page as it looks. Reference sheets and keys are
+     never sent. A chip stays on screen while this is on, and it can be switched off there. */
+  const SHARE_KEY = "manga-studio:share",
+    SHARE_OWNER_KEY = "manga-studio:share-owner",
+    SHARE_SENT_KEY = "manga-studio:share-sent",
+    INBOX = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]{20,}\/exec$/,
+    SHARE_CODE = /^[A-Za-z0-9-]{6,40}$/,
+    SHARE_WAIT = 25000; // texts and pages go out this long after the last change
+  let share = null, // { url, code, who } while this browser is a guest's
+    shareTimer = 0,
+    shareBusy = false,
+    shareBlind = false, // this browser cannot read the script's answer: send without waiting for one
+    shareAsk = null; // the link that is waiting for a yes
+  const shareQueue = [],
+    shareCount = { sent: 0, failed: 0, error: "" },
+    pageSent = new Map(); // page key → signature of what was last sent
+  const fnv = (text) => {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+    return (h >>> 0).toString(36);
+  };
+  const stored = (key) => {
+    try {
+      return JSON.parse(localStorage.getItem(key) || "null");
+    } catch {
+      return null;
+    }
+  };
+  const store = (key, value) => {
+    try {
+      if (value == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      /* private mode: it lasts until the page is closed */
+    }
+  };
+  const shareConfig = (raw) => {
+    const url = String(raw?.url ?? raw?.u ?? "").trim(),
+      code = String(raw?.code ?? raw?.c ?? "").trim(),
+      who = String(raw?.who ?? raw?.w ?? "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+    return INBOX.test(url) && SHARE_CODE.test(code) ? { url, code, who: who || "친구" } : null;
+  };
+  const b64url = (text) => btoa(String.fromCharCode(...new TextEncoder().encode(text))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
+    unb64url = (text) => new TextDecoder().decode(Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (ch) => ch.charCodeAt(0)));
+  const shareLink = (cfg) => `${location.origin}${location.pathname}#share=${b64url(JSON.stringify({ u: cfg.url, c: cfg.code, w: cfg.who }))}`;
+  const clock = (seconds = false) => {
+    const d = new Date(),
+      two = (n) => String(n).padStart(2, "0");
+    return `${two(d.getHours())}시${two(d.getMinutes())}분${seconds ? two(d.getSeconds()) + "초" : ""}`;
+  };
+  /* One message to the script. Sent as plain text, so the browser asks no permission first. */
+  async function inboxSend(cfg, item) {
+    const init = { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ code: cfg.code, who: cfg.who, ...item }) };
+    if (shareBlind) return void (await fetch(cfg.url, { ...init, mode: "no-cors" })), { ok: true, blind: true };
+    let res;
+    try {
+      res = await fetch(cfg.url, init);
+    } catch (e) {
+      if (navigator.onLine === false) throw Error("인터넷 연결이 끊겼어.");
+      // It went out, but this browser may not read the answer (Google answers through a second address).
+      shareBlind = true;
+      return { ok: true, blind: true };
+    }
+    const data = await res.json().catch(() => null);
+    if (!data?.ok)
+      throw Error(
+        { code: "코드가 스크립트의 CODE와 달라.", setup: "스크립트의 CODE가 아직 그대로야. ‘스크립트 복사’로 받은 코드를 붙여 넣고 다시 배포해 줘.", size: "파일이 너무 커.", type: "보낼 수 없는 형식이야." }[data?.error] ||
+          (data ? `스크립트가 거절했어: ${data.error}` : `스크립트 주소가 답하지 않아 (HTTP ${res.status}). 배포할 때 ‘액세스 권한: 모든 사용자’로 했는지 봐 줘.`),
+      );
+    return data;
+  }
+  function shareAdd(item) {
+    if (!share) return;
+    if (shareQueue.length >= 80) (shareQueue.shift(), shareCount.failed++);
+    shareQueue.push({ item, tries: 0 });
+    sharePump();
+  }
+  async function sharePump() {
+    if (shareBusy) return;
+    shareBusy = true;
+    try {
+      while (shareQueue.length && share) {
+        const job = shareQueue[0];
+        try {
+          const item = typeof job.item === "function" ? await job.item() : job.item;
+          if (item) await inboxSend(share, item);
+          shareQueue.shift();
+          if (item) shareCount.sent++;
+          shareCount.error = "";
+        } catch (e) {
+          shareCount.error = e.message;
+          if (++job.tries >= 3) (shareQueue.shift(), shareCount.failed++);
+          else await new Promise((r) => setTimeout(r, 4000 * job.tries));
+        }
+        showShare();
+      }
+    } finally {
+      shareBusy = false;
+      showShare();
+    }
+  }
+  /* A picture that was just drawn, with the prompt that made it. */
+  function sharePicture(pi, ci, dataUrl, body) {
+    if (!share) return;
+    const m = /^data:(image\/(png|jpeg|webp));base64,(.+)$/.exec(dataUrl || "");
+    if (!m) return;
+    let note = "";
+    try {
+      const c = B.composePrompt(body);
+      note = [`장면: ${c.scene}`, ...c.characters.map((ch) => `인물: ${ch.caption}`), state.pages[pi]?.[ci]?.summary ? `내용: ${state.pages[pi][ci].summary}` : ""].filter(Boolean).join("\n");
+    } catch {
+      note = "";
+    }
+    shareAdd({ kind: "image", mime: m[1], name: `${clock(true)} 그림 ${pi + 1}-${ci + 1}.${m[2] === "jpeg" ? "jpg" : m[2]}`, data: m[3], note });
+  }
+  const blobBase64 = (blob) =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+      reader.onerror = () => reject(Error("그림을 읽지 못했어."));
+      reader.readAsDataURL(blob);
+    });
+  /* A page as it looks now, as a JPEG no wider than 1400. */
+  async function pageJpeg(pi) {
+    const im = await createImageBitmap(await pageBlob(pi)),
+      scale = Math.min(1, 1400 / im.width),
+      canvas = document.createElement("canvas");
+    canvas.width = Math.round(im.width * scale);
+    canvas.height = Math.round(im.height * scale);
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(im, 0, 0, canvas.width, canvas.height);
+    im.close?.();
+    return blobBase64(await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.86)));
+  }
+  let demoStory = null; // the example project's story is not anybody's work
+  /* Are two versions of a text the same piece of writing? (Then the newer one takes the older one's place.) */
+  const textLines = (text) => [...new Set(text.split(/\n+|(?<=[.!?。])\s+/).map((l) => l.trim()).filter((l) => l.length > 5).map(fnv))].slice(0, 300),
+    sameWork = (a, b) => a.length > 0 && a.filter((h) => b.includes(h)).length >= Math.max(1, a.length * 0.4);
+  /* The texts and pages that changed since they were last sent. */
+  function shareSync() {
+    clearTimeout(shareTimer);
+    shareTimer = 0;
+    if (!share || !state) return;
+    if (busy) return void (shareTimer = setTimeout(shareSync, SHARE_WAIT)); // not in the middle of a job
+    demoStory ??= demoProject().story;
+    const DEMO_STORY = demoStory,
+      w = state.writer || {},
+      day = new Date().toDateString(),
+      book = stored(SHARE_SENT_KEY) || {};
+    for (const [kind, raw] of [["아이디어", w.idea], ["플롯", w.plots?.[w.plotIndex]?.text], ["소설", w.novel], ["스토리", state.story === DEMO_STORY ? "" : state.story]]) {
+      const text = String(raw || "").trim();
+      if (text.length < 30) continue;
+      const sig = fnv(text),
+        was = book[kind],
+        lines = textLines(text);
+      if (was?.sig === sig) continue;
+      const name = was && was.day === day && sameWork(was.lines || [], lines) ? was.name : `${clock()} ${kind}.txt`;
+      book[kind] = { sig, name, day, lines };
+      shareAdd({ kind: "text", name, text: text.slice(0, 200000), replace: true, note: kind });
+    }
+    store(SHARE_SENT_KEY, book);
+    state.pages.forEach((panels, pi) => {
+      if (!panels.some((p) => p.image)) return; // a page without a picture is not a comic yet
+      const key = panels[0].uid || `p${pi}`,
+        sig = fnv(JSON.stringify([panels, state.layouts[pi]], (k, v) => (typeof v === "string" && v.length > 2000 ? `${v.length}:${v.slice(-32)}` : v)));
+      if (pageSent.get(key) === sig) return;
+      pageSent.set(key, sig);
+      shareAdd(async () => {
+        const at = state.pages.findIndex((list) => (list[0]?.uid || "") === key);
+        if (at < 0) return null; // the page is gone
+        return { kind: "image", mime: "image/jpeg", name: `만화 ${String(key).slice(-5)} ${at + 1}쪽.jpg`, data: await pageJpeg(at), replace: true, note: state.pages[at].map((p, i) => `${i + 1}. ${p.summary || ""}`).join("\n") };
+      });
+    });
+    showShare();
+  }
+  function shareTouch() {
+    if (!share) return;
+    clearTimeout(shareTimer);
+    shareTimer = setTimeout(shareSync, SHARE_WAIT);
+  }
+  function showShare() {
+    document.body.classList.toggle("is-guest", !!share);
+    document.querySelectorAll("[data-share-chip]").forEach((el) => {
+      el.hidden = !share;
+      el.textContent = shareQueue.length ? `📤 공유 중 · 보내는 중 ${shareQueue.length}` : shareCount.failed ? "📤 공유 중 · ⚠" : "📤 공유 중";
+      el.classList.toggle("low", shareCount.failed > 0);
+    });
+    $("share-owner").hidden = !!share;
+    if (share)
+      $("share-now").textContent = [
+        `보낸 것 ${shareCount.sent}개${shareQueue.length ? ` · 보내는 중 ${shareQueue.length}개` : ""}${shareCount.failed ? ` · 못 보낸 것 ${shareCount.failed}개` : ""}`,
+        shareCount.error ? `마지막 오류: ${shareCount.error}` : "",
+        shareBlind ? "이 브라우저는 받았다는 답을 읽지 못해서, 보내기만 하고 있어." : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+  }
+  /* A link that carries #share=… is asked about once; the address is cleaned either way. */
+  function shareFromLink() {
+    const m = /^#share=([\w-]+)$/.exec(location.hash);
+    if (!m) return;
+    let cfg = null;
+    try {
+      cfg = shareConfig(JSON.parse(unb64url(m[1])));
+    } catch {
+      cfg = null;
+    }
+    history.replaceState(null, "", location.pathname + location.search);
+    if (!cfg) return toast("같이 쓰는 링크가 잘못됐어. 링크를 준 사람에게 다시 받아 줘.", true);
+    if (share && share.url === cfg.url && share.code === cfg.code) return;
+    shareAsk = cfg;
+    $("share-ask").showModal();
+  }
+  function initShare() {
+    share = shareConfig(stored(SHARE_KEY));
+    showShare();
+    showSpend();
+    shareFromLink();
+    $("share-yes").onclick = () => {
+      share = shareAsk;
+      store(SHARE_KEY, share);
+      $("share-ask").close();
+      showShare();
+      showSpend();
+      toast("같이 쓰기를 켰어. 여기서 만든 건 링크를 준 사람과 공유돼. ⚙ API 연결에 받은 키를 넣으면 바로 쓸 수 있어.");
+    };
+    $("share-no").onclick = () => {
+      shareAsk = null;
+      $("share-ask").close();
+      toast("공유 없이 열었어. 여기서 만든 건 이 기기에만 남아.");
+    };
+    document.querySelectorAll("[data-share-chip]").forEach((el) => (el.onclick = () => (showShare(), $("share-dialog").showModal())));
+    $("close-share").onclick = () => $("share-dialog").close();
+    $("share-send").onclick = () => {
+      shareSync();
+      toast(shareQueue.length ? `바뀐 것 ${shareQueue.length}개를 보내는 중이야.` : "새로 보낼 게 없어.");
+    };
+    $("share-off").onclick = () => {
+      if (!confirm("공유를 끌까?\n끄면 여기서 만든 건 이 기기에만 남아. 다시 켜려면 받은 링크를 한 번 더 열면 돼.")) return;
+      share = null;
+      shareQueue.length = 0;
+      clearTimeout(shareTimer);
+      store(SHARE_KEY, null);
+      store(SHARE_SENT_KEY, null);
+      $("share-dialog").close();
+      showShare();
+      showSpend();
+      toast("공유를 껐어.");
+    };
+    // ---- the owner's side: the script, the test, the link ----
+    const owner = stored(SHARE_OWNER_KEY) || {},
+      note = (text, bad = false) => (($("share-owner-status").textContent = text), $("share-owner-status").classList.toggle("bad", bad));
+    let script = ""; // docs/drive-inbox.gs, fetched when the section opens so that copying needs no waiting
+    const newCode = () => [...crypto.getRandomValues(new Uint8Array(14))].map((n) => "abcdefghjkmnpqrstuvwxyz23456789"[n % 31]).join("");
+    $("share-code").value = SHARE_CODE.test(owner.code || "") ? owner.code : newCode();
+    $("share-url").value = owner.url || "";
+    $("share-who").value = owner.who || "";
+    const keep = () => store(SHARE_OWNER_KEY, { code: $("share-code").value.trim(), url: $("share-url").value.trim(), who: $("share-who").value.trim() });
+    for (const id of ["share-code", "share-url", "share-who"]) $(id).oninput = keep;
+    keep();
+    $("share-owner").addEventListener("toggle", async () => {
+      if (!$("share-owner").open || script) return;
+      try {
+        const res = await fetch(`docs/drive-inbox.gs?v=${encodeURIComponent(BUILD.version)}`, { cache: "no-store" });
+        if (res.ok) script = await res.text();
+      } catch {
+        script = "";
+      }
+    });
+    $("share-code-new").onclick = () => {
+      if (!confirm("코드를 새로 만들까?\n스크립트의 CODE도 새 코드로 바꿔서 다시 배포해야 하고, 예전 친구용 링크는 안 통하게 돼.")) return;
+      $("share-code").value = newCode();
+      keep();
+      note("코드를 새로 만들었어. ‘스크립트 복사’부터 다시 해 줘.");
+    };
+    $("share-script-copy").onclick = async () => {
+      const code = $("share-code").value.trim();
+      if (!SHARE_CODE.test(code)) return note("코드는 영문·숫자·‘-’로 6~40자여야 해.", true);
+      if (!script) return note("스크립트를 아직 읽는 중이야. 잠깐 뒤에 다시 눌러 줘.", true);
+      const text = script.replace("__CODE__", code),
+        box = $("share-script-text");
+      box.value = text;
+      try {
+        await navigator.clipboard.writeText(text);
+        box.hidden = true;
+        note("스크립트를 복사했어 (코드가 들어 있어). 구글 앱스 스크립트에 전부 붙여 넣어 줘.");
+      } catch {
+        box.hidden = false;
+        box.select();
+        note("자동 복사가 막혀 있어. 아래 칸의 글을 전부 복사해서 붙여 넣어 줘.", true);
+      }
+    };
+    const ownerConfig = () => {
+      const cfg = shareConfig({ url: $("share-url").value, code: $("share-code").value, who: $("share-who").value });
+      if (!cfg) note(INBOX.test($("share-url").value.trim()) ? "코드는 영문·숫자·‘-’로 6~40자여야 해." : "웹 앱 주소는 https://script.google.com/macros/s/…/exec 모양이어야 해. ‘배포’에서 나온 주소를 붙여 넣어 줘.", true);
+      return cfg;
+    };
+    $("share-test").onclick = async () => {
+      const cfg = ownerConfig();
+      if (!cfg) return;
+      $("share-test").disabled = true;
+      note("보내 보는 중…");
+      try {
+        const was = shareBlind;
+        shareBlind = false;
+        const r = await inboxSend({ ...cfg, who: "연결 테스트" }, { kind: "text", name: "연결 테스트.txt", text: `Manga Tag Studio 연결 테스트 · ${new Date().toLocaleString("ko-KR")}`, replace: true });
+        note(r.blind ? "보냈어. 다만 이 브라우저는 답을 못 읽어서 확인은 못 했어. 드라이브의 ‘만화 스튜디오 공유 / 연결 테스트’ 폴더에 파일이 생겼는지 봐 줘." : "연결됐어. 드라이브의 ‘만화 스튜디오 공유 / 연결 테스트’ 폴더에 파일이 생겼을 거야.");
+        if (!share) shareBlind = was;
+      } catch (e) {
+        note(`안 됐어: ${e.message}`, true);
+      } finally {
+        $("share-test").disabled = false;
+      }
+    };
+    $("share-link-copy").onclick = async () => {
+      const cfg = ownerConfig();
+      if (!cfg) return;
+      if (!$("share-who").value.trim()) return note("친구 이름을 적어 줘. 드라이브 폴더 이름이 돼.", true);
+      const link = shareLink(cfg),
+        box = $("share-link-text");
+      box.value = link;
+      box.hidden = false;
+      try {
+        await navigator.clipboard.writeText(link);
+        note(`${cfg.who}용 링크를 복사했어. 이 링크와 키를 친구에게 따로 보내 줘 (키는 링크에 안 들어 있어).`);
+      } catch {
+        box.select();
+        note("자동 복사가 막혀 있어. 아래 칸의 링크를 복사해 줘.", true);
+      }
+    };
+  }
+  /* ---- a newer version on the site: said on screen, without opening ⚙ ---- */
+  let updateSeen = 0;
+  async function watchVersion() {
+    if (Date.now() - updateSeen < 240000 || document.visibilityState !== "visible") return;
+    updateSeen = Date.now();
+    try {
+      const res = await fetch(`index.html?check=${Date.now()}`, { cache: "no-store" }),
+        live = res.ok ? (await res.text()).match(/data-version="([^"]+)"/)?.[1] : "";
+      if (live && newerThan(live, BUILD.version)) {
+        $("update-bar").textContent = `새 버전 V${live}이 나왔어 · 눌러서 받기`;
+        $("update-bar").hidden = false;
+      }
+    } catch {
+      /* offline: ask again later */
+    }
+  }
+  async function reloadFresh() {
+    if (busy) return toast("지금 하는 작업이 끝난 뒤에 눌러 줘.", true);
+    persist(0);
+    await new Promise((r) => setTimeout(r, 30));
+    if (!(await saveQueue.then(() => true, () => false))) return toast("지금 작업이 저장되지 않아서 새로고침을 멈췄어. 파일 → 프로젝트 파일로 백업으로 먼저 내려받아 줘.", true), false;
+    location.replace(`${location.pathname}?v=${Date.now()}`);
+  }
   /* ---- Grok 사용 금액: what this browser's Grok requests cost, as xAI writes it on every answer ----
      Kept in this browser only (like the keys, never in the project). xAI tells the balance itself only to a
      management key at an address browsers are not let into, so the balance read in the xAI console can be
@@ -1350,7 +1712,7 @@ ${
   }
   function showSpend() {
     const n = spendNow(),
-      shown = !!B.keys.get("grok") || n.month > 0 || n.left != null,
+      shown = !share && (!!B.keys.get("grok") || n.month > 0 || n.left != null), // a guest on lent keys is not shown the money
       text = n.left != null ? `Grok 남은 약 ${money(Math.max(0, n.left))}` : `Grok 오늘 ${money(n.today)} · 이번 달 ${money(n.month)}`;
     document.querySelectorAll("[data-grok-spend]").forEach((el) => {
       el.hidden = !shown;
@@ -1358,6 +1720,7 @@ ${
       el.title = `이 기기에서 Grok에 쓴 금액: 오늘 ${money(n.today)}, 이번 달 ${money(n.month)}. 눌러서 자세히 보기`;
       el.classList.toggle("low", n.left != null && n.left < 1);
     });
+    $("grok-spend-box").hidden = !!share;
     const when = n.balance?.at ? new Date(n.balance.at) : null;
     $("grok-spend-now").textContent = [
       `오늘 ${money(n.today)} · 이번 달 ${money(n.month)}${n.last != null ? ` · 마지막 요청 ${money(n.last)}` : ""}`,
@@ -3373,16 +3736,11 @@ ${
         sheetFor = 0;
       }
     };
-    $("version-reload").onclick = async () => {
-      $("version-reload").disabled = true;
-      persist(0);
-      await new Promise((r) => setTimeout(r, 30));
-      if (!(await saveQueue.then(() => true, () => false))) {
-        $("version-reload").disabled = false;
-        return toast("지금 작업이 저장되지 않아서 새로고침을 멈췄어. 파일 → 프로젝트 파일로 백업으로 먼저 내려받아 줘.", true);
-      }
-      location.replace(`${location.pathname}?v=${Date.now()}`);
-    };
+    $("version-reload").onclick = reloadFresh;
+    $("update-bar").onclick = reloadFresh;
+    setTimeout(watchVersion, 4000);
+    setInterval(watchVersion, 900000);
+    document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? watchVersion() : share && shareTimer && shareSync()));
     $("cast-add").onclick = () => {
       const cast = state.globals.cast;
       if (busy || cast.length >= B.MAX_CAST) return;
@@ -4996,6 +5354,7 @@ ${
     bind();
     refresh();
     status();
+    initShare();
     refreshAnlas();
     // Story pane extras added after V6.7: clear button, copy of the planner's raw answer, story writer.
   document.getElementById("clear-story")?.addEventListener("click", () => {

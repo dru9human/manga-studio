@@ -2297,3 +2297,64 @@ body.text-editing[data-pane="page"]:not(.is-busy) .toast {
   align-items: center;
   margin-top: 6px;
 }
+
+/* ---- V6.17: 친구와 같이 쓰기, a newer version on the site ---- */
+.share-chip {
+  border-color: #4c7a5a;
+  background: #1c2b22;
+  color: #c9f2d6;
+}
+.share-chip.low {
+  border-color: #b5643c;
+  background: #3a2418;
+  color: #ffd2b8;
+}
+.share-owner {
+  margin-top: 12px;
+}
+.share-owner > * + * {
+  margin-top: 8px;
+}
+.share-owner .row {
+  gap: 8px;
+  align-items: center;
+}
+.share-steps {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+.share-steps li + li {
+  margin-top: 4px;
+}
+#share-owner-status.bad {
+  color: #ffb4a8;
+}
+.share-ask {
+  max-width: 460px;
+}
+.share-ask ul {
+  margin: 8px 0;
+  padding-left: 20px;
+}
+.share-ask li + li {
+  margin-top: 4px;
+}
+.update-bar {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  max-width: calc(100vw - 24px);
+  padding: 9px 16px;
+  border: 1px solid #9b7fe0;
+  border-radius: 999px;
+  background: #3a2c63;
+  color: #fff;
+  font-size: 14px;
+  box-shadow: 0 6px 20px #0008;
+  cursor: pointer;
+}
+.update-bar[hidden] {
+  display: none;
+}
