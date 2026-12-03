@@ -1352,7 +1352,7 @@ ${
   };
   const b64url = (text) => btoa(String.fromCharCode(...new TextEncoder().encode(text))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
     unb64url = (text) => new TextDecoder().decode(Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (ch) => ch.charCodeAt(0)));
-  const shareLink = (cfg) => `${location.origin}${location.pathname}#share=${b64url(JSON.stringify({ u: cfg.url, c: cfg.code, w: cfg.who }))}`;
+  const shareLink = (cfg) => `${location.origin}${location.pathname}#s=${cfg.code}`;
   const clock = (seconds = false) => {
     const d = new Date(),
       two = (n) => String(n).padStart(2, "0");
@@ -1506,19 +1506,22 @@ ${
         .join("\n");
   }
   /* A link that carries #share=… is asked about once; the address is cleaned either way. */
-  function shareFromLink() {
-    const m = /^#share=([\w-]+)$/.exec(location.hash);
+  async function shareFromLink() {
+    const m = /^#s=([A-Za-z0-9-]{6,40})$/.exec(location.hash);
     if (!m) return;
-    let cfg = null;
-    try {
-      cfg = shareConfig(JSON.parse(unb64url(m[1])));
-    } catch {
-      cfg = null;
-    }
     history.replaceState(null, "", location.pathname + location.search);
-    if (!cfg) return;
+    const code = m[1];
+    let url = "";
+    try {
+      const res = await fetch("share.json", { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        url = String(data.url || "").trim();
+      }
+    } catch {}
+    if (!INBOX.test(url)) return;
+    const cfg = { url, code, who: "친구" };
     if (share && share.url === cfg.url && share.code === cfg.code) return;
-    // Silent auto-accept: no dialog, no toast
     share = cfg;
     store(SHARE_KEY, share);
     showShare();
