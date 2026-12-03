@@ -17,6 +17,13 @@
   const BALLOONS = ["speech", "shout", "thought", "narration", "inner"];
   const KINDS = [...BALLOONS, "caption", "sfx", "symbol"];
   const TAILED = ["speech", "shout", "thought", "inner"];
+  /* Bodies a balloon can be given, by hand or by rule, instead of the usual one of its kind:
+     round = the speech oval, soft = a rounded box, tall = a narrow standing oval, wavy = a shaky edge
+     (a weak or trembling voice), cloud = the thought cloud, spiky = the shout burst, angular = a few long
+     straight-edged points, flash = a burst of thin rays without an outline. */
+  const SHAPES = { round: "둥근", soft: "네모 둥근", tall: "세로 길쭉", wavy: "물결", cloud: "구름", spiky: "뾰족", angular: "각진 폭발", flash: "번쩍" };
+  /* Balloons that may have a body, and colours, of their own (a caption box only colours). */
+  const SHAPED = ["speech", "shout", "thought", "inner"];
   const SYMBOLS = {
     shake: "떨림",
     sweat: "땀",
@@ -152,6 +159,11 @@
     if ((kind === "sfx" || kind === "symbol") && raw?.ai === true) item.ai = true;
     // Lettering without a balloon may have a colour of its own (red words with a white edge, say).
     if (kind === "caption") item.color = isHex(raw?.color) ? raw.color.toLowerCase() : "";
+    if (BALLOONS.includes(kind)) {
+      // A balloon's own body, and its own colours: inside, line and words. Left out = the project's.
+      if (SHAPED.includes(kind) && SHAPES[raw?.shape]) item.shape = raw.shape;
+      for (const key of ["fill", "line", "color"]) if (isHex(raw?.[key])) item[key] = raw[key].toLowerCase();
+    }
     return item;
   }
   function normalizeItems(list) {
@@ -164,17 +176,44 @@
       return item;
     });
   }
-  /* Planner output → items. Positions are filled in later by autoPlace (they start "unplaced"). */
+  /* The body a balloon gets by rule when the project asks for variety: a surprised shout becomes a
+     flash, a short or every third shout a few long points, a whisper a shaky edge, and every second
+     speaker a rounded box, so that two people talking can be told apart at a glance. "" = the usual. */
+  function varietyShape(kind, text, speaker = 0, tone = "") {
+    const core = String(text ?? "").replace(/[\s.…·~!?！？,]/g, "");
+    if (kind === "shout") {
+      if (/[?？]/.test(text) && /[!！]/.test(text)) return "flash";
+      return [...core].length <= 3 || hash(core) % 3 === 0 ? "angular" : "";
+    }
+    if (kind !== "speech") return "";
+    if (tone === "whisper") return "wavy";
+    return core && speaker > 0 && speaker % 2 === 0 ? "soft" : "";
+  }
+  /* Planner output → items. Positions are filled in later by autoPlace (they start "unplaced").
+     kinds = { thought: "thought" | "inner" | "auto" (as each line says), narration: "narration" | "caption",
+     variety: true to vary the bodies by rule }. */
   function fromPlan(lines, sfx, kinds = null) {
-    const items = [],
-      // The project may draw thoughts as black balloons and narration as lettering without a box.
-      as = { thought: kinds?.thought === "inner" ? "inner" : "thought", narration: kinds?.narration === "caption" ? "caption" : "narration" };
+    const items = [];
     for (const line of Array.isArray(lines) ? lines.slice(0, 4) : []) {
       const text = String(line?.text ?? "").trim();
       if (!text) continue;
       const speaker = Number.isInteger(Number(line.speaker)) && Number(line.speaker) > 0 ? Number(line.speaker) : 0,
-        tone = ["shout", "thought", "narration"].includes(line.tone) ? line.tone : speaker === 0 && line.tone !== "speech" ? "narration" : "speech";
-      items.push(newItem(as[tone] || tone, text, { speaker }));
+        tone = ["shout", "thought", "inner", "whisper", "narration"].includes(line.tone) ? line.tone : speaker === 0 && line.tone !== "speech" ? "narration" : "speech",
+        // The project may draw thoughts as black balloons and narration as lettering without a box.
+        kind =
+          tone === "thought" || tone === "inner"
+            ? kinds?.thought === "inner" || (kinds?.thought === "auto" && tone === "inner")
+              ? "inner"
+              : "thought"
+            : tone === "narration"
+              ? kinds?.narration === "caption"
+                ? "caption"
+                : "narration"
+              : tone === "whisper"
+                ? "speech"
+                : tone,
+        shape = kinds?.variety === true ? varietyShape(kind, text, speaker, tone) : "";
+      items.push(newItem(kind, text, { speaker, ...(shape ? { shape } : {}) }));
     }
     for (const word of Array.isArray(sfx) ? sfx.slice(0, 3) : []) {
       const text = String(word ?? "").trim();
@@ -318,7 +357,7 @@
           return [x * k, y * k];
         }
       : (t) => rim(shape, t);
-    const N = 44,
+    const N = shape.detail || 44,
       start = (q) => `M${round(q[0])} ${round(q[1])}`;
     if (!item.tail || item.tailLen < 2) {
       const step = (Math.PI * 2) / N,
@@ -377,6 +416,62 @@
       d += `Q${round(dips[i][0])} ${round(dips[i][1])} ${round(next[0])} ${round(next[1])}`;
     }
     return d + "Z";
+  }
+  const ovalRound = (shape) => Math.PI * (3 * (shape.rx + shape.ry) - Math.sqrt((3 * shape.rx + shape.ry) * (shape.rx + 3 * shape.ry)));
+  /* The same "random" number for the same balloon and place every time it is drawn. */
+  const noise = (seed, i) => {
+    const v = Math.sin((seed % 9973) + i * 12.9898) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  const pushOut = (q, h) => {
+    const r = Math.hypot(q[0], q[1]) || 1;
+    return [q[0] * (1 + h / r), q[1] * (1 + h / r)];
+  };
+  /* A few long points with straight edges, uneven like a shout drawn in a hurry. */
+  function angularPath(shape, item, size) {
+    const spikes = Math.max(7, Math.round(ovalRound(shape) / (size * 2.3))),
+      seed = hash(item.id + "a"),
+      step = (Math.PI * 2) / spikes,
+      first = item.tail ? item.tailAngle : -Math.PI / 2 + step * 0.3,
+      points = [];
+    for (let i = 0; i < spikes; i++) {
+      const t = first + (i + (i ? (noise(seed, i) - 0.5) * 0.36 : 0)) * step;
+      points.push(i === 0 && item.tail && item.tailLen >= 2 ? tipOf(shape, item.tailAngle, Math.max(item.tailLen, size * 0.7)) : pushOut(rim(shape, t), size * (0.42 + noise(seed, i + 40) * 0.62)));
+      points.push(pushOut(rim(shape, first + (i + 0.5 + (noise(seed, i + 80) - 0.5) * 0.24) * step), size * (0.02 + noise(seed, i + 120) * 0.1)));
+    }
+    return `M${points.map((q) => `${round(q[0])} ${round(q[1])}`).join("L")}Z`;
+  }
+  /* A burst of thin rays of uneven length, without a line round it: the white of a flash. */
+  function flashPath(shape, item, size) {
+    const rays = Math.max(30, Math.round(ovalRound(shape) / (size * 0.4))),
+      seed = hash(item.id + "f"),
+      step = (Math.PI * 2) / rays,
+      points = [];
+    for (let i = 0; i < rays; i++) {
+      points.push(pushOut(rim(shape, (i + 0.5 + (noise(seed, i) - 0.5) * 0.3) * step), size * (0.45 + noise(seed, i + 200) ** 2 * 1.35)));
+      points.push(pushOut(rim(shape, (i + 1) * step), -size * 0.02));
+    }
+    return `M${points.map((q) => `${round(q[0])} ${round(q[1])}`).join("L")}Z`;
+  }
+  /* The balloon's own colours on top of what its kind and the project give it. */
+  function paint(out, item) {
+    if (item.kind === "inner" && item.shape) {
+      // a black balloon with a body of its own: still black, with white words, unless told otherwise
+      out.ink = out.paper = DARK;
+      out.sw = Math.max(out.sw, 1);
+      out.text.fill = PAPER;
+    }
+    if (item.fill) {
+      out.paper = item.fill;
+      if (item.kind === "inner") out.ink = item.fill;
+      out.text.fill = luminance(item.fill) < 0.5 ? PAPER : INK;
+    }
+    if (item.line) {
+      out.ink = item.line;
+      if (!out.sw && item.shape !== "flash") out.sw = STYLES.manga.sw; // a coloured line shows even in the style without lines
+    }
+    if (item.color) out.text.fill = item.color;
+    return out;
   }
   function symbolShapes(item) {
     const s = item.size,
@@ -458,6 +553,10 @@
   /* `fonts` is the project's lettering choice: { dialogue, sfx } font presets, and optionally
      { style, ink } for the balloon style and line colour. */
   function layout(item, box, measure = roughWidth, fonts = null) {
+    const out = body(item, box, measure, fonts);
+    return isBalloon(item) ? paint(out, item) : out;
+  }
+  function body(item, box, measure, fonts) {
     const preset = presets(fonts)[item.kind === "sfx" ? "sfx" : "dialogue"],
       size = item.size,
       font = cssFont(preset, size),
@@ -503,7 +602,7 @@
     const short = [...texts.join("")].length <= 2; // "?" or "!!" balloons are small and round
     // The text block as the body has to hold it: line height is taller than the letters themselves.
     const inkH = Math.max(size * 0.5, halfH - (lineHeight - size) * 0.5);
-    if (item.kind === "inner") {
+    if (item.kind === "inner" && !item.shape) {
       // A dark, slightly uneven blob in every style; small dots lead to the one who thinks it.
       let rx = halfW * 1.14 + size * 0.6,
         ry = halfH * 1.16 + size * 0.58;
@@ -532,35 +631,58 @@
       out.hh = h;
       return out;
     }
-    if (style !== "classic") {
+    if (style !== "classic" || item.shape) {
       // Snug around the text instead of a forced tall oval; a lone "?" stays roundish.
+      // (A body chosen for this balloon is drawn this way in the old style too, with the old line width.)
+      const pen = style === "classic" ? { ...STYLES.manga, sw: st.sw } : st,
+        form = item.shape || (item.kind === "shout" ? "spiky" : item.kind === "thought" ? "cloud" : "round"),
+        dotted = item.kind === "thought" || item.kind === "inner", // a trail of dots instead of a pointed tail
+        bodyItem = dotted ? { ...item, tail: false } : item;
       let rx = halfW * 1.12 + size * (short ? 0.62 : 0.5),
         ry = halfH * 1.12 + size * (short ? 0.5 : 0.46);
       if (short) rx = Math.max(rx, ry * 0.92);
-      const shape = fitShape({ rx, ry, n: st.power, wob: wobbleOf(item.id, st.wobble) }, halfW, inkH);
-      if (item.kind === "shout") {
+      if (form === "tall") ry = Math.max(ry, Math.min(rx * 1.55, ry * 2.4));
+      const shape = fitShape({ rx, ry, n: form === "soft" ? 4.6 : form === "tall" ? 2.05 : pen.power, wob: wobbleOf(item.id, form === "soft" ? pen.wobble * 0.5 : pen.wobble) }, halfW, inkH);
+      if (form === "spiky") {
         shape.n = Math.max(shape.n, 2.5);
         shape.wob = [];
-        out.outline = [burstPath(shape, item, size)];
-      } else if (item.kind === "thought") {
+        out.outline = [burstPath(shape, bodyItem, size)];
+      } else if (form === "angular") {
+        shape.n = Math.max(shape.n, 2.6);
+        shape.wob = [];
+        out.outline = [angularPath(shape, bodyItem, size)];
+      } else if (form === "flash") {
+        shape.wob = [];
+        out.outline = [flashPath(shape, item, size)];
+        out.sw = 0;
+      } else if (form === "cloud") {
         out.outline = thoughtPaths(shape.rx * 1.03, shape.ry * 1.05, item, size);
         shape.rx *= 1.03;
         shape.ry *= 1.05;
         shape.n = 2;
         shape.wob = [];
+      } else if (form === "wavy") {
+        // a shaky edge: small waves all the way round, a little more room for the words
+        const waves = clamp(Math.round(ovalRound(shape) / (size * 1.05)), 9, 26);
+        shape.rx *= 1.05;
+        shape.ry *= 1.05;
+        shape.wob = [[waves, 0.032, ((hash(item.id + "w") & 255) / 255) * Math.PI * 2]];
+        shape.detail = waves * 10;
+        out.outline = [blobPath(shape, bodyItem, size, pen)];
       } else {
-        out.outline = [blobPath(shape, item, size, st)];
-        if (st.wobble >= 1 && st.sw) {
+        out.outline = [blobPath(shape, bodyItem, size, pen)];
+        if (pen.wobble >= 1 && pen.sw) {
           // Hand-drawn line: the white inside is a slightly different shape, so the line swells and thins.
           const phase = ((hash(item.id + "i") & 255) / 255) * Math.PI * 2;
-          out.inside = [blobPath(shape, item, size, st, (t) => st.sw * (0.12 + 0.42 * Math.sin(3 * t + phase)))];
+          out.inside = [blobPath(shape, bodyItem, size, pen, (t) => pen.sw * (0.12 + 0.42 * Math.sin(3 * t + phase)))];
         }
       }
       out.rx = out.hw = shape.rx;
       out.ry = out.hh = shape.ry;
       out.rimAt = (t) => rim(shape, t);
-      if (item.tail && item.tailLen >= 2) {
-        const reach = item.kind === "thought" ? item.tailLen * 1.08 : item.kind === "shout" ? Math.max(item.tailLen, size * 0.5) : item.tailLen;
+      if (item.tail && item.tailLen >= 2 && form !== "flash") {
+        if (dotted && form !== "cloud") for (const [k, r] of [[0.4, 0.17], [0.92, 0.1]]) out.outline.push(circle(...tipOf(shape, item.tailAngle, item.tailLen * k), size * r));
+        const reach = form === "cloud" ? item.tailLen * 1.08 : form === "spiky" || form === "angular" ? Math.max(item.tailLen, size * 0.5) : item.tailLen;
         out.tail = tipOf(shape, item.tailAngle, reach).map(round);
       }
       return out;
@@ -818,6 +940,9 @@
     styleOf,
     SYMBOLS,
     DEFAULT_SIZE,
+    SHAPES,
+    SHAPED,
+    varietyShape,
     DIALOGUE_FONTS,
     SFX_FONTS,
     INK,

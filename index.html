@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko" data-version="6.14.1" data-updated="2026-12-02T13:15:23+09:00">
+<html lang="ko" data-version="6.15.0" data-updated="2026-12-03T09:16:56+09:00">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -7,18 +7,18 @@
 <meta name="robots" content="noindex">
 <title>Manga Tag Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23bba4ff%22/%3E%3Cpath d=%22M8 7h7v18H8zM17 7h7v8h-7zM17 17h7v8h-7z%22 fill=%22%2322202b%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=6.14.1">
-<script defer src="vendor/fflate.js?v=6.14.1"></script>
-<script defer src="layout.js?v=6.14.1"></script>
-<script defer src="bubbles.js?v=6.14.1"></script>
-<script defer src="topics.js?v=6.14.1"></script>
-<script defer src="backend.js?v=6.14.1"></script>
-<script defer src="project.js?v=6.14.1"></script>
-<script defer src="app.js?v=6.14.1"></script>
+<link rel="stylesheet" href="styles.css?v=6.15.0">
+<script defer src="vendor/fflate.js?v=6.15.0"></script>
+<script defer src="layout.js?v=6.15.0"></script>
+<script defer src="bubbles.js?v=6.15.0"></script>
+<script defer src="topics.js?v=6.15.0"></script>
+<script defer src="backend.js?v=6.15.0"></script>
+<script defer src="project.js?v=6.15.0"></script>
+<script defer src="app.js?v=6.15.0"></script>
 </head>
 <body data-pane="story">
 <header class="topbar">
-  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.14.1</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
+  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.15.0</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
   <div class="top-actions"><span id="save-state" class="save-state" role="status">준비 중</span><button id="undo" class="icon-btn" title="실행 취소 · Ctrl+Z" aria-label="실행 취소">↶</button><button id="redo" class="icon-btn" title="다시 실행 · Ctrl+Shift+Z" aria-label="다시 실행">↷</button><span class="divider"></span><button id="import-btn" class="btn subtle" aria-haspopup="menu">파일</button><button id="export-btn" class="btn" aria-haspopup="menu" title="페이지를 PNG 그림으로 저장">저장</button><button id="api-settings" class="btn purple">⚙<span class="wide-only"> API 연결</span></button></div>
 </header>
 <div class="workspace">
@@ -120,6 +120,8 @@
       </div>
     </div>
     <div class="grid2"><label>참조 방식<select id="ref-type"><option value="character">캐릭터</option><option value="character&amp;style">캐릭터 + 그림체</option><option value="style">그림체</option></select></label><label>Strength · <output id="ref-strength-value">0.6</output><input id="ref-strength" type="range" min="0" max="2" step="0.05" value="0.6"></label></div>
+    <label class="check"><input type="checkbox" id="ref-style-all"> <span>시트가 없는 컷도 같은 그림체로 그리기 <span class="muted">(인물이 안 나오는 컷, 시트 없는 인물만 나오는 컷)</span></span></label>
+    <p class="hint">인물이 안 나오는 컷(소품·배경만)에는 시트를 <b>그림체로만</b> 보내서, 시트 속 인물은 안 나오고 그림체만 맞춰. 그런 컷에는 ‘no humans’와 인물 네거티브도 자동으로 붙어.</p>
     <p class="hint">레퍼런스 그림은 이 기기의 프로젝트에만 저장되고, 그림을 그릴 때 NovelAI로만 보내. 등장인물마다 넣은 <b>레퍼런스 시트</b>가 있으면 그 인물이 나오는 컷엔 그 시트를 먼저 써 (한 컷에 한 장: 여러 장을 섞으면 얼굴이 섞여서, 컷의 첫 인물 것을 써). 여기 그림은 시트가 없는 컷에 써. 위의 ‘생성할 때 사용’과 Strength는 시트에도 똑같이 적용돼. 레퍼런스를 쓰면 컷마다 Anlas가 추가로 들 수 있어. V4 Full은 지원하지 않아.</p>
   </details>
   <p class="sidebar-foot">MANGA TAG STUDIO / WEB EDITION<br>키와 그림은 이 기기에만 저장돼</p>
@@ -137,27 +139,44 @@
   </div>
   <div id="text-bar" class="text-bar" hidden>
     <div class="row wrap"><button id="add-speech" class="btn small" type="button">＋ 말풍선</button><button id="add-sfx" class="btn small" type="button">＋ 효과음</button><button id="add-title" class="btn small" type="button">＋ 제목 글자</button><button data-sticker="shake" class="btn small subtle" type="button">〰 떨림</button><button data-sticker="sweat" class="btn small subtle" type="button">💧 땀</button><button data-sticker="surprise" class="btn small subtle" type="button">⚡ 놀람</button><button data-sticker="note" class="btn small subtle" type="button">♪ 음표</button><button data-sticker="anger" class="btn small subtle" type="button">💢 화남</button><button data-sticker="sparkle" class="btn small subtle" type="button">✦ 반짝</button><button data-sticker="heart" class="btn small subtle" type="button">♡ 하트</button><button data-sticker="gloom" class="btn small subtle" type="button">┆ 침울</button><button data-sticker="motion" class="btn small subtle" type="button">≡ 속도선</button><button data-sticker="impact" class="btn small subtle" type="button">✸ 충격</button></div>
-    <div id="text-editor" class="text-editor" role="group" aria-label="선택한 글자 편집" hidden>
-      <div class="text-editor-head"><strong id="text-editor-title">선택한 글자</strong><button id="text-done" class="btn small subtle" type="button">닫기</button></div>
-      <textarea id="text-content" class="field" aria-label="글자 내용" placeholder="대사나 효과음. 줄을 바꾸면 그대로 반영돼."></textarea>
-      <div class="grid2"><label id="text-kind-wrap">종류<select id="text-kind"><option value="speech">말풍선</option><option value="shout">외침</option><option value="thought">생각</option><option value="narration">나레이션 상자</option><option value="inner">검은 풍선 · 속마음</option><option value="caption">풍선 없는 글자</option><option value="sfx">효과음 · 손글씨</option></select></label><label>크기 · <output id="text-size-value"></output><input id="text-size" type="range" min="10" max="140" step="1"></label><label id="text-rot-wrap">기울기 · <output id="text-rot-value"></output><input id="text-rot" type="range" min="-45" max="45" step="1"></label><label id="sfx-pick-wrap">효과음 고르기<select id="sfx-pick"></select></label><label id="text-tone-wrap">글자 색<select id="text-tone"><option value="dark">검은 글자 + 흰 테두리</option><option value="light">흰 글자 + 검은 테두리</option></select></label><label id="text-color-wrap">글자 색 <span class="muted">테두리는 자동</span><span class="color-row"><input id="text-color" type="color" value="#151518" aria-label="글자 색 고르기"><button id="text-color-reset" class="btn small subtle" type="button">검정으로</button></span></label></div>
-      <div class="row wrap"><label class="check" id="text-tail-wrap"><input type="checkbox" id="text-tail"> 꼬리</label><label class="check" id="text-link-wrap"><input type="checkbox" id="text-link"> 앞 말풍선과 이어 붙이기</label><label class="check" id="text-vertical-wrap"><input type="checkbox" id="text-vertical"> 세로로 쌓기</label><button id="text-rewrap" class="btn small subtle" type="button">줄 다시 나누기</button><button id="text-delete" class="btn small subtle" type="button">삭제</button></div>
+    <div id="text-editor" class="text-editor" role="group" aria-label="선택한 글자 편집" data-tab="write" hidden>
+      <div class="text-editor-head"><strong id="text-editor-title">선택한 글자</strong><span class="text-editor-actions"><button id="text-zoom" class="btn small subtle" type="button" aria-pressed="false">🔍 컷 확대</button><button id="text-done" class="btn small subtle" type="button">닫기</button></span></div>
+      <div id="text-tabs" class="text-tabs" role="tablist" aria-label="편집할 것"><button type="button" role="tab" data-text-tab="write" class="active">글 · 종류</button><button type="button" role="tab" data-text-tab="look">모양 · 색</button><button type="button" role="tab" data-text-tab="place">크기 · 위치</button></div>
+      <div class="text-pane" data-tab-of="write">
+        <textarea id="text-content" class="field" aria-label="글자 내용" placeholder="대사나 효과음. 줄을 바꾸면 그대로 반영돼."></textarea>
+        <div id="text-kind-chips" class="chip-row" role="group" aria-label="종류"><button type="button" class="state-chip" data-text-kind="speech">말풍선</button><button type="button" class="state-chip" data-text-kind="shout">외침</button><button type="button" class="state-chip" data-text-kind="thought">생각</button><button type="button" class="state-chip" data-text-kind="inner">속마음 · 검정</button><button type="button" class="state-chip" data-text-kind="narration">나레이션</button><button type="button" class="state-chip" data-text-kind="caption">글자만</button><button type="button" class="state-chip" data-text-kind="sfx">효과음</button></div>
+        <div class="grid2"><label id="text-kind-wrap">종류<select id="text-kind"><option value="speech">말풍선</option><option value="shout">외침</option><option value="thought">생각</option><option value="narration">나레이션 상자</option><option value="inner">검은 풍선 · 속마음</option><option value="caption">풍선 없는 글자</option><option value="sfx">효과음 · 손글씨</option></select></label><label id="sfx-pick-wrap">효과음 고르기<select id="sfx-pick"></select></label></div>
+      </div>
+      <div class="text-pane" data-tab-of="look">
+        <div id="text-shape-wrap"><span class="mini-label">모양</span><div id="text-shapes" class="chip-row" role="group" aria-label="말풍선 모양"></div></div>
+        <div id="text-colors-wrap"><span class="mini-label">색</span><div id="text-colors" class="chip-row" role="group" aria-label="말풍선 색"></div>
+          <div id="text-own-colors" class="own-colors" hidden><label>풍선<input id="balloon-fill" type="color" value="#ffffff" aria-label="풍선 안쪽 색"></label><label>선<input id="balloon-line" type="color" value="#151518" aria-label="풍선 선 색"></label><label>글자<input id="balloon-color" type="color" value="#151518" aria-label="풍선 글자 색"></label></div></div>
+        <div class="grid2"><label id="text-tone-wrap">글자 색<select id="text-tone"><option value="dark">검은 글자 + 흰 테두리</option><option value="light">흰 글자 + 검은 테두리</option></select></label><label id="text-color-wrap">글자 색 <span class="muted">테두리는 자동</span><span class="color-row"><input id="text-color" type="color" value="#151518" aria-label="글자 색 고르기"><button id="text-color-reset" class="btn small subtle" type="button">검정으로</button></span></label></div>
+      </div>
+      <div class="text-pane" data-tab-of="place">
+        <div class="grid2"><label>크기 · <output id="text-size-value"></output><input id="text-size" type="range" min="10" max="140" step="1"></label><label id="text-rot-wrap">기울기 · <output id="text-rot-value"></output><input id="text-rot" type="range" min="-45" max="45" step="1"></label></div>
+        <div class="nudge-row"><span class="mini-label">옮기기</span><span class="nudge-pad" role="group" aria-label="조금씩 옮기기"><button type="button" class="btn small subtle" data-nudge="left" aria-label="왼쪽으로">←</button><button type="button" class="btn small subtle" data-nudge="up" aria-label="위로">↑</button><button type="button" class="btn small subtle" data-nudge="down" aria-label="아래로">↓</button><button type="button" class="btn small subtle" data-nudge="right" aria-label="오른쪽으로">→</button></span></div>
+        <div class="nudge-row" id="text-tail-turn"><span class="mini-label">꼬리</span><span class="nudge-pad" role="group" aria-label="꼬리 방향과 길이"><button type="button" class="btn small subtle" data-tail-turn="ccw" aria-label="꼬리를 왼쪽으로 돌리기">↺</button><button type="button" class="btn small subtle" data-tail-turn="cw" aria-label="꼬리를 오른쪽으로 돌리기">↻</button><button type="button" class="btn small subtle" data-tail-turn="shorter" aria-label="꼬리 짧게">짧게</button><button type="button" class="btn small subtle" data-tail-turn="longer" aria-label="꼬리 길게">길게</button></span></div>
+      </div>
+      <div class="row wrap text-foot"><label class="check" id="text-tail-wrap"><input type="checkbox" id="text-tail"> 꼬리</label><label class="check" id="text-link-wrap"><input type="checkbox" id="text-link"> 앞 말풍선과 이어 붙이기</label><label class="check" id="text-vertical-wrap"><input type="checkbox" id="text-vertical"> 세로로 쌓기</label><button id="text-rewrap" class="btn small subtle" type="button">줄 다시 나누기</button><button id="text-delete" class="btn small subtle" type="button">삭제</button></div>
     </div>
     <div class="row wrap"><button id="auto-texts" class="btn small subtle" type="button">이 페이지 자동 배치</button><button id="smart-texts" class="btn small purple" type="button">✦ 그림 보고 자리 잡기</button><button id="smart-texts-all" class="btn small subtle" type="button">모든 페이지</button></div>
     <div class="row wrap space-top"><button id="effects-page" class="btn small purple" type="button">✦ 그림 보고 효과음·효과 넣기</button><button id="effects-all" class="btn small subtle" type="button">모든 페이지</button></div>
     <p class="hint">그림이 다 나온 뒤에 눌러. <span data-ai="i">Gemini가</span> 줄인 컷 그림을 보고 어울리는 효과음과 떨림·땀·반짝 같은 효과를 넣어. 전에 AI가 넣은 효과음은 그림에 맞는 걸로 바꾸고, 직접 넣거나 옮기거나 고친 건 그대로 둬.</p>
     <details class="compact-detail" id="text-more"><summary>쓰는 법 · 설정 · 글꼴</summary>
-      <p id="text-hint" class="hint">컷을 누르면 그 컷에 새 글자를 넣을 수 있어. 글자는 눌러서 고르고 끌어서 옮겨. 고르면 아래에 편집 창이 떠. 보라색 네모는 크기, 청록색 동그라미는 꼬리 방향이야. 자동 배치는 규칙대로 놓고, ‘그림 보고 자리 잡기’는 <span data-ai="i">Gemini가</span> 컷 그림을 보고 얼굴을 피해서 놓아. 직접 옮긴 글자는 자동으로 다시 옮기지 않아.</p>
+      <p id="text-hint" class="hint">컷을 누르면 그 컷에 새 글자를 넣을 수 있어. 글자는 눌러서 고르고 끌어서 옮겨. 고르면 아래에 편집 창이 떠. 보라색 네모는 크기, 청록색 동그라미는 꼬리 방향이야. 자동 배치는 규칙대로 놓고, ‘그림 보고 자리 잡기’는 <span data-ai="i">Gemini가</span> 컷 그림을 보고 얼굴을 피해서 놓아. 직접 옮긴 글자는 자동으로 다시 옮기지 않아. 말풍선마다 <b>모양과 색</b>을 따로 고를 수 있고(편집 창의 ‘모양 · 색’), <b>🔍 컷 확대</b>로 고른 컷만 크게 보면서 옮길 수 있어.</p>
       <label class="check space-top"><input type="checkbox" id="smart-auto"> <span>뚝딱 만들 때 그림 보고 자리 잡기까지 하기 <span class="muted">(줄인 컷 그림을 <span data-ai="ro">Gemini로</span> 보내)</span></span></label>
       <div class="grid2 space-top"><label>말풍선 스타일<select id="balloon-style"></select></label><label>말풍선 선 색<span class="color-row"><select id="balloon-ink"><option value="black">검정</option><option value="grey">진회색</option><option value="custom">직접</option></select><input id="balloon-ink-custom" type="color" value="#151518" aria-label="말풍선 선 색 고르기" hidden></span></label></div>
-      <div class="grid2"><label>생각 대사는<select id="thought-kind"><option value="thought">구름 풍선</option><option value="inner">검은 풍선</option></select></label><label>나레이션은<select id="narration-kind"><option value="narration">상자</option><option value="caption">풍선 없는 글자</option></select></label></div>
+      <div class="grid2"><label>생각 대사는<select id="thought-kind"><option value="auto">AI가 골라 (가벼우면 구름, 무거우면 검정)</option><option value="thought">전부 구름 풍선</option><option value="inner">전부 검은 풍선</option></select></label><label>나레이션은<select id="narration-kind"><option value="narration">상자</option><option value="caption">풍선 없는 글자</option></select></label></div>
+      <label class="check"><input type="checkbox" id="balloon-variety"> <span>말풍선 모양 다양하게 <span class="muted">(컷을 나눌 때: 놀란 외침은 번쩍, 짧은 외침은 각진 폭발, 작게 하는 말은 물결, 두 번째 인물은 네모 둥근 풍선)</span></span></label>
+      <div class="row wrap"><button id="vary-now" class="btn small subtle" type="button">지금 있는 말풍선에도 적용</button><button id="vary-reset" class="btn small subtle" type="button">모양 전부 기본으로</button></div>
       <p class="hint">스타일은 일본 만화(가는 선) · 손그림 펜(살짝 삐뚤게) · 선 없는 흰 풍선 · 예전 모양(굵은 선) 네 가지야. 스타일과 선 색은 이 프로젝트의 모든 말풍선에 바로 적용돼. 선 색을 ‘직접’으로 두고 그림의 선 색에 맞추면 더 잘 어울려. 생각·나레이션 모양은 컷을 나눌 때 쓰고, 하나씩은 글자를 골라 ‘종류’에서 바꿔.</p>
       <div class="grid2 space-top"><label>대사 글꼴<select id="font-dialogue"></select></label><label>효과음 글꼴<select id="font-sfx"></select></label></div><p class="hint">글꼴은 Google Fonts에서 불러와.</p>
     </details>
   </div>
-  <div id="cut-bar" class="cut-bar" role="group" aria-label="선택한 컷"><span id="cut-bar-label" class="cut-bar-label"></span><button id="cut-redraw" class="btn primary small" type="button">↻ 다시 그리기</button><button id="cut-fix" class="btn purple small" type="button" data-short="✦ 고치기">✦ AI로 고치기</button><button id="cut-sfx" class="btn subtle small" type="button" aria-haspopup="menu" data-short="♪ 효과음">♪ 효과음</button><button id="cut-pick" class="btn subtle small" type="button" data-short="☑ 여러">☑ 여러 컷</button><button id="cut-open" class="btn subtle small" type="button" aria-label="컷 설정 열기" data-short="✎">✎ 설정</button><button id="pick-all" class="btn subtle small" type="button" data-short="전부" hidden>이 페이지 전부</button><button id="pick-done" class="btn subtle small" type="button" hidden>✕ 끝</button></div>
+  <div id="cut-bar" class="cut-bar" role="group" aria-label="선택한 컷"><span id="cut-bar-label" class="cut-bar-label"></span><button id="cut-redraw" class="btn primary small" type="button">↻ 다시 그리기</button><button id="cut-fix" class="btn purple small" type="button" data-short="✦ 고치기">✦ AI로 고치기</button><button id="cut-sfx" class="btn subtle small" type="button" aria-haspopup="menu" data-short="♪ 효과음">♪ 효과음</button><button id="cut-pick" class="btn subtle small" type="button" data-short="☑ 여러">☑ 여러 컷</button><button id="cut-open" class="btn subtle small" type="button" aria-label="컷 설정 열기" data-short="✎">✎ 설정</button><button id="pick-fix" class="btn purple small" type="button" data-short="✦ 고치기" hidden>✦ 같이 고치기</button><button id="pick-all" class="btn subtle small" type="button" data-short="전부" hidden>이 페이지 전부</button><button id="pick-done" class="btn subtle small" type="button" hidden>✕ 끝</button></div>
   <div id="fix-result" class="fix-result" role="status" hidden></div>
-  <div class="paper-well" id="paper-dropzone"><div class="paper" id="paper"><svg id="page-svg" viewBox="0 0 1000 1400" role="group" aria-label="편집 가능한 만화 페이지"></svg></div></div>
+  <div class="paper-well" id="paper-dropzone"><div class="paper" id="paper"><svg id="page-svg" viewBox="0 0 1000 1400" role="group" aria-label="편집 가능한 만화 페이지"></svg><button id="zoom-out" class="btn small zoom-out" type="button" hidden>🔍 전체 보기</button></div></div>
   <div class="canvas-caption"><span id="canvas-help"></span><span>1000 × 1400 px</span></div>
   <div class="layout-note"><span class="note-icon">✦</span><div><strong>이 페이지의 연출</strong><p id="layout-reason"></p></div></div>
   <div class="stage-actions"><button id="relayout" class="btn purple">✦ 동인지식 재배치 · 다른 안 보기</button><button id="relayout-all" class="btn subtle">모든 페이지 다시 배치</button></div>
@@ -296,6 +315,19 @@
   <div id="fix-last" class="fix-last" hidden></div>
   <p id="fix-status" class="hint" role="status"></p>
   <button type="submit" id="fix-go" class="btn primary full">✦ 고치기</button>
+</form></dialog>
+<dialog id="fixmany-dialog" class="fix-dialog"><form id="fixmany-form"><div class="row between"><div><span class="eyebrow">FIX SEVERAL PANELS</span><h2 id="fixmany-title">고른 컷 같이 고치기</h2></div><button type="button" id="close-fixmany" class="icon-btn" aria-label="닫기">×</button></div>
+  <p class="hint" id="fixmany-intro"></p>
+  <label class="mini-label" for="fixmany-request">고른 컷 전부에 할 말</label>
+  <textarea id="fixmany-request" class="field" rows="2" maxlength="600" placeholder="예: 전부 더 가까이서, 표정이 잘 보이게"></textarea>
+  <div id="fixmany-chips" class="fix-chips" role="group" aria-label="자주 쓰는 요청"><button type="button" class="state-chip" data-fix-chip="더 가까이서 크게">더 가까이</button><button type="button" class="state-chip" data-fix-chip="더 멀리서 전체가 보이게">더 멀리</button><button type="button" class="state-chip" data-fix-chip="구도를 서로 다르게">구도 다르게</button><button type="button" class="state-chip" data-fix-chip="표정이 잘 보이게">표정 또렷하게</button><button type="button" class="state-chip" data-fix-chip="배경이 보이게">배경 보이게</button><button type="button" class="state-chip" data-fix-chip="대사를 더 자연스럽게">대사 다듬기</button><button type="button" class="state-chip" data-fix-chip="무거운 속마음은 검은 풍선으로">속마음 넣기</button></div>
+  <span class="mini-label">컷마다 따로 할 말 <span class="muted">(비워도 돼)</span></span>
+  <div id="fixmany-list" class="fixmany-list"></div>
+  <label class="check"><input id="fixmany-picture" type="checkbox"> <span id="fixmany-picture-label">지금 그림도 보여 주기</span></label>
+  <label class="check"><input id="fixmany-redraw" type="checkbox"> <span id="fixmany-redraw-label">고친 뒤 바로 다시 그리기</span></label>
+  <p class="hint">컷마다 따로 물어보고 한꺼번에 고쳐. 컷 추가는 한 컷씩 고칠 때만 돼. 마음에 안 들면 ↶ 한 번에 전부 돌아와.</p>
+  <p id="fixmany-status" class="hint" role="status"></p>
+  <button type="submit" id="fixmany-go" class="btn primary full">✦ 같이 고치기</button>
 </form></dialog>
 <dialog id="paste-dialog"><div class="row between"><div><span class="eyebrow">NO API KEY NEEDED</span><h2>채팅 AI로 컷 나누기</h2></div><button type="button" id="close-paste" class="icon-btn" aria-label="닫기">×</button></div>
   <ol class="steps"><li>아래 버튼으로 지시문을 복사해. 스토리와 페이지·컷 설정이 들어 있어.</li><li>Claude나 ChatGPT 같은 채팅 AI에 붙여넣고 답을 받아.</li><li>답변의 코드 블록을 통째로 복사해서 아래 칸에 붙여넣어.</li></ol>

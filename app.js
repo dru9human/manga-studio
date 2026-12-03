@@ -75,6 +75,7 @@
     selected = [0, 0],
     // ☑ 여러 컷: panels of one page ticked to be drawn again together
     pick = { on: false, page: 0, cuts: new Set() },
+    zoomed = false, // 말풍선 mode: only the selected panel is on screen, enlarged
     busy = false,
     activeTab = "prompt",
     flow = true,
@@ -200,12 +201,33 @@
     });
     return project;
   }
+  /* The part of the page that is on screen: all of it, or (말풍선 mode, 🔍 컷 확대) the selected panel with
+     a little room round it, so that lettering can be placed with a finger. */
+  function view() {
+    const whole = { x: 0, y: 0, w: L.W, h: L.H };
+    if (!zoomed || editMode !== "text") return whole;
+    const b = L.geometry(layout(), state.settings).boxes[selected[1]];
+    if (!b) return whole;
+    const m = Math.max(36, Math.min(b.w, b.h) * 0.12);
+    let x = Math.max(0, b.x - m),
+      y = Math.max(0, b.y - m),
+      w = Math.min(L.W, b.x + b.w + m) - x,
+      h = Math.min(L.H, b.y + b.h + m) - y;
+    if (h / w > 1.2) {
+      // a tall panel would run off the screen: show more to its sides instead
+      const wide = Math.min(L.W, h / 1.2);
+      x = Math.max(0, Math.min(L.W - wide, x - (wide - w) / 2));
+      w = wide;
+    }
+    return { x, y, w, h };
+  }
   const pagePoint = (e) => {
-    const rect = $("page-svg").getBoundingClientRect();
-    return { x: ((e.clientX - rect.left) * L.W) / rect.width, y: ((e.clientY - rect.top) * L.H) / rect.height };
+    const rect = $("page-svg").getBoundingClientRect(),
+      v = view();
+    return { x: v.x + ((e.clientX - rect.left) * v.w) / rect.width, y: v.y + ((e.clientY - rect.top) * v.h) / rect.height };
   };
   /* Handles keep a finger-sized target no matter how small the page is drawn on screen. */
-  const handleSize = () => Math.max(18, Math.min(64, (22 * L.W) / ($("page-svg").getBoundingClientRect().width || 640)));
+  const handleSize = () => Math.max(zoomed ? 12 : 18, Math.min(64, (22 * view().w) / ($("page-svg").getBoundingClientRect().width || 640)));
   function refreshAutoLayouts() {
     state.layouts.forEach((l, pi) => {
       if (isAutoLayout(l)) state.layouts[pi] = doujinFor(pi, l.variant || 0);
@@ -575,6 +597,7 @@
     $("balloon-ink-custom").hidden = inkName !== "custom";
     $("balloon-ink-custom").value = state.settings.balloonInk;
     $("thought-kind").value = state.settings.thoughtKind;
+    $("balloon-variety").checked = state.settings.balloonVariety;
     $("narration-kind").value = state.settings.narrationKind;
     $("doujin-slant").value = String(state.settings.doujinSlant);
     $("doujin-bleed").checked = state.settings.doujinBleed;
@@ -592,6 +615,7 @@
     else $("ref-preview").removeAttribute("src");
     $("ref-remove").disabled = !r.image || busy;
     $("ref-enabled").checked = r.enabled;
+    $("ref-style-all").checked = state.settings.styleFromSheet;
     $("ref-type").value = r.type;
     $("ref-strength").value = r.strength;
     $("ref-strength-value").textContent = Number(r.strength).toFixed(2);
@@ -633,6 +657,7 @@
     const geo = L.geometry(layout(), state.settings),
       polys = geo.polygons,
       boxes = geo.boxes;
+    if (editMode !== "text") zoomed = false;
     let markup = '<rect width="1000" height="1400" fill="white"/>';
     page().forEach((p, ci) => {
       const pts = polys[ci].map((a) => a.join(",")).join(" "),
@@ -732,6 +757,10 @@
     });
     // Typing in a prompt field changes nothing that is drawn: the page is built again only when it differs.
     if (markup !== drawnMarkup) $("page-svg").innerHTML = drawnMarkup = markup;
+    const v = view(),
+      box = [v.x, v.y, v.w, v.h].map((n) => Math.round(n)).join(" ");
+    if ($("page-svg").getAttribute("viewBox") !== box) $("page-svg").setAttribute("viewBox", box);
+    $("zoom-out").hidden = !(zoomed && editMode === "text" && !selectedText); // the editor has the same button while it is open
     sweepShown();
     $("page-name").textContent = `PAGE ${String(selected[0] + 1).padStart(2, "0")}`;
     $("layout-source").textContent = layout().source;
@@ -752,7 +781,8 @@
     $("cut-redraw").textContent = pick.on ? `↻ 고른 컷 다시 그리기${pick.cuts.size ? ` (${pick.cuts.size})` : ""}` : chosen?.image ? "↻ 다시 그리기" : "✦ 이 컷 그리기";
     $("cut-redraw").dataset.short = pick.on ? `↻ 다시 그리기${pick.cuts.size ? ` (${pick.cuts.size})` : ""}` : chosen?.image ? "↻ 다시" : "✦ 그리기";
     for (const id of ["cut-fix", "cut-sfx", "cut-pick", "cut-open"]) $(id).hidden = pick.on;
-    for (const id of ["pick-all", "pick-done"]) $(id).hidden = !pick.on;
+    for (const id of ["pick-fix", "pick-all", "pick-done"]) $(id).hidden = !pick.on;
+    $("pick-fix").textContent = `✦ 같이 고치기${pick.cuts.size ? ` (${pick.cuts.size})` : ""}`;
     $("pick-all").textContent = pick.cuts.size === page().length ? "전부 풀기" : "이 페이지 전부";
     renderFixResult();
     $("free-layout").textContent = layout().mode === "free" ? "✓ 자유 배치 사용 중" : "✥ 자유 배치로 전환";
@@ -783,15 +813,22 @@
     return body;
   }
   /* The reference picture for a panel: the sheet of the first character in it who has one, otherwise the
-     project's picture. NovelAI blends several character references into one face, so a panel gets one. */
+     project's picture. NovelAI blends several character references into one face, so a panel gets one.
+     A panel in which nobody has a sheet (props only, or people without one) must not get somebody's face:
+     there a picture is sent for its drawing style alone, so that the panel still looks like the others. */
   function panelReference(p) {
     const r = state.reference;
     if (!r.enabled) return null;
-    for (const a of p?.actors || []) {
-      const c = state.globals.cast.find((m) => m.id === a.id);
-      if (c?.kind === "character" && c.reference?.image) return { image: c.reference.image, type: r.type === "style" ? "character" : r.type, name: c.name };
+    const cast = state.globals.cast,
+      people = (p?.actors || []).map((a) => cast.find((m) => m.id === a.id)).filter((c) => c?.kind === "character");
+    for (const c of people) if (c.reference?.image) return { image: c.reference.image, type: r.type === "style" ? "character" : r.type, name: c.name };
+    const keepStyle = state.settings.styleFromSheet;
+    if (r.image) {
+      if (!p || people.length || r.type === "style") return { image: r.image, type: r.type, name: "" };
+      return keepStyle ? { image: r.image, type: "style", name: "", styleOnly: true } : null;
     }
-    return r.image ? { image: r.image, type: r.type, name: "" } : null;
+    const lender = p && keepStyle ? cast.find((c) => c.kind === "character" && c.reference?.image) : null;
+    return lender ? { image: lender.reference.image, type: "style", name: lender.name, styleOnly: true } : null;
   }
   /* Each picture is resized once per model family and reused for every panel. */
   async function referencePayload(p) {
@@ -1265,11 +1302,35 @@ ${
     }
     return anlas;
   }
+  /* Ready-made colours for a balloon: [key, name, { fill, line, color }]. "" is the project's own look. */
+  const BALLOON_COLORS = [
+    ["", "기본", {}],
+    ["black", "검정", { fill: "#17171d", line: "#17171d" }],
+    ["grey", "회색", { fill: "#d9d9de" }],
+    ["pink", "분홍", { fill: "#ffe1ea", line: "#e0557c" }],
+    ["sky", "하늘", { fill: "#dff1ff", line: "#2f8fdc" }],
+    ["violet", "보라", { fill: "#e6dcff", line: "#7a55c8" }],
+    ["yellow", "노랑", { fill: "#fff3bf", line: "#c98a00" }],
+    ["pop", "파란 선 · 주황 글자", { line: "#2ea7e8", color: "#f08a1c" }],
+  ];
+  /* Which ready-made colours a balloon has: its key, or "own" for colours picked by hand. */
+  function colorSetOf(item) {
+    const mine = ["fill", "line", "color"].map((k) => item[k] || "").join("|");
+    const hit = BALLOON_COLORS.find(([, , c]) => ["fill", "line", "color"].map((k) => c[k] || "").join("|") === mine);
+    return hit ? hit[0] : "own";
+  }
+  let textTab = "write", // which part of the lettering editor is open on a phone
+    ownColors = false; // the three colour pickers were asked for
   /* The editor strip for the selected balloon / sound effect / sticker. */
   function renderTextBar() {
     const found = findText(selectedText),
       item = found?.item;
     if (!item) selectedText = null;
+    if (item && $("text-editor").hidden) {
+      // it may open right under the finger that chose the balloon: deaf until that tap is over
+      $("text-editor").classList.add("arming");
+      setTimeout(() => $("text-editor").classList.remove("arming"), 450);
+    }
     $("text-editor").hidden = !item;
     document.body.classList.toggle("text-editing", !!item && editMode === "text");
     if (!item) return;
@@ -1279,8 +1340,35 @@ ${
       symbol = item.kind === "symbol";
     $("text-content").hidden = symbol;
     if (!symbol && $("text-content").value !== item.text) $("text-content").value = item.text;
-    $("text-kind-wrap").hidden = symbol;
+    $("text-kind-wrap").hidden = $("text-kind-chips").hidden = symbol;
     if (!symbol) $("text-kind").value = item.kind;
+    for (const chip of $("text-kind-chips").children) chip.classList.toggle("current", chip.dataset.textKind === item.kind);
+    // 모양 · 색: a body and colours of the balloon's own
+    const shaped = T.SHAPED.includes(item.kind);
+    $("text-shape-wrap").hidden = !shaped;
+    $("text-colors-wrap").hidden = !balloon;
+    if (shaped) for (const chip of $("text-shapes").children) chip.classList.toggle("current", chip.dataset.textShape === (item.shape || ""));
+    if (balloon) {
+      const set = colorSetOf(item);
+      for (const chip of $("text-colors").children) chip.classList.toggle("current", chip.dataset.textColors === (ownColors && set !== "" ? "own" : set));
+      $("text-own-colors").hidden = !(ownColors || set === "own");
+      const dark = item.kind === "inner";
+      $("balloon-fill").value = item.fill || (dark ? "#17171d" : "#ffffff");
+      $("balloon-line").value = item.line || (dark ? item.fill || "#17171d" : state.settings.balloonInk);
+      $("balloon-color").value = item.color || (dark && !item.fill ? "#ffffff" : T.INK);
+    }
+    // tabs that have nothing for this item are not offered (a sticker has no words, no shape and no tail)
+    const tabs = { write: !symbol, look: !symbol, place: true };
+    if (!tabs[textTab]) textTab = "place";
+    $("text-editor").dataset.tab = textTab;
+    for (const tab of $("text-tabs").children) {
+      tab.hidden = !tabs[tab.dataset.textTab];
+      tab.classList.toggle("active", tab.dataset.textTab === textTab);
+      tab.setAttribute("aria-selected", tab.dataset.textTab === textTab);
+    }
+    $("text-zoom").setAttribute("aria-pressed", zoomed);
+    $("text-zoom").textContent = zoomed ? "🔍 전체 보기" : "🔍 컷 확대";
+    $("text-tail-turn").hidden = !(T.TAILED.includes(item.kind) && item.tail);
     $("text-size").value = item.size;
     $("text-size-value").textContent = Math.round(item.size);
     $("text-rot-wrap").hidden = balloon;
@@ -1951,11 +2039,40 @@ ${
     document.body.append(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    // Kept for a long while: a phone that asks "download?" first reads the file only after the answer,
+    // and an address taken back too early leaves a file that stops in the middle.
+    setTimeout(() => URL.revokeObjectURL(url), 600000);
   }
-  function exportProject() {
-    download(new Blob([JSON.stringify(state)], { type: "application/json" }), "manga-studio-project.json");
-    toast("프롬프트·레이아웃·이미지를 함께 저장했어. API 키는 포함되지 않아.");
+  const fileSize = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(bytes / 1024))}KB`);
+  /* 파일 → 백업: the whole project as one JSON file. iPhone and iPad hand it to the share sheet (파일에 저장,
+     AirDrop, a messenger), which takes the file as it is; elsewhere it is downloaded. */
+  async function exportProject() {
+    const blob = new Blob([JSON.stringify(state)], { type: "application/json" }),
+      size = fileSize(blob.size),
+      said = `백업 파일은 ${size}야. 옮긴 뒤 크기가 이보다 작으면 중간에 잘린 거니까 다시 받아 줘. API 키는 안 들어 있어.`;
+    if (sharesPictures()) {
+      const files = [new File([blob], "manga-studio-project.json", { type: "application/json" })];
+      if (navigator.canShare?.({ files }))
+        try {
+          await navigator.share({ files });
+          return toast(`백업을 넘겼어. ${said}`);
+        } catch (e) {
+          if (e?.name === "AbortError") return toast("백업을 취소했어.");
+          if (e?.name === "NotAllowedError") return offerShare(files, `📦 백업 파일 내보내기 (${size})`, "백업 파일이 준비됐어. 화면 아래 ‘백업 파일 내보내기’를 눌러 줘.");
+        }
+    }
+    download(blob, "manga-studio-project.json");
+    toast(`프롬프트·레이아웃·이미지를 함께 저장했어. ${said}`);
+  }
+  /* A backup that was cut short on the way (a download that was interrupted, a message that clipped it). */
+  function readBackup(text, bytes) {
+    try {
+      return JSON.parse(text);
+    } catch (e) {
+      if (!/[}\]]\s*$/.test(text.slice(-40)))
+        throw Error(`이 백업 파일은 중간에 잘렸어 (${fileSize(bytes)}만 들어 있어). 옮기다가 끊긴 거라 이 파일로는 못 살려. 원래 기기에서 ‘파일 → 백업’으로 다시 받아서 옮겨 줘. 거기 작업은 그대로 있어.`);
+      throw Error(`프로젝트 파일을 읽지 못했어. 이 사이트에서 받은 백업 JSON이 맞는지 봐 줘. (${e.message})`);
+    }
   }
   function bitmap(src) {
     return new Promise((resolve, reject) => {
@@ -2055,10 +2172,10 @@ ${
     }
     return "downloaded";
   }
-  function offerShare(files) {
+  function offerShare(files, label = `📷 사진에 저장 (${files.length}장)`, hint = "그림이 준비됐어. 화면 아래 ‘사진에 저장’을 눌러 줘.") {
     const button = $("share-ready");
     button.hidden = false;
-    button.textContent = `📷 사진에 저장 (${files.length}장)`;
+    button.textContent = label;
     button.onclick = async () => {
       button.hidden = true;
       try {
@@ -2067,7 +2184,7 @@ ${
         if (e?.name !== "AbortError") toast(`공유 창을 열지 못했어: ${e.message}`, true);
       }
     };
-    toast("그림이 준비됐어. 화면 아래 ‘사진에 저장’을 눌러 줘.");
+    toast(hint);
   }
   /* 저장: the page on screen, or every page, as PNG pictures. */
   async function savePages(which) {
@@ -2125,9 +2242,13 @@ ${
      One undo step brings back both the old settings and the old picture. */
   /* What is written in a panel for the reader: balloons and captions (not sound effects or marks). */
   const isTalk = (t) => T.BALLOONS.includes(t.kind) || t.kind === "caption",
-    TALK_TONE = { speech: "speech", shout: "shout", thought: "thought", inner: "thought", narration: "narration", caption: "narration" };
+    TALK_TONE = { speech: "speech", shout: "shout", thought: "thought", inner: "inner", narration: "narration", caption: "narration" },
+    // how a balloon reads to the story AI: a wavy speech balloon is a whisper
+    talkTone = (t) => (t.kind === "speech" && t.shape === "wavy" ? "whisper" : TALK_TONE[t.kind]),
+    // what the planner's lines become in this project
+    letteringKinds = () => ({ thought: state.settings.thoughtKind, narration: state.settings.narrationKind, variety: state.settings.balloonVariety });
   let fixDraft = { uid: "", text: "" }, // what was typed, kept when the request fails
-    lastFix = null; // { uid, at, entry }: the fix whose result is shown above the page
+    lastFix = null; // { fixes: Map(panel uid → time), entry }: the fix whose result is shown above the page
   function neighbour(pi, ci, step) {
     const flat = state.pages.flatMap((panels, a) => panels.map((p, b) => ({ p, a, b }))),
       n = flat[flat.findIndex((v) => v.a === pi && v.b === ci) + step];
@@ -2154,6 +2275,90 @@ ${
     $("fix-status").textContent = "";
     $("fix-dialog").showModal();
   }
+  /* Ask the story AI about one panel. Reads the project, changes nothing. */
+  async function askFix(pi, ci, request, showPicture, ai, room) {
+    const p = state.pages[pi][ci],
+      body = generationBody(pi, ci),
+      earlier = {};
+    // where a cast member who is not in this panel was last seen, in case the AI brings them into the frame
+    for (const c of state.globals.cast) {
+      if (p.actors.some((a) => a.id === c.id)) continue;
+      const seen = previousActor(c.id, pi, ci);
+      if (seen) earlier[c.id] = { states: seen.actor.states, sameScene: seen.scene === p.scene };
+    }
+    return B.fixPanel({
+      body,
+      request,
+      jpeg: showPicture && p.image ? await panelSnapshot(pi, ci, L.geometry(state.layouts[pi], state.settings).boxes[ci]) : null,
+      lines: p.texts.filter(isTalk).map((t) => ({ speaker: t.speaker || 0, text: t.text.replace(/\n/g, " "), tone: talkTone(t) })),
+      before: neighbour(pi, ci, -1),
+      after: neighbour(pi, ci, 1),
+      earlier,
+      room,
+      effort: state.settings.effort,
+      ai: ai.id,
+    });
+  }
+  /* Put the AI's answer into the panel (and panels added beside it). The caller has stored the undo step.
+     → { pictureChanged, extras: [panel], pending: a picture is waiting to be drawn, did: what changed in words } */
+  function applyFixed(pi, p, fixed, request) {
+    // Does the picture have to be drawn again? Not when only the words changed.
+    const pictureChanged = B.FIX_FIELDS.some((k) => (p[k] || "") !== fixed.panel[k]) || JSON.stringify(p.actors) !== JSON.stringify(fixed.panel.actors),
+      kinds = letteringKinds(),
+      changes = [...fixed.changes];
+    for (const k of B.FIX_FIELDS) p[k] = fixed.panel[k];
+    p.actors = fixed.panel.actors;
+    p.summary = fixed.panel.summary ?? p.summary;
+    if (pictureChanged && p.custom) {
+      // the fields were set again: a prompt box rewritten by hand would hide that
+      delete p.custom;
+      changes.push({ label: "직접 고친 프롬프트 칸", before: "고친 글 그대로 보냄", after: "자동으로 되돌림" });
+    }
+    if (fixed.lines) {
+      // A line that stays keeps its balloon as it is (place, body, colours). A line whose words stay but
+      // whose tone changes gets a new balloon in the old one's place. New lines are placed by rule.
+      const old = p.texts.filter(isTalk),
+        fresh = fixed.lines.flatMap((line) => {
+          const made = T.fromPlan([line], [], kinds)[0];
+          if (!made) return [];
+          const i = old.findIndex((o) => (o.speaker || 0) === made.speaker && o.text.replace(/\s+/g, "") === made.text.replace(/\s+/g, ""));
+          if (i < 0) return [made];
+          const [was] = old.splice(i, 1);
+          return [talkTone(was) === line.tone ? was : Object.assign(made, { x: was.x, y: was.y, placed: was.placed, manual: was.manual, tailAngle: was.tailAngle })];
+        });
+      p.texts = [...fresh, ...p.texts.filter((t) => !isTalk(t))].slice(0, 24);
+    }
+    // panels added beside this one
+    const extras = [];
+    let at = state.pages[pi].indexOf(p);
+    for (const extra of fixed.added) {
+      if (state.pages[pi].length >= 8) break;
+      const made = { ...emptyPanel(), ...extra.panel, scene: p.scene, texts: T.fromPlan(extra.lines, [], kinds) },
+        index = extra.where === "before" ? at : at + 1 + extras.filter((x) => x.where === "after").length;
+      state.pages[pi].splice(index, 0, made);
+      if (extra.where === "before") at++;
+      extras.push({ where: extra.where, panel: made });
+      const l = state.layouts[pi];
+      if (!isAutoLayout(l) && l.mode === "free") {
+        L.addFreeRect(l);
+        l.rects.splice(index, 0, l.rects.pop());
+      }
+    }
+    if (extras.length) {
+      const l = state.layouts[pi];
+      if (isAutoLayout(l)) state.layouts[pi] = doujinFor(pi, l.variant || 0);
+      else if (l.mode !== "free") state.layouts[pi] = L.auto(state.pages[pi]);
+    }
+    if (fixed.lines || extras.length) placePending(state);
+    const pending = pictureChanged || extras.length > 0;
+    p.fix = { request, note: fixed.note, advice: fixed.advice, changes, model: fixed.model || "", at: new Date().toISOString(), sawPicture: fixed.sawPicture, drawn: !pending };
+    return {
+      pictureChanged,
+      extras: extras.map((x) => x.panel),
+      pending,
+      did: [pictureChanged ? "설정" : "", fixed.lines ? "글" : "", extras.length ? `컷 ${extras.length}개 추가` : ""].filter(Boolean).join(" · ") || "설정",
+    };
+  }
   async function fixCut() {
     if (busy) return;
     const [pi, ci] = selected,
@@ -2168,87 +2373,23 @@ ${
     state.settings.fixRedraw = redraw;
     fixDraft = { uid: p.uid, text: request };
     $("fix-dialog").close();
-    const entry = historyEntry(),
-      body = generationBody(pi, ci),
-      earlier = {};
-    // where a cast member who is not in this panel was last seen, in case the AI brings them into the frame
-    for (const c of state.globals.cast) {
-      if (p.actors.some((a) => a.id === c.id)) continue;
-      const seen = previousActor(c.id, pi, ci);
-      if (seen) earlier[c.id] = { states: seen.actor.states, sameScene: seen.scene === p.scene };
-    }
+    const entry = historyEntry();
     setBusy(true, `${ai.i} ${cutLabel} 컷을 ${showPicture ? "그림과 같이 " : ""}다시 보는 중…`);
     try {
-      const jpeg = showPicture ? await panelSnapshot(pi, ci, L.geometry(state.layouts[pi], state.settings).boxes[ci]) : null,
-        fixed = await B.fixPanel({
-          body,
-          request,
-          jpeg,
-          lines: p.texts.filter(isTalk).map((t) => ({ speaker: t.speaker || 0, text: t.text.replace(/\n/g, " "), tone: TALK_TONE[t.kind] })),
-          before: neighbour(pi, ci, -1),
-          after: neighbour(pi, ci, 1),
-          earlier,
-          room: 8 - state.pages[pi].length,
-          effort: state.settings.effort,
-          ai: ai.id,
-        });
+      const fixed = await askFix(pi, ci, request, showPicture, ai, 8 - state.pages[pi].length);
       if (!fixed.changes.length) return toast(`${ai.i} ${cutLabel} 컷에서 바꿀 게 없다고 했어. ${fixed.advice || fixed.note || "요청을 더 자세히 적어 줘."}`, true);
       remember(entry);
-      // Does the picture have to be drawn again? Not when only the words changed.
-      const pictureChanged = B.FIX_FIELDS.some((k) => (p[k] || "") !== fixed.panel[k]) || JSON.stringify(p.actors) !== JSON.stringify(fixed.panel.actors),
-        kinds = { thought: state.settings.thoughtKind, narration: state.settings.narrationKind },
-        changes = [...fixed.changes];
-      for (const k of B.FIX_FIELDS) p[k] = fixed.panel[k];
-      p.actors = fixed.panel.actors;
-      p.summary = fixed.panel.summary ?? p.summary;
-      if (pictureChanged && p.custom) {
-        // the fields were set again: a prompt box rewritten by hand would hide that
-        delete p.custom;
-        changes.push({ label: "직접 고친 프롬프트 칸", before: "고친 글 그대로 보냄", after: "자동으로 되돌림" });
-      }
-      if (fixed.lines) {
-        // lines that stay keep their balloon (and its place); new ones are placed by rule
-        const old = p.texts.filter(isTalk),
-          fresh = T.fromPlan(fixed.lines, [], kinds).map((n) => {
-            const i = old.findIndex((o) => o.kind === n.kind && o.speaker === n.speaker && o.text.replace(/\s+/g, "") === n.text.replace(/\s+/g, ""));
-            return i >= 0 ? old.splice(i, 1)[0] : n;
-          });
-        p.texts = [...fresh, ...p.texts.filter((t) => !isTalk(t))].slice(0, 24);
-      }
-      // panels added beside this one
-      const extras = [];
-      let at = ci;
-      for (const extra of fixed.added) {
-        if (state.pages[pi].length >= 8) break;
-        const made = { ...emptyPanel(), ...extra.panel, scene: p.scene, texts: T.fromPlan(extra.lines, [], kinds) },
-          index = extra.where === "before" ? at : at + 1 + extras.filter((x) => x.where === "after").length;
-        state.pages[pi].splice(index, 0, made);
-        if (extra.where === "before") at++;
-        extras.push({ where: extra.where, panel: made });
-        const l = state.layouts[pi];
-        if (!isAutoLayout(l) && l.mode === "free") {
-          L.addFreeRect(l);
-          l.rects.splice(index, 0, l.rects.pop());
-        }
-      }
-      if (extras.length) {
-        const l = state.layouts[pi];
-        if (isAutoLayout(l)) state.layouts[pi] = doujinFor(pi, l.variant || 0);
-        else if (l.mode !== "free") state.layouts[pi] = L.auto(state.pages[pi]);
-        selected = [pi, at];
-      }
-      if (fixed.lines || extras.length) placePending(state);
-      const pending = pictureChanged || extras.length > 0;
-      p.fix = { request, note: fixed.note, advice: fixed.advice, changes, model: fixed.model || "", at: new Date().toISOString(), sawPicture: fixed.sawPicture, drawn: !pending };
+      const done = applyFixed(pi, p, fixed, request);
+      if (done.extras.length) selected = [pi, state.pages[pi].indexOf(p)];
       fixDraft = { uid: "", text: "" };
-      lastFix = { uid: p.uid, at: p.fix.at, entry };
+      lastFix = { fixes: new Map([[p.uid, p.fix.at]]), entry };
       changed();
       renderEditor();
       renderTextBar();
       let drawError = "",
         drew = 0;
-      if (pending && redraw && B.keys.get("novelai")) {
-        const jobs = [...(pictureChanged ? [p] : []), ...extras.map((x) => x.panel)];
+      if (done.pending && redraw && B.keys.get("novelai")) {
+        const jobs = [...(done.pictureChanged ? [p] : []), ...done.extras];
         try {
           for (const [n, target] of jobs.entries()) {
             $("busy-label").textContent = jobs.length > 1 ? `고친 설정으로 그리는 중 ${n + 1}/${jobs.length}` : `${cutLabel} 컷을 고친 설정으로 다시 그리는 중…`;
@@ -2263,9 +2404,9 @@ ${
           drawError = e.message;
         }
       }
-      const did = [pictureChanged ? "설정" : "", fixed.lines ? "글" : "", extras.length ? `컷 ${extras.length}개 추가` : ""].filter(Boolean).join(" · ") || "설정";
+      const did = done.did;
       if (drawError) toast(`${cutLabel} 컷은 고쳤는데 (${did}) 그림은 ${drew ? `${drew}장만 그렸어` : "못 그렸어"}: ${drawError}`, true);
-      else if (!pending) toast(`${cutLabel} 컷의 ${did}을 고쳤어. 그림은 그대로야. 전이 나으면 ↶ 되돌리기를 눌러.`);
+      else if (!done.pending) toast(`${cutLabel} 컷의 ${did}을 고쳤어. 그림은 그대로야. 전이 나으면 ↶ 되돌리기를 눌러.`);
       else toast(p.fix.drawn ? `${cutLabel} 컷을 고치고 (${did}) ${drew > 1 ? `${drew}장을 ` : "다시 "}그렸어. 전이 나으면 ↶ 되돌리기를 눌러.` : `${cutLabel} 컷을 고쳤어 (${did}). 바뀐 걸 보고 ‘다시 그리기’를 눌러 줘.`);
     } catch (e) {
       toast(e.message, true);
@@ -2275,16 +2416,149 @@ ${
       refreshAnlas();
     }
   }
-  /* What the last fix did, above the page, while that panel is selected and the fix is still in place. */
+  /* ---- ✦ 같이 고치기: several panels of one page, each asked about on its own, changed together ----
+     One request for all of them, and a line of its own for any panel that needs one. One undo step. */
+  let manyDraft = { common: "", own: new Map() }; // what was typed, by panel uid, kept while the page is open
+  function openFixMany() {
+    if (busy) return;
+    const ai = B.planner(),
+      pi = selected[0],
+      cuts = [...pick.cuts].sort((a, b) => a - b);
+    if (cuts.length < 1) return toast("고칠 컷을 눌러서 골라 줘. 초록 체크가 붙은 컷만 고쳐.");
+    if (!ai.ready) return openKeys(`컷을 AI로 고치려면 ${ai.name} 키가 필요해.`);
+    const withPicture = cuts.filter((ci) => state.pages[pi][ci].image).length;
+    $("fixmany-title").textContent = `고른 ${cuts.length}컷 같이 고치기`;
+    $("fixmany-intro").textContent = `${ai.name}에게 컷마다 내용, 앞뒤 컷, 지금 프롬프트를 보내고 구도와 프롬프트를 다시 받아. 한 번에 세 컷씩 물어봐.`;
+    $("fixmany-request").value = manyDraft.common;
+    $("fixmany-list").innerHTML = cuts
+      .map((ci) => {
+        const p = state.pages[pi][ci];
+        return `<label class="fixmany-row"><span class="fixmany-name"><b>${pi + 1}-${ci + 1}</b> ${esc((p.summary || "내용 없는 컷").slice(0, 60))}</span><input class="field" type="text" maxlength="400" data-fixmany="${esc(p.uid)}" value="${esc(manyDraft.own.get(p.uid) || "")}" placeholder="이 컷만: 예) 손 클로즈업으로"></label>`;
+      })
+      .join("");
+    $("fixmany-picture").disabled = !withPicture;
+    $("fixmany-picture").checked = !!withPicture && state.settings.fixPicture;
+    $("fixmany-picture-label").textContent = withPicture ? `지금 그림도 보여 주기 (그림 ${withPicture}장이 ${ai.ro} 전송돼)` : "지금 그림도 보여 주기 (그림이 있는 컷이 없어)";
+    $("fixmany-redraw").checked = state.settings.fixRedraw;
+    $("fixmany-redraw-label").textContent = B.keys.get("novelai") ? "고친 뒤 바로 다시 그리기" : "고친 뒤 바로 다시 그리기 (NovelAI 토큰이 없어서 설정만 고쳐)";
+    $("fixmany-go").textContent = `✦ ${cuts.length}컷 같이 고치기`;
+    $("fixmany-status").textContent = "";
+    $("fixmany-dialog").showModal();
+  }
+  async function fixMany() {
+    if (busy) return;
+    const ai = B.planner(),
+      pi = selected[0],
+      common = $("fixmany-request").value.trim(),
+      own = new Map([...$("fixmany-list").querySelectorAll("[data-fixmany]")].map((el) => [el.dataset.fixmany, el.value.trim()])),
+      showPicture = $("fixmany-picture").checked,
+      redraw = $("fixmany-redraw").checked,
+      targets = [...pick.cuts].sort((a, b) => a - b).map((ci) => state.pages[pi][ci]).filter(Boolean),
+      requestOf = (p) => [common, own.get(p.uid) ? `이 컷만: ${own.get(p.uid)}` : ""].filter(Boolean).join("\n"),
+      silent = targets.filter((p) => !requestOf(p) && !(showPicture && p.image));
+    manyDraft = { common, own };
+    if (silent.length)
+      return ($("fixmany-status").textContent = `${silent.map((p) => `${pi + 1}-${state.pages[pi].indexOf(p) + 1}`).join(", ")} 컷은 어떻게 바꿀지 안 적혀 있어. 위 칸에 전부에 할 말을 적거나, 그 컷 칸에 적어 줘.${silent.some((p) => p.image) ? " 그림을 보여 주면 비워 둬도 돼." : ""}`);
+    if (targets.some((p) => p.image)) state.settings.fixPicture = showPicture;
+    state.settings.fixRedraw = redraw;
+    $("fixmany-dialog").close();
+    pick = { on: false, page: pi, cuts: new Set() };
+    const entry = historyEntry(),
+      total = targets.length,
+      answers = new Map(), // panel → the AI's answer, or an Error
+      nameOf = (p) => `${pi + 1}-${state.pages[pi].indexOf(p) + 1}`;
+    batch = { stop: false };
+    setBusy(true, `${ai.i} ${total}컷을 다시 보는 중 0/${total}`);
+    $("stop-batch").hidden = false;
+    renderCanvas();
+    let asked = 0,
+      drew = 0,
+      drawError = "";
+    const fixedPanels = [],
+      jobs = [];
+    try {
+      // 1. ask: three panels at a time, nothing in the project changes yet
+      const queue = [...targets];
+      await Promise.all(
+        Array.from({ length: Math.min(3, queue.length) }, async () => {
+          while (queue.length && !batch.stop) {
+            const p = queue.shift();
+            try {
+              answers.set(p, await askFix(pi, state.pages[pi].indexOf(p), requestOf(p), showPicture, ai, 0));
+            } catch (e) {
+              answers.set(p, e);
+            }
+            $("busy-label").textContent = `${ai.i} ${total}컷을 다시 보는 중 ${++asked}/${total}`;
+          }
+        }),
+      );
+      // 2. change: every panel the AI had something for, as one undo step
+      const fixes = new Map();
+      for (const p of targets) {
+        const fixed = answers.get(p);
+        if (!fixed || fixed instanceof Error || !fixed.changes.length) continue;
+        if (!fixedPanels.length) remember(entry);
+        const done = applyFixed(pi, p, { ...fixed, added: [] }, requestOf(p));
+        fixedPanels.push(p);
+        fixes.set(p.uid, p.fix.at);
+        if (done.pending) jobs.push(p);
+      }
+      if (fixedPanels.length) {
+        manyDraft = { common: "", own: new Map() };
+        lastFix = { fixes, entry };
+        selected = [pi, state.pages[pi].indexOf(fixedPanels[0])];
+        changed();
+        renderEditor();
+        renderTextBar();
+      }
+      // 3. draw the ones whose picture settings changed
+      if (jobs.length && redraw && B.keys.get("novelai") && !batch.stop)
+        try {
+          for (const p of jobs) {
+            if (batch.stop) break;
+            $("busy-label").textContent = `고친 설정으로 그리는 중 ${drew + 1}/${jobs.length} · ${nameOf(p)} 컷`;
+            p.image = await renderPanelImage(pi, state.pages[pi].indexOf(p));
+            p.fix.drawn = true;
+            drew++;
+            changed();
+          }
+        } catch (e) {
+          drawError = e.message;
+        }
+    } finally {
+      const stopped = batch.stop;
+      batch = null;
+      $("stop-batch").hidden = true;
+      setBusy(false);
+      refresh();
+      renderFixResult();
+      refreshAnlas();
+      const failed = targets.filter((p) => answers.get(p) instanceof Error),
+        same = targets.filter((p) => answers.get(p) && !(answers.get(p) instanceof Error) && !answers.get(p).changes.length),
+        waiting = jobs.length - drew,
+        parts = [
+          fixedPanels.length ? `${fixedPanels.length}컷을 고쳤어${drew ? ` (${drew}장 다시 그림)` : ""}.` : "고친 컷이 없어.",
+          waiting > 0 && !drawError ? `${waiting}컷은 아직 다시 안 그렸어. ‘☑ 여러 컷’으로 골라서 다시 그려 줘.` : "",
+          drawError ? `그림은 ${drew}/${jobs.length}장에서 멈췄어: ${drawError}` : "",
+          same.length ? `${same.map(nameOf).join(", ")} 컷은 바꿀 게 없대.` : "",
+          failed.length ? `${failed.map(nameOf).join(", ")} 컷은 실패했어: ${answers.get(failed[0]).message}` : "",
+          stopped ? "중지했어." : "",
+          fixedPanels.length ? "전이 나으면 ↶ 한 번에 전부 돌아와." : "",
+        ].filter(Boolean);
+      toast(parts.join(" "), !fixedPanels.length || !!drawError || failed.length > 0);
+    }
+  }
+  /* What the last fix did, above the page, while a panel it changed is selected and the fix is still in place. */
   function renderFixResult() {
     const p = state.pages[selected[0]]?.[selected[1]],
-      show = !!lastFix && !!p?.fix && p.uid === lastFix.uid && p.fix.at === lastFix.at,
+      show = !!lastFix && !!p?.fix && lastFix.fixes.get(p.uid) === p.fix.at,
       box = $("fix-result");
     box.hidden = !show;
     if (!show) return;
     const f = p.fix,
+      many = lastFix.fixes.size,
       canUndo = undoStack[undoStack.length - 1] === lastFix.entry;
-    box.innerHTML = `<div class="fix-result-head"><strong>✦ ${label()} 컷을 고쳤어${f.drawn ? "" : " · 아직 다시 안 그렸어"}</strong><span class="fix-result-actions">${canUndo ? `<button type="button" class="btn small" data-fix-undo>↶ 되돌리기</button>` : ""}<button type="button" class="icon-btn" data-fix-close aria-label="닫기">×</button></span></div>${
+    box.innerHTML = `<div class="fix-result-head"><strong>✦ ${label()} 컷을 고쳤어${many > 1 ? ` · 같이 고친 ${many}컷 중 하나` : ""}${f.drawn ? "" : " · 아직 다시 안 그렸어"}</strong><span class="fix-result-actions">${canUndo ? `<button type="button" class="btn small" data-fix-undo>↶ ${many > 1 ? `${many}컷 전부 되돌리기` : "되돌리기"}</button>` : ""}<button type="button" class="icon-btn" data-fix-close aria-label="닫기">×</button></span></div>${
       f.note ? `<p class="fix-note">${esc(f.note)}</p>` : ""
     }${f.advice ? `<p class="fix-advice"><b>직접 고칠 것</b> ${esc(f.advice)}</p>` : ""}<details class="compact-detail"><summary>바꾼 것 ${f.changes.length}개</summary>${fixChanges(f.changes)}</details>`;
   }
@@ -3224,7 +3498,8 @@ ${
       $(id).onchange = () => {
         const want = $(id).value,
           old = want === to ? from : to,
-          items = state.pages.flat().flatMap((p) => p.texts.filter((t) => t.kind === old));
+          // "AI가 골라" changes nothing that is already there
+          items = want === from || want === to ? state.pages.flat().flatMap((p) => p.texts.filter((t) => t.kind === old)) : [];
         remember();
         state.settings[key] = want;
         // The choice is for the next time the story is split; lettering that is already there changes only if asked.
@@ -3232,10 +3507,37 @@ ${
           for (const item of items) {
             Object.assign(item, T.normalizeItem({ ...item, kind: want, size: T.DEFAULT_SIZE[want], rot: 0, tail: T.TAILED.includes(want) && !item.link }));
             if (want !== "caption") delete item.color;
+            if (!T.SHAPED.includes(want)) delete item.shape;
+            if (!T.isBalloon({ kind: want })) (delete item.fill, delete item.line);
           }
         changed();
         renderTextBar();
       };
+    // ---- different bodies for different lines ----
+    $("balloon-variety").onchange = () => {
+      state.settings.balloonVariety = $("balloon-variety").checked;
+      persist();
+    };
+    $("vary-now").onclick = () => {
+      if (busy) return;
+      const hits = state.pages.flat().flatMap((p) => p.texts.filter((t) => T.SHAPED.includes(t.kind) && !t.shape).map((t) => [t, T.varietyShape(t.kind, t.text, t.speaker)])).filter(([, shape]) => shape);
+      if (!hits.length) return toast("모양을 바꿀 말풍선이 없어. 이미 모양을 고른 말풍선은 그대로 둬.");
+      remember();
+      for (const [t, shape] of hits) t.shape = shape;
+      changed();
+      renderTextBar();
+      toast(`말풍선 ${hits.length}개의 모양을 바꿨어. 하나씩은 말풍선을 눌러 ‘모양 · 색’에서 고칠 수 있고, ↶로 전부 돌아와.`);
+    };
+    $("vary-reset").onclick = () => {
+      if (busy) return;
+      const hits = state.pages.flat().flatMap((p) => p.texts.filter((t) => t.shape));
+      if (!hits.length) return toast("모양을 따로 고른 말풍선이 없어.");
+      remember();
+      for (const t of hits) delete t.shape;
+      changed();
+      renderTextBar();
+      toast(`말풍선 ${hits.length}개를 기본 모양으로 돌렸어.`);
+    };
     $("smart-auto").onchange = () => {
       state.settings.smartPlace = $("smart-auto").checked;
       persist();
@@ -3325,9 +3627,90 @@ ${
             text: kind === "sfx" ? item.text.replace(/\n/g, "") : item.text,
           }),
         );
-        if (kind !== "caption") delete item.color; // only lettering without a balloon has a colour of its own
+        // a body and colours belong to a balloon; lettering without one keeps only its own colour
+        delete item.shape; // another kind starts from its own usual body
+        if (!T.isBalloon({ kind })) (delete item.fill, delete item.line);
+        if (kind !== "caption" && (!T.isBalloon({ kind }) || !wasBalloon)) delete item.color;
       }, true);
     };
+    // The same choice as big buttons (what a phone shows instead of the list).
+    $("text-kind-chips").onclick = (e) => {
+      const kind = e.target.closest("[data-text-kind]")?.dataset.textKind;
+      if (!kind || kind === $("text-kind").value) return;
+      $("text-kind").value = kind;
+      $("text-kind").onchange();
+    };
+    // ---- 모양 · 색 ----
+    const shapeIcon = (shape) => {
+      const g = T.layout(T.normalizeItem({ id: `icon-${shape}`, kind: "speech", text: " ", size: 20, x: 0, y: 0, tail: false, ...(shape ? { shape } : {}) }), { x: 0, y: 0, w: 0, h: 0 }, measure, { style: "manga" }),
+        w = g.hw + (shape === "flash" ? 26 : shape === "angular" || shape === "spiky" ? 14 : 4),
+        h = g.hh + (shape === "flash" ? 26 : shape === "angular" || shape === "spiky" ? 14 : 4);
+      return `<svg viewBox="${-w} ${-h} ${w * 2} ${h * 2}" width="30" height="${Math.round((30 * h) / w)}" aria-hidden="true">${T.svgGroup([g], 0)}</svg>`;
+    };
+    $("text-shapes").innerHTML = [["", "기본"], ...Object.entries(T.SHAPES)].map(([key, name]) => `<button type="button" class="state-chip shape-chip" data-text-shape="${key}">${key ? shapeIcon(key) : ""}<span>${name}</span></button>`).join("");
+    $("text-shapes").onclick = (e) => {
+      const chip = e.target.closest("[data-text-shape]");
+      if (!chip) return;
+      remember();
+      editText((item) => {
+        if (chip.dataset.textShape) item.shape = chip.dataset.textShape;
+        else delete item.shape;
+      }, true);
+    };
+    $("text-colors").innerHTML =
+      BALLOON_COLORS.map(([key, name, c]) => `<button type="button" class="state-chip color-chip" data-text-colors="${key}"><i style="background:${c.fill || "#fff"};border-color:${c.line || "#151518"}"></i><span>${name}</span></button>`).join("") +
+      `<button type="button" class="state-chip color-chip" data-text-colors="own"><i class="own"></i><span>직접</span></button>`;
+    $("text-colors").onclick = (e) => {
+      const key = e.target.closest("[data-text-colors]")?.dataset.textColors;
+      if (key == null) return;
+      ownColors = key === "own";
+      if (ownColors) return renderTextBar();
+      remember();
+      editText((item) => {
+        for (const k of ["fill", "line", "color"]) delete item[k];
+        Object.assign(item, BALLOON_COLORS.find(([k]) => k === key)[2]);
+      }, true);
+    };
+    for (const [id, key] of [["balloon-fill", "fill"], ["balloon-line", "line"], ["balloon-color", "color"]])
+      $(id).oninput = () => editText((item) => (item[key] = $(id).value), false, true);
+    // ---- 위치 · 꼬리: small steps for a finger ----
+    $("text-tabs").onclick = (e) => {
+      const tab = e.target.closest("[data-text-tab]")?.dataset.textTab;
+      if (!tab) return;
+      textTab = tab;
+      renderTextBar();
+      revealSelectedText();
+    };
+    document.querySelectorAll("[data-nudge]").forEach(
+      (b) =>
+        (b.onclick = () =>
+          editText((item, found) => {
+            const box = L.geometry(layout(), state.settings).boxes[found.ci],
+              step = zoomed ? 4 : 8,
+              [dx, dy] = { left: [-step, 0], right: [step, 0], up: [0, -step], down: [0, step] }[b.dataset.nudge];
+            item.x = (L.clamp(box.x + item.x * box.w + dx, 0, L.W) - box.x) / box.w;
+            item.y = (L.clamp(box.y + item.y * box.h + dy, 0, L.H) - box.y) / box.h;
+            item.placed = item.manual = true;
+          }, false, true)),
+    );
+    document.querySelectorAll("[data-tail-turn]").forEach(
+      (b) =>
+        (b.onclick = () =>
+          editText((item) => {
+            const how = b.dataset.tailTurn;
+            if (how === "cw" || how === "ccw") item.tailAngle += how === "cw" ? Math.PI / 12 : -Math.PI / 12;
+            else item.tailLen = L.clamp(item.tailLen + (how === "longer" ? 1 : -1) * item.size * 0.3, item.size * 0.35, 260);
+            item.manual = true;
+          }, false, true)),
+    );
+    const setZoom = (on) => {
+      zoomed = on;
+      renderCanvas();
+      renderTextBar();
+      revealSelectedText();
+    };
+    $("text-zoom").onclick = () => setZoom(!zoomed);
+    $("zoom-out").onclick = () => setZoom(false);
     $("text-tone").onchange = () => (remember(), editText((item) => (item.tone = $("text-tone").value)));
     $("text-color").oninput = () => editText((item) => (item.color = $("text-color").value), false, true);
     $("text-color-reset").onclick = () => (remember(), editText((item) => (item.color = ""), true));
@@ -3770,7 +4153,7 @@ ${
         pi: selected[0],
         startX: e.clientX,
         startY: e.clientY,
-        scale: L.W / rect.width,
+        scale: view().w / rect.width,
         pointerId: e.pointerId,
       };
       $("page-svg").style.touchAction = "none";
@@ -3781,8 +4164,9 @@ ${
         if (!drag || e.pointerId !== drag.pointerId) return;
         e.preventDefault();
         const rect = $("page-svg").getBoundingClientRect(),
-          dx = ((e.clientX - drag.startX) * L.W) / rect.width,
-          dy = ((e.clientY - drag.startY) * L.H) / rect.height;
+          v = view(),
+          dx = ((e.clientX - drag.startX) * v.w) / rect.width,
+          dy = ((e.clientY - drag.startY) * v.h) / rect.height;
         if (Math.abs(dx) + Math.abs(dy) < 1) return;
         if (!drag.remembered) {
           if (drag.type) remember();
@@ -3939,12 +4323,19 @@ ${
       e.preventDefault();
       fixCut();
     };
-    $("fix-chips").onclick = (e) => {
-      const chip = e.target.closest("[data-fix-chip]");
-      if (!chip) return;
-      const box = $("fix-request"),
-        have = box.value.trim();
-      if (!have.includes(chip.dataset.fixChip)) box.value = (have ? `${have}, ` : "") + chip.dataset.fixChip;
+    for (const [chips, field] of [["fix-chips", "fix-request"], ["fixmany-chips", "fixmany-request"]])
+      $(chips).onclick = (e) => {
+        const chip = e.target.closest("[data-fix-chip]");
+        if (!chip) return;
+        const box = $(field),
+          have = box.value.trim();
+        if (!have.includes(chip.dataset.fixChip)) box.value = (have ? `${have}, ` : "") + chip.dataset.fixChip;
+      };
+    $("pick-fix").onclick = openFixMany;
+    $("close-fixmany").onclick = () => $("fixmany-dialog").close();
+    $("fixmany-form").onsubmit = (e) => {
+      e.preventDefault();
+      fixMany();
     };
     $("fix-result").onclick = (e) => {
       if (e.target.closest("[data-fix-undo]")) {
@@ -3952,6 +4343,7 @@ ${
         lastFix = null;
         restoreHistory(undoStack, redoStack);
         toast("고치기 전의 설정과 그림으로 되돌렸어.");
+        renderFixResult();
       } else if (e.target.closest("[data-fix-close]")) {
         lastFix = null;
         renderFixResult();
@@ -4107,7 +4499,7 @@ ${
       setBusy(true, "프로젝트와 이미지를 읽는 중…");
       try {
         if (file.size > 300_000_000) throw Error("프로젝트 파일이 너무 커. 300MB 이하를 사용해 줘.");
-        const obj = JSON.parse(await file.text()),
+        const obj = readBackup(await file.text(), file.size),
           next = placePending(await hydrateImages(normalizeProject(obj)));
         if (!confirmReplace("선택한 프로젝트로 교체할까?")) return;
         remember();
@@ -4342,6 +4734,10 @@ ${
       Object.assign(state.reference, { image: null, width: 0, height: 0 });
       referenceCache.clear();
       renderReference();
+      persist();
+    };
+    $("ref-style-all").onchange = () => {
+      state.settings.styleFromSheet = $("ref-style-all").checked;
       persist();
     };
     $("ref-enabled").onchange = () => {

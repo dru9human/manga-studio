@@ -200,7 +200,7 @@ ok(!T.isBalloon(cap) && !cap.tail && cap.text.includes("\n") && cap.color === "#
 const capGeo = T.layout({ ...cap, placed: true }, box, undefined, { style: "manga" }), capSvg = T.svgGroup([capGeo], 0);
 eq([capGeo.outline.length, capGeo.text.fill, capGeo.text.halo, capGeo.sw], [0, "#c81e1e", T.PAPER, 0], "caption: coloured words with a white edge and no shape");
 ok(capSvg.includes('fill="transparent"') && capSvg.includes(`stroke="${T.PAPER}"`) && capSvg.includes('fill="#c81e1e"'), "caption markup: a hit area, the halo, then the words");
-eq([T.layout({ ...cap, color: "#ffe680", placed: true }, box).text.halo, T.layout(T.normalizeItem({ ...cap, color: "" }), box).text.fill, T.normalizeItem({ ...cap, color: "javascript:1" }).color, "color" in T.normalizeItem({ kind: "speech", color: "#ff0000" })], [T.INK, T.INK, "", false], "light words get a dark edge; no colour means black; bad colours are dropped; balloons have no colour");
+eq([T.layout({ ...cap, color: "#ffe680", placed: true }, box).text.halo, T.layout(T.normalizeItem({ ...cap, color: "" }), box).text.fill, T.normalizeItem({ ...cap, color: "javascript:1" }).color, "color" in T.normalizeItem({ kind: "sfx", color: "#ff0000" }), "color" in T.normalizeItem({ kind: "speech" })], [T.INK, T.INK, "", false, false], "light words get a dark edge; no colour means black; bad colours are dropped; effects have no colour, a balloon only when given one");
 // placement by rule
 const script = [T.newItem("speech", "이거, 받아."), T.newItem("caption", "그날 저녁이었다."), T.newItem("inner", "왜 지금 주는 거지?"), T.newItem("sfx", "쾅")];
 T.autoPlace(script, box, { fonts: { style: "manga" } });
@@ -226,7 +226,7 @@ eq(T.fromPlan([{ speaker: 1, text: "음", tone: "thought" }, { speaker: 0, text:
 const styled = P.normalizeProject({ pages: [[{ summary: "a", lines: [{ speaker: 1, text: "흠", tone: "thought" }, { speaker: 0, text: "그날 밤", tone: "narration" }] }]], settings: { balloonStyle: "pen", balloonInk: "#1A2B6C", thoughtKind: "inner", narrationKind: "caption" } });
 eq([styled.settings.balloonStyle, styled.settings.balloonInk, styled.pages[0][0].texts.map((t) => t.kind)], ["pen", "#1a2b6c", ["inner", "caption"]], "the project keeps its style, colour and kinds, and uses them for a fresh plan");
 const before67 = P.normalizeProject({ pages: [[{ summary: "a", texts: [{ id: "keep1", kind: "speech", text: "그대로", x: 0.31, y: 0.42, size: 26, tailAngle: 2.2, tailLen: 40, manual: true }, { id: "keep2", kind: "sfx", text: "쾅", x: 0.6, y: 0.7, rot: 12 }] }]], settings: { balloonStyle: "bogus", balloonInk: "url(x)" } });
-eq([before67.settings.balloonStyle, before67.settings.balloonInk, before67.settings.thoughtKind, before67.settings.narrationKind], ["manga", T.INK, "thought", "narration"], "projects from before V6.7 open in the new default style with safe values");
+eq([before67.settings.balloonStyle, before67.settings.balloonInk, before67.settings.thoughtKind, before67.settings.narrationKind], ["manga", T.INK, "auto", "narration"], "projects from before V6.7 open in the new default style with safe values");
 eq(before67.pages[0][0].texts.map((t) => [t.id, t.kind, t.text, t.x, t.y, t.size, t.tailAngle, t.tailLen, t.manual, "color" in t]), [["keep1", "speech", "그대로", 0.31, 0.42, 26, 2.2, 40, true, false], ["keep2", "sfx", "쾅", 0.6, 0.7, 36, Math.PI / 2, 36, false, false]], "and their lettering is untouched: same places, sizes and tails");
 const capProject = P.normalizeProject({ pages: [[{ summary: "a", texts: [{ kind: "caption", text: "빨간 글자", color: "#c81e1e", rot: -6 }, { kind: "inner", text: "속마음", tailLen: 30 }] }]] });
 eq(P.normalizeProject(JSON.parse(JSON.stringify(capProject))).pages[0][0].texts, capProject.pages[0][0].texts, "captions and black balloons survive saving and loading");
@@ -250,4 +250,49 @@ eq([T.normalizeItem({ kind: "sfx", text: "쾅", ai: true }).ai, T.normalizeItem(
   [true, true, false, false, "shake"], "only sound effects and marks carry the AI mark, and only when it is true; unknown marks become a shiver");
 const fromPlanner = T.fromPlan([{ speaker: 1, text: "가자", tone: "speech" }], ["쾅"]);
 ok(!("ai" in fromPlanner[0]) && fromPlanner[1].kind === "sfx" && fromPlanner[1].ai === true, "the planner's sound effects are marked as lettered by an AI; its dialogue is not");
+
+// ---- V6.15: bodies and colours of a balloon's own, and what the planner's tones become ----
+{
+  const box15 = { x: 0, y: 0, w: 500, h: 500 };
+  eq(Object.keys(T.SHAPES), ["round", "soft", "tall", "wavy", "cloud", "spiky", "angular", "flash"], "the bodies a balloon can be given");
+  for (const shape of Object.keys(T.SHAPES))
+    for (const kind of T.SHAPED)
+      for (const style of ["manga", "pen", "plain", "classic"]) {
+        const g = T.layout(T.newItem(kind, "안녕하세요 반가워요", { shape, placed: true }), box15, undefined, { style });
+        ok(g.outline.length >= 1 && g.outline.every((d) => /^M[-\d.]/.test(d) && !/NaN|undefined|Infinity/.test(d)) && g.hw > 0 && g.hh > 0, `${shape} ${kind} in ${style}: a drawable body`);
+      }
+  const plain15 = T.newItem("speech", "난 좀 늙은 게 좋은데", { id: "v15", placed: true }),
+    geo = (extra, fonts = { style: "manga" }) => T.layout(T.normalizeItem({ ...plain15, ...extra }), box15, undefined, fonts);
+  ok(!("shape" in plain15) && !("fill" in plain15) && !("line" in plain15) && !("color" in plain15), "a new balloon has no body or colour of its own");
+  eq([T.normalizeItem({ ...plain15, shape: "star" }).shape, T.normalizeItem({ ...plain15, kind: "narration", shape: "soft" }).shape, T.normalizeItem({ ...plain15, kind: "sfx", shape: "soft", fill: "#ff0000" }).fill, T.normalizeItem({ ...plain15, fill: "RED" }).fill, T.normalizeItem({ ...plain15, fill: "#FFE1EA" }).fill], [undefined, undefined, undefined, undefined, "#ffe1ea"], "unknown bodies and bad colours are dropped; a caption box has no body; effects have neither");
+  ok(geo({ shape: "tall" }).hh > geo({}).hh * 1.2 && geo({ shape: "tall" }).hh > geo({ shape: "tall" }).hw * 1.3, "tall: a standing oval");
+  ok(geo({ shape: "flash" }).sw === 0 && geo({ shape: "flash" }).tail === null && geo({ shape: "flash" }).outline[0].split("L").length > 50, "flash: many rays, no line, no tail");
+  ok(geo({ shape: "angular" }).outline[0].split("L").length >= 14 && !geo({ shape: "angular" }).outline[0].includes("Q"), "angular: straight edges");
+  ok(geo({ shape: "wavy" }).outline[0].length > geo({}).outline[0].length * 1.5, "wavy: a finer edge than the plain oval");
+  ok(geo({ shape: "soft" }, { style: "classic" }).sw === T.STYLES.classic.sw && geo({ shape: "soft" }, { style: "classic" }).rimAt, "a chosen body is drawn in the old style too, with its line width");
+  eq(geo({}, { style: "classic" }).outline, T.layout(plain15, box15, undefined, { style: "classic" }).outline, "no body chosen: the old style is drawn as before");
+  // colours
+  const pink = geo({ fill: "#ffe1ea", line: "#e0557c" }), black = geo({ fill: "#17171d", line: "#17171d" }), pop = geo({ line: "#2ea7e8", color: "#f08a1c" });
+  eq([pink.paper, pink.ink, pink.text.fill], ["#ffe1ea", "#e0557c", T.INK], "a light balloon keeps dark words");
+  eq([black.paper, black.text.fill], ["#17171d", T.PAPER], "a dark balloon gets white words");
+  eq([pop.paper, pop.ink, pop.text.fill], [T.PAPER, "#2ea7e8", "#f08a1c"], "line and words can be coloured on a white balloon");
+  ok(geo({ line: "#2ea7e8" }, { style: "plain" }).sw > 0 && geo({}, { style: "plain" }).sw === 0, "a coloured line shows even in the style without lines");
+  const svg15 = T.svgGroup([pink], 0);
+  ok(svg15.includes('stroke="#e0557c"') && svg15.includes('fill="#ffe1ea"'), "the colours reach the markup");
+  const darkCloud = T.layout(T.newItem("inner", "들키면 끝이야", { shape: "cloud", placed: true }), box15, undefined, { style: "manga" }), darkSoft = T.layout(T.newItem("inner", "들키면 끝이야", { shape: "soft", placed: true }), box15, undefined, { style: "manga" });
+  eq([darkCloud.paper, darkCloud.text.fill, darkSoft.paper, darkSoft.text.fill], ["#17171d", T.PAPER, "#17171d", T.PAPER], "a black balloon stays black with any body");
+  ok(darkSoft.outline.length === 3 && T.layout(T.newItem("thought", "흠", { shape: "soft", placed: true }), box15, undefined, { style: "manga" }).outline.length === 3, "thoughts keep their trail of dots with any body");
+  // the planner's tones
+  const said = [{ speaker: 1, text: "뭐라고?!", tone: "shout" }, { speaker: 2, text: "저기...", tone: "whisper" }, { speaker: 1, text: "들키면 끝이야", tone: "inner" }, { speaker: 2, text: "괜찮아 보이는데", tone: "thought" }];
+  const kindsOf = (kinds) => T.fromPlan(said, [], kinds).map((i) => `${i.kind}${i.shape ? ":" + i.shape : ""}`);
+  eq(kindsOf(null), ["shout", "speech", "thought", "thought"], "no choice given: thoughts are clouds, a whisper is speech, bodies as usual");
+  eq(kindsOf({ thought: "auto", variety: true }), ["shout:flash", "speech:wavy", "inner", "thought"], "auto: the heavy thought is black; variety: a surprised shout flashes, a whisper wavers");
+  eq(kindsOf({ thought: "inner" }), ["shout", "speech", "inner", "inner"], "all thoughts black when the project says so");
+  eq(kindsOf({ thought: "thought", variety: false }), ["shout", "speech", "thought", "thought"], "all thoughts clouds when the project says so");
+  eq([T.varietyShape("shout", "안 돼!"), T.varietyShape("speech", "그래", 2), T.varietyShape("speech", "그래", 1), T.varietyShape("speech", "...", 2), T.varietyShape("thought", "흠", 2), T.varietyShape("speech", "그래", 0)], ["angular", "soft", "", "", "", ""], "variety: a short shout is angular, every second speaker gets a rounded box, nothing else changes");
+  // old projects
+  eq([P.normalizeProject({ pages: [[{ summary: "a" }]], settings: { thoughtKind: "thought" } }).settings.thoughtKind, P.normalizeProject({ pages: [[{ summary: "a" }]], settings: { thoughtKind: "thought", letteringV: 2 } }).settings.thoughtKind, P.normalizeProject({ pages: [[{ summary: "a" }]], settings: { thoughtKind: "inner" } }).settings.thoughtKind, P.normalizeProject({ pages: [[{ summary: "a" }]], settings: { balloonVariety: false } }).settings.balloonVariety, P.normalizeProject({ pages: [[{ summary: "a" }]] }).settings.balloonVariety], ["auto", "thought", "inner", false, true], "an older project moves from the untouched cloud to auto once; black and a later choice stay");
+  const kept = P.normalizeProject({ pages: [[{ summary: "a", texts: [{ id: "k1", kind: "speech", text: "안녕", shape: "soft", fill: "#ffe1ea", line: "#e0557c", color: "#112233" }] }]] }).pages[0][0].texts[0];
+  eq([kept.shape, kept.fill, kept.line, kept.color], ["soft", "#ffe1ea", "#e0557c", "#112233"], "a balloon's body and colours are saved with the project");
+}
 console.log(`PASS: ${checks} lettering assertions (wrapping, shapes, placement, drawing, project model, styles, effect marks).`);

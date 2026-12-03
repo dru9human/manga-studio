@@ -54,7 +54,9 @@
     // thoughts and narration become.
     balloonStyle: "manga",
     balloonInk: T.INK,
-    thoughtKind: "thought",
+    thoughtKind: "auto", // "auto": each thought is a cloud or a black balloon as the story AI says; "thought" / "inner": all of them one kind
+    letteringV: 2,
+    balloonVariety: true, // balloons made from a plan get different bodies by rule (bubbles.js varietyShape)
     narrationKind: "narration",
     sfxLang: "mix",
     smartPlace: true,
@@ -74,6 +76,7 @@
     planSplit: "auto",
     // ✦ AI로 고치기: show the story AI the panel's current picture, and draw the panel again right after the fix.
     fixPicture: true,
+    styleFromSheet: true, // a panel in which nobody has a reference sheet still gets one, for its drawing style only
     fixRedraw: true,
     // How much narration and inner thought the planner writes: "less" | "normal" | "more".
     narration: "normal",
@@ -148,6 +151,9 @@
       height: Number(value.height) || 0,
     };
   }
+  /* How thoughts are drawn. Until V6.15 every thought was one kind and "cloud" was what nobody had chosen:
+     a project saved before then moves to "auto" once (the AI picks per line); black stays black. */
+  const thoughtKindOf = (st) => (st?.thoughtKind === "inner" ? "inner" : st?.thoughtKind === "auto" || !(Number(st?.letteringV) >= 2) ? "auto" : "thought");
   function normalizeProject(obj) {
     if (!obj || !Array.isArray(obj.pages) || !obj.pages.length || obj.pages.length > 20)
       throw Error("프로젝트의 페이지 수는 1~20여야 해.");
@@ -165,7 +171,7 @@
         ])
       : B.normalizeCast(obj.globals.cast);
     const scenes = B.normalizeScenes(obj.scenes).map((s) => ({ ...s, seed: s.seed ?? randomSeed() }));
-    const letteringKinds = { thought: obj.settings?.thoughtKind, narration: obj.settings?.narrationKind },
+    const letteringKinds = { thought: thoughtKindOf(obj.settings), narration: obj.settings?.narrationKind, variety: obj.settings?.balloonVariety !== false },
       sfxLater = obj.settings?.sfxAfter !== false,
       words = (list) =>
         (Array.isArray(list) ? list : [])
@@ -265,7 +271,9 @@
     // Projects from before V6.7 have no style: they get the new default look (the old one is "classic").
     settings.balloonStyle = T.STYLES[obj.settings?.balloonStyle] ? obj.settings.balloonStyle : "manga";
     settings.balloonInk = /^#[0-9a-f]{6}$/i.test(obj.settings?.balloonInk) ? obj.settings.balloonInk.toLowerCase() : T.INK;
-    settings.thoughtKind = obj.settings?.thoughtKind === "inner" ? "inner" : "thought";
+    settings.thoughtKind = thoughtKindOf(obj.settings);
+    settings.letteringV = 2;
+    settings.balloonVariety = obj.settings?.balloonVariety !== false;
     settings.narrationKind = obj.settings?.narrationKind === "caption" ? "caption" : "narration";
     settings.sfxLang = ["ko", "ja", "mix"].includes(obj.settings?.sfxLang) ? obj.settings.sfxLang : "mix";
     settings.smartPlace = obj.settings?.smartPlace !== false;
@@ -276,6 +284,7 @@
     settings.fillBlankCast = obj.settings?.fillBlankCast !== false;
     settings.planSplit = obj.settings?.planSplit === "once" ? "once" : "auto";
     settings.fixPicture = obj.settings?.fixPicture !== false;
+    settings.styleFromSheet = obj.settings?.styleFromSheet !== false;
     settings.fixRedraw = obj.settings?.fixRedraw !== false;
     settings.narration = ["less", "normal", "more"].includes(obj.settings?.narration) ? obj.settings.narration : "normal";
     settings.effort = ["low", "medium", "high"].includes(obj.settings?.effort) ? obj.settings.effort : "low";

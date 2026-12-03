@@ -437,7 +437,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   ok(JSON.parse(calls[0].options.body).contents[0].parts.length === 1 && JSON.parse(calls[0].options.body).contents[0].parts[0].text.includes("No picture is attached"), "without a picture only the text goes out");
   // ---- V6.14: the fix also rewrites what is written, what happens, and adds panels beside the panel
   const linesNow = [{ speaker: 2, text: "쉬이…", tone: "speech" }, { speaker: 1, text: "조용히 하란 거야?", tone: "thought" }];
-  const wordy = B.applyFix(fixPanelNow, { ...fixedAnswer, summary: "세라가 조용히 하라고 손짓한다.", lines: [{ speaker: 0, text: "그날 밤, 도서관", tone: "narration" }, { speaker: 2, text: "쉿.", tone: "speech" }, { speaker: 77, text: "누구지?", tone: "whisper" }, { speaker: 1, text: " ", tone: "speech" }, "한 줄", { speaker: 1, text: "넷", tone: "shout" }, { speaker: 1, text: "다섯", tone: "speech" }] },
+  const wordy = B.applyFix(fixPanelNow, { ...fixedAnswer, summary: "세라가 조용히 하라고 손짓한다.", lines: [{ speaker: 0, text: "그날 밤, 도서관", tone: "narration" }, { speaker: 2, text: "쉿.", tone: "speech" }, { speaker: 77, text: "누구지?", tone: "sing" }, { speaker: 1, text: " ", tone: "speech" }, "한 줄", { speaker: 1, text: "넷", tone: "shout" }, { speaker: 1, text: "다섯", tone: "speech" }] },
     { cast: fixCast, lines: linesNow });
   eq(wordy.lines, [{ speaker: 0, text: "그날 밤, 도서관", tone: "narration" }, { speaker: 2, text: "쉿.", tone: "speech" }, { speaker: 0, text: "누구지?", tone: "narration" }, { speaker: 0, text: "한 줄", tone: "speech" }],
     "new lines: at most four, empty ones dropped, an unknown speaker is nobody, an unknown tone is speech for a speaker and narration for nobody");
@@ -880,5 +880,28 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   ok(/생각하는 데 한 번에 쓸 수 있는 길이를 다 써서/.test(e.message) && e.message.includes("토큰 15개") && e.message.includes("생각 14자"), `thinking in token numbers that used up the length is explained: ${e.message}`);
   script = [chat("<think>…</think>   ")];
   ok(/빈 글/.test((await B.writePlot({ idea: "x" }).catch((x) => x)).message), "an empty answer is explained");
+  // ---- V6.15: a panel with nobody in it (props, scenery) must not get a person; the planner's new tones ----
+  {
+    const cast15 = [{ id: 1, name: "하람", kind: "character", look: "fox ears, orange fur" }, { id: 2, name: "편지", kind: "prop", look: "sealed envelope, red wax seal" }],
+      g15 = { base: "kemono, soft shading", cast: cast15, furry: true, quality: false, ucPreset: "none", negative: "bad hands", width: 832, height: 1216, seed: 5 },
+      empty = { summary: "책상 위의 편지", setting: "wooden desk, window light", camera: "close-up", actors: [{ id: 2, tags: "lying on desk" }] },
+      composed = B.composePrompt({ globals: g15, panel: empty }),
+      sent = B.buildNovelAIPayload({ globals: g15, panel: empty });
+    ok(composed.nobody && composed.sceneParts.some((t) => t.tag === "no humans" && t.source.includes("인물 없는 컷")) && composed.scene.endsWith("no humans"), "props only: the scene says nobody is there (a style word in the base tags does not count as somebody)");
+    ok(!sent.input.startsWith("fur dataset") && sent.input.includes("sealed envelope") && /1girl, 1boy, solo, person, people, character, anthro, furry$/.test(sent.parameters.negative_prompt) && sent.parameters.negative_prompt.startsWith("bad hands"), "…furry mode does not ask for a furry character there, and people go into the negative prompt after the user's own");
+    const withHand = B.composePrompt({ globals: g15, panel: { ...empty, setting: "wooden desk, a hand reaching in" } }), crowd = B.composePrompt({ globals: g15, panel: { ...empty, common: "crowd in the distance" } }), told = B.composePrompt({ globals: g15, panel: { ...empty, common: "no humans, still life" } });
+    ok(!withHand.nobody && !crowd.nobody && !withHand.scene.includes("no humans") && B.buildNovelAIPayload({ globals: g15, panel: { ...empty, setting: "a hand reaching in" } }).input.startsWith("fur dataset"), "a hand or a crowd in the tags: somebody is there after all, nothing is added");
+    ok(told.nobody && told.scene.split("no humans").length === 2, "‘no humans’ written by hand is not doubled and does not count as somebody");
+    const peopled = B.composePrompt({ globals: g15, panel: { ...empty, actors: [{ id: 1, tags: "reading" }, { id: 2, tags: "held in hand" }] } });
+    ok(!peopled.nobody && !peopled.scene.includes("no humans") && !/1girl/.test(B.buildNovelAIPayload({ globals: g15, panel: { ...empty, actors: [{ id: 1, tags: "reading" }] } }).parameters.negative_prompt), "a panel with a character is left alone");
+    ok(B.composePrompt({ globals: g15, panel: { ...empty, custom: { scene: "desk, letter, 1girl in doorway" } } }).nobody === false && B.composePrompt({ globals: g15, panel: { ...empty, custom: { scene: "desk, letter" } } }).nobody === true, "a scene box rewritten by hand is read for people too");
+    ok(B.inspectPrompt({ globals: g15, panel: empty }).extras.every((x) => x.tag !== "fur dataset") && B.inspectPrompt({ globals: g15, panel: { ...empty, actors: [{ id: 1, tags: "reading" }] } }).extras.some((x) => x.tag === "fur dataset"), "the prompt inspector shows the same");
+    const styleOnly = B.buildNovelAIPayload({ globals: g15, panel: empty, reference: { base64: "QUJD", type: "style", strength: 0.6 } }).parameters;
+    eq([styleOnly.director_reference_descriptions[0].caption.base_caption, styleOnly.director_reference_images.length], ["style", 1], "a sheet lent to a panel with nobody in it goes out as a style reference");
+    // tones
+    ok(["whisper", "inner"].every((t) => B.FIX_SCHEMA.properties.lines.items.properties.tone.enum.includes(t)) && B.storyboardPrompt("이야기", 1, 2, 3, "rtl", { cast: cast15 }).includes("tone: speech | shout | whisper | thought | inner | narration") && B.chatPlanPrompt("s", 1, 2, 3).includes("drawn as a black balloon") && B.fixPrompt({ globals: g15, panel: empty, request: "x" }).includes("inner (unspoken, heavy or hidden: a black balloon)"), "the planner and the fix are told about whisper and inner");
+    const toned = B.applyFix(fixPanelNow, { ...fixedAnswer, lines: [{ speaker: 1, text: "들키면 끝이야", tone: "inner" }, { speaker: 2, text: "저기…", tone: "whisper" }] }, { cast: fixCast, lines: [] });
+    eq(toned.lines.map((l) => l.tone), ["inner", "whisper"], "inner and whisper lines are kept as they are");
+  }
   console.log(`PASS: ${checks} backend assertions (prompts, parsing, NovelAI request, ZIP, keys, errors, Grok, story writer).`);
 })().catch((e) => { console.error(e); process.exit(1); });

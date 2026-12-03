@@ -292,7 +292,9 @@
 
   /* ---------------- story → panels ---------------- */
   const PANEL_TEXT = ["summary", "common", "interaction", "camera", "composition", "mood", "setting", "reason", "blocking"];
-  const LINE_TONES = ["speech", "shout", "thought", "narration"];
+  /* whisper: said aloud but small or shaky (drawn with a wavy balloon). inner: a heavy or hidden thought
+     (a black balloon), next to the lighter "thought" (a cloud). */
+  const LINE_TONES = ["speech", "shout", "whisper", "thought", "inner", "narration"];
   const BEATS = ["establish", "dialogue", "reaction", "action", "pause", "reveal"];
   const ASPECTS = ["wide", "square", "tall"];
   const CAST_KINDS = ["character", "prop"];
@@ -489,9 +491,10 @@ ${CAST_RULES}`;
   };
   const linesRule = (options = {}) => {
     const n = NARRATION[options.narration] || NARRATION.normal;
-    return `- lines: what is written in this panel, in reading order, at most ${n.max}. Each is {speaker, text, tone}. speaker: the cast id of who speaks or thinks, 0 for a caption with no speaker. text: natural Korean, at most about 20 characters; split a longer one into two lines with the same speaker. tone: speech | shout | thought | narration.
+    return `- lines: what is written in this panel, in reading order, at most ${n.max}. Each is {speaker, text, tone}. speaker: the cast id of who speaks or thinks, 0 for a caption with no speaker. text: natural Korean, at most about 20 characters; split a longer one into two lines with the same speaker. tone: speech | shout | whisper | thought | inner | narration.
   The reader sees only the pictures and these lines, so the lines have to carry the story:
-  - speech, shout: what is said aloud.
+  - speech, shout: what is said aloud. whisper: said aloud, but small: a mutter, a weak, shaky, shy or secret voice.
+  - thought or inner (speaker = who thinks; never said aloud): thought is a light passing thought or a quip to oneself, drawn as a cloud. inner is what weighs on someone: fear, guilt, a secret, a dark or shaken feeling, drawn as a black balloon. Pick per line; a story usually has both.
 ${n.rule}
   Use [] when nothing is said and nothing needs telling. Lines become speech balloons and caption boxes added by the editor; they are NOT drawn by the image model.`;
   };
@@ -1897,7 +1900,7 @@ ${panels
         return { speaker, text: cleanText(l.text, 120), tone: LINE_TONES.includes(l.tone) ? l.tone : speaker ? "speech" : "narration" };
       });
   }
-  const TONE_NAMES = { speech: "", shout: "(외침) ", thought: "(속마음) ", narration: "[나레이션] " };
+  const TONE_NAMES = { speech: "", shout: "(외침) ", whisper: "(작게) ", thought: "(속마음) ", inner: "(무거운 속마음) ", narration: "[나레이션] " };
   const linesText = (lines, nameOf) => lines.map((l) => `${TONE_NAMES[l.tone]}${l.speaker ? `${nameOf(l.speaker)}: ` : ""}${l.text}`).join(" / ");
   const frameShape = (w, h) => (w > h * 1.15 ? "wide" : h > w * 1.15 ? "tall" : "square");
   /* context = { globals, panel, scene, width, height, request, before, after, composed, picture }
@@ -1965,7 +1968,7 @@ WHAT YOU RETURN
   - expression: the face, 1 or 2 tags. action: what the body does, 1 or 2 tags. tags: gaze, hands, small details of the pose for this panel only.
   - states: this actor's states of the moment in THIS panel, each {slot, tags} with slot held | face | posture. Return the rows as they should be now: copy a row to keep it, rewrite it as proper tags, change it to fit the picture you are directing (a posture that fights the action, a thing no longer held), or leave it out to drop it. [] when there is none. The fixed_states stay whatever you write.
   - side: left | center | right | auto. Two or more characters in the frame get different sides that match where the story puts them; auto for one alone.
-- lines: what is written in this panel as it should read now, in reading order, at most 4, each {speaker, text, tone}. speaker: the cast id of who speaks or thinks, 0 for narration. text: natural Korean, about 20 characters at most. tone: speech | shout | thought (unspoken) | narration (a caption box). COPY the lines now exactly, unless the user asks to change what is said, or asks for narration or a thought.
+- lines: what is written in this panel as it should read now, in reading order, at most 4, each {speaker, text, tone}. speaker: the cast id of who speaks or thinks, 0 for narration. text: natural Korean, about 20 characters at most. tone: speech | shout | whisper (said small or shaky) | thought (unspoken, light: a cloud) | inner (unspoken, heavy or hidden: a black balloon) | narration (a caption box). COPY the lines now exactly, unless the user asks to change what is said, or asks for narration or a thought.
 - add: [] unless the user asks for another panel ("컷 추가해서 클로즈업", "리액션 컷 하나 더"). Then at most ${FIX_ADD_MAX} new panels, each {where, summary, camera, composition, interaction, mood, setting, common, actors, lines}. where: before | after this panel in reading order. summary: Korean, one sentence. Everything else by the same rules as for this panel. A new panel is a moment of its own beside this one (a close-up of a face or a hand, a reaction, the beat just before or after), not this panel again. A line goes into a new panel only when it belongs to that moment; then leave it out of this panel's lines.
 - advice: Korean, casual speech. Only when the cause is something you may not change (see rule 9): say exactly what the user should change by hand. Otherwise "".
 
@@ -2340,6 +2343,11 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
         });
       }
     }
+    // Nobody is in this panel (props or scenery only): say so, or the image model puts a person in anyway.
+    // Not when the tags themselves ask for a hand, a crowd, an animal and so on.
+    const alive = (text) => BEING_WORDS.test(text.toLowerCase().replace(/\b(no|without) (humans?|people|person|characters?)\b/g, "")),
+      nobody = !legacy && !characters.length && !alive(sceneParts.filter((t) => t.source !== "기본 그림체").map((t) => t.key).join(", "));
+    if (nobody && sceneParts.length) put(sceneParts, "no humans", "인물 없는 컷 (자동)", "장면");
     // Tags that contradict each other inside one prompt.
     const check = (owner, parts) => {
       for (const [label, alternatives] of CONFLICT_GROUPS) {
@@ -2376,8 +2384,12 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
       const own = custom?.characters?.[c.id];
       if (own) ((c.caption = own), (c.custom = true));
     }
-    return { scene: custom?.scene || autoScene, autoScene, customScene: !!custom?.scene, sceneParts, characters, dropped, warnings, framing, useCoords, negative: cleanText(g.negative, 20000) };
+    return { scene: custom?.scene || autoScene, autoScene, customScene: !!custom?.scene, sceneParts, characters, dropped, warnings, framing, useCoords, nobody: custom?.scene ? !characters.length && !legacy && !alive(custom.scene) : nobody, negative: cleanText(g.negative, 20000) };
   }
+  /* Words that mean someone or something alive is in the picture after all. */
+  const BEING_WORDS =
+    /\b(\d?(girl|boy|other)s?|people|person|crowd(ed|s)?|audience|passersby|pedestrians?|(wo)?m[ae]n|child(ren)?|kids?|baby|someone|figures?|silhouettes?|humans?|solo|duo|pov|hands?|fingers?|arms?|legs?|feet|foot|eyes?|face|mouth|lips|anthro|furry|kemono|animals?|creatures?|beasts?|monsters?|pets?|cats?|dogs?|birds?|fish|fox(es)?|wol(f|ves)|rabbits?|bunny|horses?|dragons?|pokemon|robots?|ghosts?|paws?|tails?)\b/,
+    NOBODY_NEGATIVE = "1girl, 1boy, solo, person, people, character";
   /* panel.custom = { scene?: text, characters?: { [cast id]: text } }: only the boxes that were rewritten. */
   function normalizeCustom(raw) {
     if (!isObject(raw)) return null;
@@ -2398,7 +2410,8 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
     let scene = composed.scene;
     if (!scene && !characters.length) throw Error("프롬프트가 비어 있어. 그림체나 컷 태그를 먼저 적어 줘.");
     // Same rule as NovelAI's Furry mode switch.
-    if (g.furry && !/^(fur|background) dataset/.test(scene)) scene = "fur dataset, " + scene;
+    // (not for a panel with nobody in it: "fur dataset" asks for a furry character)
+    if (g.furry && !composed.nobody && !/^(fur|background) dataset/.test(scene)) scene = "fur dataset, " + scene;
     if (g.mono) scene = join(scene, MONO_TAGS);
     if (g.quality !== false) scene = join(scene, info.quality);
     const preset = UC_PRESETS[g.ucPreset] || UC_PRESETS.heavy,
@@ -2409,7 +2422,7 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
             .filter((tag) => !/^(dithering|halftone|screentone)$/.test(tag))
             .join(", ")
         : preset.text,
-      negative = join(presetText, g.negative);
+      negative = join(presetText, g.negative, composed.nobody ? join(NOBODY_NEGATIVE, g.furry ? "anthro, furry" : "") : "");
     const width = integer(g.width ?? 832, 512, 1536, "너비"),
       height = integer(g.height ?? 1216, 512, 1536, "높이");
     if (width % 64 || height % 64) throw Error("이미지 너비와 높이는 64의 배수여야 해.");
@@ -2483,7 +2496,7 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
       info = MODELS[MODELS[g.model] ? g.model : DEFAULT_MODEL],
       composed = composePrompt(input),
       extras = [];
-    if (g.furry && !/^(fur|background) dataset/.test(composed.scene)) extras.push({ tag: "fur dataset", source: "퍼리 모드 (맨 앞에 붙어)" });
+    if (g.furry && !composed.nobody && !/^(fur|background) dataset/.test(composed.scene)) extras.push({ tag: "fur dataset", source: "퍼리 모드 (맨 앞에 붙어)" });
     if (g.mono) for (const tag of splitTags(MONO_TAGS)) extras.push({ tag, source: "흑백 스크린톤 그림체" });
     if (g.quality !== false) for (const tag of splitTags(info.quality)) extras.push({ tag, source: "품질 태그 자동 추가" });
     let input0 = "",

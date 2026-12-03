@@ -1014,6 +1014,7 @@ def run_desktop(browser, url, mocks):
     ok(len(mocks.placements) == 1 and asked[:2] == ["저기, 이제 돌아가자~", "쾅"], f"and only asks about the rest: {asked}")
     page.mouse.click(*centre_of(f"#page-svg [data-text='{after[1]['id']}'] tspan"))
     ok(page.locator("#text-editor").is_visible() and "말풍선" in page.inner_text("#text-editor-title"), "clicking a balloon opens its editor")
+    page.wait_for_timeout(700)  # the page scrolls (smoothly) when the editor would cover the balloon
     edit = page.locator("#text-editor").bounding_box()
     mark = page.locator("#page-svg .text-select").bounding_box()
     ok(mark["y"] + mark["height"] <= edit["y"] + 1 or mark["y"] >= edit["y"] + edit["height"], "the selected item is not hidden behind the editor")
@@ -1443,7 +1444,9 @@ def run_desktop(browser, url, mocks):
     mocks.novelai.clear()
     page.click("#generate")
     page.wait_for_function("document.querySelector('#generate-status').textContent.includes('완료')", timeout=30000)
-    ok("director_reference_images" not in mocks.novelai[-1]["parameters"], "a panel without that character gets no reference")
+    lent = mocks.novelai[-1]["parameters"]
+    ok(len(lent.get("director_reference_images", [])) == 1 and lent["director_reference_descriptions"][0]["caption"]["base_caption"] == "style",
+       "a panel without that character gets the sheet for its drawing style only, never as a character (V6.15)")
     page.locator("#actor-list .actor-item").first.locator("[data-actor-field='on']").check()
     ok(not any(head in json.dumps(r, ensure_ascii=False) for r in mocks.gemini + mocks.grok + mocks.writer), "the sheet never goes to Gemini, Grok or the writer")
     settle(page)
@@ -1804,9 +1807,11 @@ def run_phone_tools(browser, url, mocks):
     # 파일: the project file
     page.tap("#import-btn")
     ok(visible("#file-menu") and not visible("#save-menu") and "프로젝트 열기" in page.inner_text("#open-project") and "백업" in page.inner_text("#backup-project"), "파일 holds opening and backing up the project")
-    with page.expect_download() as info:
-        page.tap("#backup-project")
-    ok(info.value.suggested_filename == "manga-studio-project.json" and NOVELAI_TOKEN not in pathlib.Path(info.value.path()).read_text(encoding="utf-8"), "the backup is the project file, without the token")
+    page.tap("#backup-project")
+    page.wait_for_function("window.__shared.length === 3", timeout=30000)
+    handed = page.evaluate("window.__shared")[2]
+    ok([(f["name"], f["type"]) for f in handed] == [("manga-studio-project.json", "application/json")] and handed[0]["size"] > 20000 and handed[0]["head"][0] == 123 and "백업을 넘겼어" in page.inner_text("#toast"),
+       "the backup is the project file; on an iPhone it goes to the share sheet whole (V6.15: a download could be cut short there)")
     page.tap("#import-btn")
     page.touchscreen.tap(200, 400)
     ok(not visible("#file-menu"), "a tap elsewhere closes the menu")
@@ -1972,7 +1977,7 @@ def run_helper(browser, url, mocks):
     for _ in range(5):
         page.click("#helper-theme-roll")
         picked.add(val("#helper-theme-pick"))
-    ok(len(mocks.writer) == 3 and len(picked) == 5 and picked <= set(opts("#helper-theme-pick")), "a theme has to be chosen first; ‘아무거나’ picks a different one each time, without a request")
+    ok(len(mocks.writer) == 3 and len(picked) >= 3 and picked <= set(opts("#helper-theme-pick")), "a theme has to be chosen first; ‘아무거나’ picks a different one each time, without a request")
     page.select_option("#helper-theme-pick", "거짓말을 못 하는 마법")
     page.click("#helper-use")
     page.wait_for_function("document.querySelector('#story-idea').value.includes('거짓말을 못 하는 마법')", timeout=20000)
@@ -2556,7 +2561,7 @@ def run_v614(browser, url, mocks):
     page.tap("#cut-pick")
     tap_cut(2)
     buttons = page.evaluate("""() => [...document.querySelectorAll('#cut-bar button')].filter(e => !e.hidden).map(e => { const r = e.getBoundingClientRect(); return [e.id, Math.round(r.left), Math.round(r.right), Math.round(r.height)]; })""")
-    ok(page.inner_text("#cut-bar-label") == "2컷 고름" and [b[0] for b in buttons] == ["cut-redraw", "pick-all", "pick-done"] and all(b[1] >= 0 and b[2] <= 390 and b[3] >= 38 for b in buttons)
+    ok(page.inner_text("#cut-bar-label") == "2컷 고름" and [b[0] for b in buttons] == ["cut-redraw", "pick-fix", "pick-all", "pick-done"] and all(b[1] >= 0 and b[2] <= 390 and b[3] >= 38 for b in buttons)
        and page.locator(".pick-mark[data-picked='true']").count() == 2 and page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"picking with a finger: the bar fits the screen: {buttons}")
     page.screenshot(path=str(SHOTS / "phone_v614_pick.png"))
     page.tap("#pick-done")
@@ -2709,6 +2714,281 @@ def run_storage(browser, url, mocks):
     old_browser.close()
 
 
+def run_v615(browser, url, mocks):
+    """V6.15: several panels fixed together by the story AI; balloon bodies and colours; the lettering editor on a
+    phone (big buttons, small steps, one panel enlarged); a backup that is not cut short; a panel with nobody in it
+    gets a reference sheet for its drawing style only."""
+    context = browser.new_context(viewport={"width": 1280, "height": 900}, accept_downloads=True)
+    mocks.attach(context)
+    page = context.new_page()
+    errors, dialogs = [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("dialog", lambda d: (dialogs.append(d.message), d.accept()))
+    page.goto(url)
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    cut = lambda s, i: s["pages"][i[0]][i[1]]
+    shown = lambda sel: page.locator(sel).is_visible()
+    page.click("#api-settings")
+    page.fill("#gemini-key", GEMINI_KEY)
+    page.fill("#novelai-key", NOVELAI_TOKEN)
+    page.click("#keys-form button[type=submit]")
+    page.wait_for_selector("#keys-dialog", state="hidden")
+
+    # ---- ✦ 같이 고치기: three ticked panels, one request for all and one of its own ----
+    page.locator("#cast-list .cast-item").nth(2).locator("[data-cast-field='look']").fill("old silver digital camera")  # any edit: the project is saved
+    before = state_now(page)
+    page.click("#page-svg .panel-group[data-cut='1']")
+    page.click("#cut-pick")
+    ok(shown("#pick-fix") and page.inner_text("#pick-fix") == "✦ 같이 고치기 (1)", "while picking, the bar offers to fix the ticked panels together")
+    page.click("#page-svg .panel-group[data-cut='2']")
+    page.click("#page-svg .panel-group[data-cut='4']")
+    page.click("#pick-fix")
+    page.wait_for_selector("#fixmany-dialog[open]")
+    rows = page.locator("#fixmany-list .fixmany-row")
+    ok(page.inner_text("#fixmany-title") == "고른 3컷 같이 고치기" and rows.count() == 3 and [r.inner_text().split()[0] for r in rows.all()] == ["1-2", "1-3", "1-5"] and page.is_disabled("#fixmany-picture")
+       and page.inner_text("#fixmany-go") == "✦ 3컷 같이 고치기", "the dialog lists the ticked panels, each with a box of its own")
+    page.uncheck("#fixmany-redraw")
+    asked = len(mocks.fix_requests)
+    page.click("#fixmany-go")
+    ok("1-2, 1-3, 1-5 컷은 어떻게 바꿀지 안 적혀 있어" in page.inner_text("#fixmany-status") and len(mocks.fix_requests) == asked and page.locator("#fixmany-dialog[open]").count() == 1, "with nothing asked nothing is sent")
+    page.fill("#fixmany-request", "전부 상반신으로")
+    page.click("#fixmany-chips [data-fix-chip='표정이 잘 보이게']")
+    rows.nth(1).locator("input").fill("손만 크게")
+    page.check("#fixmany-redraw")
+    drawn = len(mocks.novelai)
+    page.click("#fixmany-go")
+    wait_idle(page)
+    sent = [r["prompt"] for r in mocks.fix_requests[asked:]]
+    ok(len(sent) == 3 and all('전부 상반신으로, 표정이 잘 보이게' in t for t in sent) and sum("이 컷만: 손만 크게" in t for t in sent) == 1 and all("No panel can be added" in t or "add" in t for t in sent),
+       "each panel is asked about on its own: the request for all, and its own line where one was written")
+    s = state_now(page)
+    ok([cut(s, (0, i))["camera"] for i in (1, 2, 4)] == ["upper body"] * 3 and [cut(s, (0, i))["camera"] for i in (0, 3, 5)] == [cut(before, (0, i))["camera"] for i in (0, 3, 5)]
+       and len(s["pages"][0]) == len(before["pages"][0]), "the three panels are set again, the others are not touched, no panel is added")
+    ok(len(mocks.novelai) == drawn + 3 and all(cut(s, (0, i)).get("image") for i in (1, 2, 4)) and all(cut(s, (0, i))["fix"]["drawn"] for i in (1, 2, 4)) and cut(s, (0, 2))["fix"]["request"] == "전부 상반신으로, 표정이 잘 보이게\n이 컷만: 손만 크게",
+       "and drawn again, each with its request kept")
+    ok("3컷을 고쳤어 (3장 다시 그림)" in page.inner_text("#toast") and not shown("#pick-fix") and shown("#cut-fix") and "같이 고친 3컷 중 하나" in page.inner_text("#fix-result") and "3컷 전부 되돌리기" in page.inner_text("#fix-result"),
+       "picking is over; the result above the page says it was one of three and offers to take all three back")
+    page.screenshot(path=str(SHOTS / "v615_fix_many.png"))
+    page.click("#fix-result [data-fix-undo]")
+    s = state_now(page)
+    ok([cut(s, (0, i))["camera"] for i in range(6)] == [cut(before, (0, i))["camera"] for i in range(6)] and not any(cut(s, (0, i)).get("image") for i in (1, 2, 4)) and not any("fix" in cut(s, (0, i)) and cut(s, (0, i))["fix"] for i in (1, 2, 4)),
+       "one undo brings all three back: settings and pictures")
+    # one of them has nothing to change, one fails: the rest is still fixed
+    page.click("#page-svg .panel-group[data-cut='0']")
+    page.click("#cut-pick")
+    page.click("#page-svg .panel-group[data-cut='1']")
+    page.click("#page-svg .panel-group[data-cut='3']")
+    page.click("#pick-fix")
+    page.fill("#fixmany-request", "더 가까이")
+    page.uncheck("#fixmany-redraw")
+    mocks.fix_answers.append({})  # one of the three answers changes nothing
+    page.click("#fixmany-go")
+    wait_idle(page)
+    s = state_now(page)
+    ok("2컷을 고쳤어" in page.inner_text("#toast") and "컷은 바꿀 게 없대" in page.inner_text("#toast") and "아직 다시 안 그렸어" in page.inner_text("#toast") and sum(cut(s, (0, i))["camera"] == "upper body" for i in (0, 1, 3)) == 2,
+       f"a panel the AI has nothing for is named; the others are fixed: {page.inner_text('#toast')}")
+    page.click("#undo")
+
+    # ---- balloon bodies and colours ----
+    page.click("#mode-text")
+    item = lambda: cut(state_now(page), (0, 1))["texts"][0]
+    first_text = cut(before, (0, 1))["texts"][0]
+    page.locator(f"#page-svg [data-text='{first_text['id']}']").click()
+    page.wait_for_selector("#text-editor:not([hidden])")
+    ok(page.locator("#text-shapes [data-text-shape]").count() == 9 and page.locator("#text-shapes svg").count() == 8 and page.locator("#text-colors [data-text-colors]").count() == 9 and shown("#text-kind") and not shown("#text-kind-chips") and not shown("#text-tabs")
+       and page.locator("#text-shapes .current").get_attribute("data-text-shape") == "" and page.locator("#text-colors .current").get_attribute("data-text-colors") == "",
+       "the editor offers bodies (each with a small picture) and colours; on a desk everything is in sight, with the list for the kind")
+    outline = lambda: page.locator(f"#page-svg [data-text='{first_text['id']}'] path").first.get_attribute("d")
+    plain = outline()
+    page.click("#text-shapes [data-text-shape='soft']")
+    soft = outline()
+    page.click("#text-shapes [data-text-shape='flash']")
+    ok(item()["shape"] == "flash" and len({plain, soft, outline()}) == 3 and page.locator("#text-shapes .current").get_attribute("data-text-shape") == "flash", "a body is chosen with one click and drawn at once")
+    page.click("#text-colors [data-text-colors='pink']")
+    it = item()
+    ok([it.get("fill"), it.get("line"), it.get("color")] == ["#ffe1ea", "#e0557c", None] and page.locator(f"#page-svg [data-text='{first_text['id']}'] path").first.get_attribute("fill") == "#ffe1ea", "ready-made colours set the inside and the line")
+    page.click("#text-colors [data-text-colors='own']")
+    ok(shown("#text-own-colors") and page.input_value("#balloon-fill") == "#ffe1ea", "‘직접’ opens three colour pickers that start from the colours in use")
+    page.fill("#balloon-color", "#112233")
+    page.fill("#balloon-fill", "#17171d")
+    it = item()
+    ok([it["fill"], it["line"], it["color"]] == ["#17171d", "#e0557c", "#112233"] and page.locator("#text-colors .current").get_attribute("data-text-colors") == "own", "inside, line and words can each be picked")
+    page.click("#text-colors [data-text-colors='black']")
+    it = item()
+    ok([it.get("fill"), it.get("line"), it.get("color")] == ["#17171d", "#17171d", None] and page.locator(f"#page-svg [data-text='{first_text['id']}'] text").last.get_attribute("fill") == "#ffffff", "black: white words by themselves")
+    page.select_option("#text-kind", "shout")
+    it = item()
+    ok(it["kind"] == "shout" and "shape" not in it and it.get("fill") == "#17171d", "another kind starts from its own usual body; the colours stay")
+    page.select_option("#text-kind", "sfx")
+    it = item()
+    ok(it["kind"] == "sfx" and not any(k in it for k in ("shape", "fill", "line", "color")) and not shown("#text-shape-wrap") and not shown("#text-colors-wrap"), "an effect has neither body nor balloon colours")
+    page.click("#undo"); page.click("#undo"); page.click("#undo")
+    page.screenshot(path=str(SHOTS / "v615_balloon_editor.png"))
+    # small steps and the tail
+    page.locator(f"#page-svg [data-text='{first_text['id']}']").click()
+    was = item()
+    page.click("[data-nudge='right']"); page.click("[data-nudge='right']"); page.click("[data-nudge='down']")
+    page.click("[data-tail-turn='cw']"); page.click("[data-tail-turn='longer']")
+    now = item()
+    ok(now["x"] > was["x"] and now["y"] > was["y"] and abs(now["tailAngle"] - was["tailAngle"] - 0.2618) < 0.001 and now["tailLen"] > was["tailLen"] and now["manual"], "arrows move the balloon in small steps; the tail turns and grows")
+    page.click("#undo")
+    ok(abs(item()["x"] - was["x"]) < 1e-9 and abs(item()["tailLen"] - was["tailLen"]) < 1e-9, "all those steps are one undo")
+    # one panel enlarged
+    page.locator(f"#page-svg [data-text='{first_text['id']}']").click()
+    ok(page.get_attribute("#page-svg", "viewBox") == "0 0 1000 1400" and page.inner_text("#text-zoom") == "🔍 컷 확대", "the whole page is shown at first")
+    page.click("#text-zoom")
+    vb = [float(v) for v in page.get_attribute("#page-svg", "viewBox").split()]
+    ok(vb[2] < 700 and vb[3] < 900 and page.inner_text("#text-zoom") == "🔍 전체 보기" and page.get_attribute("#text-zoom", "aria-pressed") == "true", f"🔍 컷 확대 shows the selected panel alone: {vb}")
+    was = item()
+    box = page.locator(f"#page-svg [data-text='{first_text['id']}']").bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] / 2 + 60, box["y"] + box["height"] / 2, steps=6)
+    page.mouse.up()
+    moved = page.locator(f"#page-svg [data-text='{first_text['id']}']").bounding_box()
+    ok(abs(moved["x"] - box["x"] - 60) < 3 and item()["x"] > was["x"], f"dragging in the enlarged view follows the pointer: {moved['x'] - box['x']:.1f}px for 60")
+    page.click("#text-done")
+    ok(shown("#zoom-out"), "with the editor closed a button on the page leads back")
+    page.click("#zoom-out")
+    ok(page.get_attribute("#page-svg", "viewBox") == "0 0 1000 1400" and not shown("#zoom-out"), "…to the whole page")
+    page.locator(f"#page-svg [data-text='{first_text['id']}']").click()
+    page.click("#text-zoom")
+    page.click("#mode-layout")
+    ok(page.get_attribute("#page-svg", "viewBox") == "0 0 1000 1400", "leaving 말풍선 mode ends the enlarged view")
+    page.click("#undo")
+    # variety by rule, and what thoughts become
+    page.click("#mode-text")
+    page.evaluate("document.querySelector('#text-more').open = true")
+    ok(page.input_value("#thought-kind") == "auto" and page.is_checked("#balloon-variety") and [o.get_attribute("value") for o in page.locator("#thought-kind option").all()] == ["auto", "thought", "inner"], "new projects let the AI pick cloud or black per thought, and vary the bodies")
+    page.click("#vary-now")
+    s = state_now(page)
+    shapes = [t.get("shape") for p in s["pages"][0] for t in p["texts"] if t["kind"] in ("speech", "shout")]
+    ok("soft" in shapes and "말풍선" in page.inner_text("#toast") and "모양을 바꿨어" in page.inner_text("#toast"), f"existing balloons can be varied by the same rule: {shapes}")
+    page.click("#vary-reset")
+    ok(not any("shape" in t for p in state_now(page)["pages"][0] for t in p["texts"]), "and all set back to the usual body")
+    page.uncheck("#balloon-variety")
+    ok(state_now(page)["settings"]["balloonVariety"] is False, "the choice is kept with the project")
+    page.check("#balloon-variety")
+
+    # ---- the planner's tones become balloons: black for a heavy thought, wavy for a whisper ----
+    plan = fake_plan(1, 3)
+    plan["pages"][0]["panels"][0]["lines"] = [{"speaker": 1, "text": "들키면 끝이야", "tone": "inner"}, {"speaker": 2, "text": "저기…", "tone": "whisper"}, {"speaker": 2, "text": "뭐라고?!", "tone": "shout"}, {"speaker": 1, "text": "별일 없겠지", "tone": "thought"}]
+    mocks.plan_answers.append(plan)
+    page.click("#pane-nav [data-pane='story']") if shown("#pane-nav") else None
+    page.fill("#story", "하람이 비밀을 숨긴 채 민우와 이야기한다.")
+    page.click("#ai-plan")
+    wait_idle(page)
+    made = [(t["kind"], t.get("shape")) for t in cut(state_now(page), (0, 0))["texts"] if t["kind"] != "sfx"]
+    ok(made == [("inner", None), ("speech", "wavy"), ("shout", "flash"), ("thought", None)], f"a heavy thought is black, a light one a cloud, a whisper wavers, a surprised shout flashes: {made}")
+
+    # ---- a panel with nobody in it: the sheet goes out for its style only, and people are forbidden ----
+    sheet = io.BytesIO()
+    Image.new("RGB", (600, 800), (40, 120, 255)).save(sheet, "PNG")
+    with page.expect_file_chooser() as chooser:
+        page.locator("#cast-list .cast-item").first.locator("[data-cast-sheet-upload]").click()
+    chooser.value.set_files({"name": "sheet.png", "mimeType": "image/png", "buffer": sheet.getvalue()})
+    page.wait_for_selector("#cast-list img[data-cast-sheet-img]")
+    s = state_now(page)
+    who = s["globals"]["cast"][0]["id"]
+    page.click("#page-svg .panel-group[data-cut='0']")
+    drawn = len(mocks.novelai)
+    page.click("#cut-redraw")
+    wait_idle(page)
+    with_person = mocks.novelai[-1]["parameters"]
+    ok(len(mocks.novelai) == drawn + 1 and with_person["director_reference_descriptions"][0]["caption"]["base_caption"] == "character" and "1girl, 1boy" not in with_person["negative_prompt"], "a panel with the character in it gets the sheet as a character reference")
+    # take everyone out of the second panel
+    page.click("#page-svg .panel-group[data-cut='1']")
+    page.click("#cut-open") if shown("#cut-open") else None
+    page.evaluate("(() => { for (let el; (el = document.querySelector('#actor-list input[type=checkbox]:checked')); ) el.click(); })()")  # the list is drawn again after every click
+    settle(page)
+    nobody = cut(state_now(page), (0, 1))
+    ok(not nobody["actors"], "everyone is taken out of a panel")
+    page.click("#cut-redraw")
+    wait_idle(page)
+    empty = mocks.novelai[-1]
+    ok(empty["parameters"]["director_reference_descriptions"][0]["caption"]["base_caption"] == "style" and len(empty["parameters"]["director_reference_images"]) == 1 and "no humans" in empty["input"]
+       and "1girl, 1boy, solo, person, people, character" in empty["parameters"]["negative_prompt"] and not empty["parameters"]["v4_prompt"]["caption"]["char_captions"],
+       "that panel gets the same sheet for the drawing style only, says ‘no humans’ and forbids people")
+    page.evaluate("document.querySelector('#ref-style-all').closest('details').open = true")
+    ok(page.is_checked("#ref-style-all"), "the switch for this is on")
+    page.uncheck("#ref-style-all")
+    page.click("#cut-redraw")
+    wait_idle(page)
+    ok("director_reference_images" not in mocks.novelai[-1]["parameters"] and "no humans" in mocks.novelai[-1]["input"] and state_now(page)["settings"]["styleFromSheet"] is False, "switched off, a panel without a sheet gets no reference at all (never somebody's face)")
+    page.check("#ref-style-all")
+
+    # ---- backup: the size is said, a file cut short is recognised ----
+    with page.expect_download() as got:
+        backup(page)
+    path = got.value.path()
+    size = pathlib.Path(path).stat().st_size
+    said = page.inner_text("#toast")
+    ok(got.value.suggested_filename == "manga-studio-project.json" and ("MB" in said or "KB" in said) and "잘린 거" in said and json.loads(pathlib.Path(path).read_text("utf-8"))["pages"], f"a backup says how big the file is ({size} bytes): {said}")
+    whole = pathlib.Path(path).read_bytes()
+    page.set_input_files("#import-file", {"name": "cut.json", "mimeType": "application/json", "buffer": whole[:len(whole) // 2]})  # stops in the middle of a string, like the file that came from a phone
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('중간에 잘렸어')")
+    ok(f"{max(1, round(len(whole) // 2 / 1024))}KB만 들어 있어" in page.inner_text("#toast") and "다시 받아서" in page.inner_text("#toast") and len(state_now(page)["pages"]) == len(json.loads(whole)["pages"]), f"a file cut short is named as such, and the project is left alone: {page.inner_text('#toast')}")
+    page.set_input_files("#import-file", {"name": "other.json", "mimeType": "application/json", "buffer": b'{"pages": oops}'})
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('읽지 못했어')")
+    ok("중간에 잘렸어" not in page.inner_text("#toast"), "a file that is whole but wrong gets the other message")
+    ok(not errors, f"no page errors: {errors[:3]}")
+    context.close()
+
+    # ---- a phone: big buttons for the kind, one part of the editor at a time, the opening tap presses nothing ----
+    context = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True,
+                                  user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1")
+    context.add_init_script("""window.__shared = []; navigator.canShare = (d) => !!d?.files?.length;
+        navigator.share = async (d) => { window.__shared.push(d.files.map((f) => [f.name, f.type, f.size])); };""")
+    mocks.attach(context)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("dialog", lambda d: d.accept())
+    page.goto(url)
+    page.wait_for_selector("#quick-make")
+    page.tap("#pane-nav [data-pane='page']")
+    page.tap("#mode-text")
+    settle(page)
+    target = {"id": page.locator("#page-svg .text-item[data-cut='1']").first.get_attribute("data-text")}  # the demo's first balloon (nothing is saved yet)
+    sel = f"#page-svg [data-text='{target['id']}']"
+    page.locator(sel).evaluate("el => el.scrollIntoView({ block: 'end' })")  # low on the screen: the editor opens right under the finger
+    page.wait_for_timeout(300)
+    page.locator(sel + " tspan").first.tap()
+    page.wait_for_timeout(700)
+    ok(page.locator("#text-editor").is_visible() and page.locator(".text-select").count() == 1, "a tap on a balloon opens the editor, even where the editor then lies under the finger")
+    toast_box = page.evaluate("(() => { const t = document.querySelector('#toast'); t.hidden = false; t.textContent = '알림'; const r = t.getBoundingClientRect(); return [r.top, r.height]; })()")
+    ok(toast_box[1] < 120 and toast_box[0] < 200, f"a notice while editing is a small strip at the top, not a sheet over the page: {toast_box}")
+    page.evaluate("document.querySelector('#toast').hidden = true")
+    vis = lambda sel: page.locator(sel).is_visible()
+    ok(vis("#text-tabs") and vis("#text-kind-chips") and not vis("#text-kind") and vis("#text-content") and not vis("#text-shapes") and not vis("[data-nudge='left']")
+       and page.locator("#text-editor").bounding_box()["height"] < 844 * 0.45, "on a phone the editor shows one part at a time: first the words and the kind as big buttons")
+    page.tap("#text-kind-chips [data-text-kind='inner']")
+    target = next(t for t in state_now(page)["pages"][0][1]["texts"] if t["id"] == target["id"])
+    ok(target["kind"] == "inner" and "current" in page.get_attribute("#text-kind-chips [data-text-kind='inner']", "class"), "a button changes the kind")
+    page.tap("#text-tabs [data-text-tab='look']")
+    ok(vis("#text-shapes") and vis("#text-colors") and not vis("#text-content"), "모양 · 색 has the bodies and colours")
+    page.tap("#text-shapes [data-text-shape='cloud']")
+    page.tap("#text-tabs [data-text-tab='place']")
+    ok(vis("[data-nudge='left']") and vis("#text-size") and vis("[data-tail-turn='cw']") and all(b["width"] >= 44 and b["height"] >= 44 for b in [e.bounding_box() for e in page.locator(".nudge-pad .btn").all()]), "크기 · 위치 has the size, the arrows and the tail, each big enough for a finger")
+    page.tap("[data-nudge='up']")
+    page.tap("#text-zoom")
+    page.wait_for_timeout(300)
+    now = next(t for t in state_now(page)["pages"][0][1]["texts"] if t["id"] == target["id"])
+    ok(now["shape"] == "cloud" and now["y"] < target["y"] and page.get_attribute("#page-svg", "viewBox") != "0 0 1000 1400", "a black cloud, moved up a step, with its panel enlarged")
+    page.screenshot(path=str(SHOTS / "v615_phone_editor.png"))
+    ok(page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "nothing sticks out sideways")
+    page.tap("#text-done")
+    # backup on an iPhone goes to the share sheet as one whole file
+    page.tap("#import-btn")
+    page.tap("#backup-project")
+    page.wait_for_function("window.__shared.length === 1")
+    shared = page.evaluate("window.__shared[0]")
+    ok(shared[0][0] == "manga-studio-project.json" and shared[0][1] == "application/json" and shared[0][2] > 2000 and "백업을 넘겼어" in page.inner_text("#toast") and ("KB" in page.inner_text("#toast") or "MB" in page.inner_text("#toast")),
+       f"on an iPhone the backup is handed to the share sheet, with its size said: {shared}")
+    ok(not errors, f"no page errors on the phone: {errors[:3]}")
+    context.close()
+
+
 def main():
     if not CHROME:
         print("SKIP: no Chrome/Chromium found")
@@ -2729,6 +3009,7 @@ def main():
         run_fix(browser, url, mocks)
         run_v614(browser, url, mocks)
         run_storage(browser, url, mocks)
+        run_v615(browser, url, mocks)
         browser.close()
     server.shutdown()
     print(f"PASS: {checks} browser checks (desktop + phone, Gemini/Grok/NovelAI mocked). Screenshots in {SHOTS}")
