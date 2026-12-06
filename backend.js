@@ -15,7 +15,8 @@
   const XAI_BASE = "https://api.x.ai/v1";
   const STORAGE_KEY = "manga-studio-keys-v1";
   // planner = which AI splits the story ("gemini" or "grok"); it is a setting, not a secret.
-  const KEY_NAMES = ["gemini", "novelai", "geminiModel", "grok", "grokModel", "planner"];
+  // writer = which AI writes the story (소설 쓰기); writerGrok / writerNai = the model it writes with, if one was chosen.
+  const KEY_NAMES = ["gemini", "novelai", "geminiModel", "grok", "grokModel", "planner", "writer", "writerGrok", "writerNai"];
   const SECRET_NAMES = ["gemini", "novelai", "grok"];
   /* Korean particles differ after a vowel (Gemini) and a consonant (Grok). */
   const AI_NAMES = {
@@ -92,6 +93,8 @@
       grokModelCache = null;
       grokImageModel = "";
       grokDeferred = true;
+      grokWriterSkip.clear();
+      naiWriterSkip.clear();
     }
   }
 
@@ -120,6 +123,8 @@
         if (name === "geminiModel" && !/^[A-Za-z0-9._-]{1,100}$/.test(value)) throw Error("Gemini 모델 이름 형식을 확인해 줘.");
         if (name === "grokModel" && !/^[A-Za-z0-9._-]{1,100}$/.test(value)) throw Error("Grok 모델 이름 형식을 확인해 줘.");
         if (name === "planner" && !PLANNERS.includes(value)) throw Error("컷 나누기 AI는 Gemini나 Grok 중에서 골라 줘.");
+        if (name === "writer" && !WRITERS.includes(value)) throw Error("소설 쓰는 AI는 Grok이나 NovelAI 중에서 골라 줘.");
+        if ((name === "writerGrok" || name === "writerNai") && !/^[A-Za-z0-9._-]{1,100}$/.test(value)) throw Error("소설 쓰는 모델 이름 형식을 확인해 줘.");
         clean[name] = name === "novelai" || name === "grok" ? value.replace(/^Bearer\s+/i, "") : value;
       }
       memory = { ...memory, ...clean };
@@ -167,9 +172,20 @@
         grok: !!keys.get("grok"),
         grokModel: keys.get("grokModel"),
         planner: plannerId(),
+        writer: writerProviderId(),
+        writerGrok: keys.get("writerGrok"),
+        writerNai: keys.get("writerNai"),
       };
     },
   };
+  /* The AI that writes the idea, plot and novel. Grok by default when its key is in, NovelAI otherwise.
+     A saved choice (⚙ API 연결) wins. */
+  const WRITERS = ["grok", "novelai"];
+  function writerProviderId() {
+    const chosen = keys.get("writer");
+    if (WRITERS.includes(chosen)) return chosen;
+    return keys.get("grok") ? "grok" : "novelai";
+  }
   /* The AI that splits the story, finds the cast and places the lettering. Without a saved choice it is
      the one that has a key (Gemini when both or neither do, as before). */
   function plannerId() {
@@ -1524,6 +1540,106 @@ ${story}
     else keys.set({ grokModel: model }, !!readStored().grok);
     return { data, model };
   }
+  /* Grok as a prose writer (not the JSON planner). The model, in this order: the one chosen for writing
+     (소설 쓰는 모델, writerGrok), grok-4.5 — it placed above 4.7 for creative writing on arena.ai (2026-11), while
+     the two were about even for Korean — then the planner's saved model, then the best one listed. A model this
+     key cannot use (404, or 400/403 that names the model) is passed over for the rest of the visit, and the next
+     one is tried. */
+  const GROK_WRITER = "grok-4.5";
+  const grokWriterSkip = new Set();
+  const grokWriterOrder = () => [...new Set([keys.get("writerGrok"), GROK_WRITER, keys.get("grokModel")].filter((m) => m && !grokWriterSkip.has(m)))];
+  function modelGone(e) {
+    const said = `${e?.detail || ""} ${e?.message || ""}`;
+    return e?.status === 404 || ([400, 403].includes(e?.status) && /model/i.test(said) && /not\s+(?:be\s+)?found|does\s?n[o']t\s+exist|not\s+exist|no\s+access|not\s+have\s+access|not\s+available|unknown\s+model|model\s+not/i.test(said));
+  }
+  async function grokText(messages, { maxTokens = 4096, temperature = 0.85, effort = "low", subject = "소설", direct = false } = {}) {
+    if (!keys.get("grok")) throw new ApiError("Grok API 키를 ‘API 연결’에 먼저 넣어 줘. 소설도 이 키를 써.", { provider: "Grok" });
+    const tried = new Set();
+    let listed = null;
+    for (;;) {
+      let model = grokWriterOrder().find((m) => !tried.has(m));
+      if (!model) {
+        listed ??= (await grokModels(tried.size > 0).catch(() => [])).map((m) => m.id);
+        model = listed.find((id) => !tried.has(id) && !grokWriterSkip.has(id));
+        if (!model) throw new ApiError("이 키로 소설을 쓸 수 있는 Grok 모델을 찾지 못했어. xAI 콘솔에서 키 권한에 모델이 들어 있는지 확인해 줘.", { provider: "Grok" });
+      }
+      tried.add(model);
+      try {
+        return await grokTextWith(model, messages, { maxTokens, temperature, effort, subject, direct });
+      } catch (e) {
+        if (!modelGone(e)) throw e;
+        grokWriterSkip.add(model);
+      }
+    }
+  }
+  /* One prose request. Plain text, no answer schema. It is handed over (deferred) unless `direct`: a scene takes
+     a while, and a phone that leaves the page picks the answer up when it comes back. A model that refuses
+     reasoning_effort (400/422) is asked again without it. */
+  async function grokTextWith(model, messages, { maxTokens, temperature, effort, subject, direct }) {
+    const body = {
+      model,
+      messages: messages.map((m) => ({ role: m.role, content: String(m.content ?? "") })),
+      temperature,
+      max_completion_tokens: maxTokens,
+      response_format: { type: "text" },
+    };
+    const eff = EFFORTS.includes(effort) && !noEffort.has(model) ? effort : "";
+    if (eff) body.reasoning_effort = eff;
+    let result;
+    try {
+      ({ result } = await grokSend(body, direct));
+    } catch (e) {
+      if (!eff || ![400, 422].includes(e.status) || !/reasoning|effort/i.test(`${e.detail || ""} ${e.message || ""}`)) throw e;
+      noEffort.add(model);
+      delete body.reasoning_effort;
+      ({ result } = await grokSend(body, direct));
+    }
+    noteCost(result, model);
+    const choice = result?.choices?.[0];
+    if (!choice) throw aiRefusal("grok", "NO_ANSWER", subject);
+    const message = choice.message || {};
+    if (typeof message.refusal === "string" && message.refusal.trim()) throw aiRefusal("grok", "BLOCKED", subject, message.refusal);
+    const finish = String(choice.finish_reason || "stop").toLowerCase();
+    const cut = finish === "length";
+    if (finish === "content_filter") throw aiRefusal("grok", "CONTENT_FILTER", subject);
+    const raw = Array.isArray(message.content) ? message.content.map((p) => p?.text || "").join("") : String(message.content ?? "");
+    const text = writerText(raw);
+    if (!text.trim() && !cut) throw aiRefusal("grok", "EMPTY", subject);
+    return { text, model, cut, from: "content" };
+  }
+  /* NovelAI's chat endpoint takes at most 2,048 tokens of answer. */
+  const NOVELAI_MAX_TOKENS = 2048;
+  /* One door for the story writer: Grok or NovelAI, by the saved choice unless the caller names one. Both take
+     the same chat messages and give back { text, model, cut, from }. maxTokens is what a Grok answer may use;
+     NovelAI's is capped at its own limit (a longer scene is then carried on by the page). */
+  function writerChat(messages, opts = {}) {
+    const provider = opts.provider || writerProviderId();
+    return provider === "grok"
+      ? grokText(messages, { maxTokens: opts.maxTokens, temperature: opts.temperature, effort: opts.effort, subject: opts.subject, direct: opts.direct === true })
+      : novelaiChat(messages, { maxTokens: Math.min(opts.maxTokens || NOVELAI_MAX_TOKENS, NOVELAI_MAX_TOKENS), temperature: opts.temperature });
+  }
+  /* The models the writer could use, for the 모델 list on the page: ids, best first ([] when there is no list).
+     A Grok list without grok-4.5 means it is not tried this visit. */
+  async function writerModels(provider = writerProviderId()) {
+    try {
+      if (provider === "grok") {
+        const list = await grokModels(),
+          ids = list.map((m) => m.id);
+        const has45 = list.some((m) => m.names.includes(GROK_WRITER));
+        if (has45 && !ids.includes(GROK_WRITER)) ids.unshift(GROK_WRITER);
+        if (!has45 && list.length) grokWriterSkip.add(GROK_WRITER);
+        return ids;
+      }
+      return await novelaiTextModels();
+    } catch {
+      return [];
+    }
+  }
+  /* What "자동" means right now, without asking anything: the model the writer would try first. */
+  function writerAutoModel(provider = writerProviderId()) {
+    if (provider === "grok") return [GROK_WRITER, keys.get("grokModel")].find((m) => m && !grokWriterSkip.has(m)) || "";
+    return writerModel;
+  }
   /* One door for the story AI: the chosen planner, unless the caller names one. */
   function aiJson(prompt, schema, subject, ai = plannerId(), options = {}) {
     return ai === "grok" ? grokJson(prompt, schema, subject, options) : geminiJson(prompt, schema, subject);
@@ -2663,6 +2779,7 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
   const WRITER_MODEL = "glm-4-6";
   let writerModel = WRITER_MODEL,
     glmTokens = null;
+  const naiWriterSkip = new Set();
   /* Separate GLM's thinking from its answer: closed <think> blocks, a closing tag whose opening tag was
      in the prompt, and an opening tag that never closed (the length ran out while it was thinking). */
   function splitThinking(raw) {
@@ -2847,20 +2964,28 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
         {
           method: "POST",
           headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
-          body: JSON.stringify({ model, messages: quiet, max_tokens: maxTokens, temperature, enable_thinking: false, stream: false }),
+          body: JSON.stringify({ model, messages: quiet, max_tokens: Math.min(maxTokens, NOVELAI_MAX_TOKENS), temperature, enable_thinking: false, stream: false }),
         },
         180000,
         "NovelAI",
       );
-    let res = await send(writerModel);
-    if ([400, 403, 404].includes(res.status) && writerModel === WRITER_MODEL) {
+    // A model chosen for writing (소설 쓰는 모델) goes first; one this token cannot use is left for the visit.
+    const chosen = keys.get("writerNai");
+    let model = chosen && !naiWriterSkip.has(chosen) ? chosen : writerModel;
+    let res = await send(model);
+    if ([400, 403, 404].includes(res.status) && model === chosen && chosen !== writerModel) {
+      naiWriterSkip.add(chosen);
+      model = writerModel;
+      res = await send(model);
+    }
+    if ([400, 403, 404].includes(res.status) && model === WRITER_MODEL) {
       // The default model may have been renamed, retired or kept from this tier: ask which ones this token can use.
       const detail = await errorDetail(res);
       const available = await novelaiTextModels().catch(() => []);
-      const next = available.find((id) => /glm/i.test(id) && id !== writerModel) || available.find((id) => id !== writerModel);
+      const next = available.find((id) => /glm/i.test(id) && id !== model) || available.find((id) => id !== model);
       if (!next) throw writerError(res.status, detail);
-      writerModel = next;
-      res = await send(writerModel);
+      writerModel = model = next;
+      res = await send(model);
     }
     if (!res.ok) throw writerError(res.status, await errorDetail(res));
     const reply = await readChat(res),
@@ -2897,22 +3022,44 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
           : reply.kind === "json" || reply.kind === "stream"
             ? "답은 왔는데 본문 칸이 비어 있었어."
             : "답을 글로 읽지 못했어.";
-      const seen = `확인용: ${reply.kind}${reply.type ? ` · ${reply.type}` : ""} · 끝난 이유 ${reply.finish || "없음"} · 본문 칸 ${reply.content.length}자 · 생각 ${thought}자${reply.tokenIds.length ? ` · 토큰 ${reply.tokenIds.length}개` : ""} · 전체 ${reply.size.toLocaleString("en-US")}자 · ${writerModel}${reply.map ? ` · 구조: ${reply.map}` : ""}`;
+      const seen = `확인용: ${reply.kind}${reply.type ? ` · ${reply.type}` : ""} · 끝난 이유 ${reply.finish || "없음"} · 본문 칸 ${reply.content.length}자 · 생각 ${thought}자${reply.tokenIds.length ? ` · 토큰 ${reply.tokenIds.length}개` : ""} · 전체 ${reply.size.toLocaleString("en-US")}자 · ${model}${reply.map ? ` · 구조: ${reply.map}` : ""}`;
       throw new ApiError(`NovelAI가 빈 글을 보냈어. ${why} (${seen})`, { provider: "NovelAI", kind: "empty", retryable: true });
     }
-    return { text, model: writerModel, cut, from };
+    return { text, model, cut, from };
   }
-  const WRITER_RULES = `너는 일반 독자용 만화의 원작을 쓰는 작가야. 한국어로 써.
-만화로 그리기 좋게 써: 장면마다 장소와 시간, 나오는 인물, 옷차림, 눈에 보이는 행동, 짧은 대사가 분명하게 드러나야 해.
-속마음은 길게 설명하지 말고 대사, 표정, 행동으로 보여 줘.
-인사말, 설명, 제목 없이 요청한 글만 써.`;
+  /* The novelist's rules (소설 단계): no manga-friendly scaffolding — no "place and time first", no suppressed
+     inner life. Show, don't tell; no translationese; start on action or a line, not a description (V6.18). */
+  const NOVEL_SYSTEM = `너는 한국어로 쓰는 소설가야. 일반 독자용으로 써.
+장면은 풍경이나 외모 설명이 아니라 행동이나 대사로 시작해. 생김새는 한 번에 몰아 쓰지 말고 이야기 속에서 조금씩 보여 줘.
+감정은 '슬펐다'처럼 설명하지 말고 행동, 표정, 감각(소리·냄새·촉감)으로 드러내.
+번역투 대신 자연스러운 우리말 소설 문장으로 써. '그는', '그녀는' 같은 대명사를 반복하지 마.
+끝에 교훈이나 요약을 붙이지 말고, 행동이나 대사로 끝내.
+인사말, 해설, 제목 없이 요청한 글만 써.`;
+  /* The plotter's rules: fill the shape, don't write prose. Kept apart from NOVEL_SYSTEM so a plot does not come
+     back as a short story. */
+  const PLOT_SYSTEM = `너는 한국어로 이야기의 플롯(줄거리 설계)을 짜는 작가야. 일반 독자용으로 써.
+요청한 형식만 채우고, 소설 문장으로 길게 풀어 쓰지 마. 인사말, 설명, 제목 없이 플롯만 써.`;
+  /* The arc gives the plot a shape (사건 → 방해 → 선택 → 반전 → 마무리) and each scene a want, an obstacle and a
+     change, so the novel is not a flat list of events. A promise made early must be paid off at the end. The
+     voices come first (말투: one line and a sample line a person), so everyone does not talk alike; they sit in
+     the plot box where the reader can change them, and reach every scene with the plot. */
   const PLOT_FORMAT = `형식 (꼭 지켜):
+맨 앞에 ‘말투:’ 칸을 두고, 주요 인물마다 한 줄씩 말투와 그 말투로 한 예시 대사를 적어. 등장인물 목록에 성격·말투가 적혀 있으면 그대로 따르고, 인물끼리 말투가 겹치지 않게 해.
+말투:
+- 이름: 말투 / 예) "예시 대사"
+
+전체 흐름은 시작 → 사건 → 방해 → 선택 → 반전 → 마무리로 짜. 앞에서 꺼낸 목표나 약속은 마무리에서 반드시 매듭지어.
+각 장면은 이렇게 적어:
+
 1. 장면 제목 — 장소, 시간
 등장: 이름, 이름
+원하는 것: 이 장면에서 인물이 바라는 것
+방해: 그것을 막는 것
 내용: 무슨 일이 일어나는지 2~3문장
+끝: 이 장면이 끝날 때 바뀐 상황, 또는 다음으로 넘어가게 하는 한 가지
 대사: 이 장면의 중요한 대사 한두 마디
 
-장면 사이에는 빈 줄을 넣어.`;
+장면 사이에는 빈 줄을 넣어. 뻔한 전개는 인물의 성격에 맞게 한 번 비틀어.`;
   /* The idea leads. Its people, their nature and ties, its places and events are kept; only gaps are filled. */
   const IDEA_RULES = `아이디어에 나온 인물(이름, 성격, 말투, 관계), 장소, 시대, 사건은 바꾸지 말고 그대로 살려.
 아이디어에 없는 인물, 장소, 물건은 이야기에 꼭 필요할 때만 새로 넣어.`;
@@ -2946,6 +3093,19 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
   /* Furry mode without a cast list: the story's people are still animal people, as they will be drawn. */
   const furryLine = (who = {}, cast = []) =>
     who.furry === true && !normalizeCast(cast).some((c) => c.name && c.kind === "character") ? "이 만화의 인물은 모두 사람이 아니라 동물 수인(퍼리)이야. 사람으로 쓰지 마.\n" : "";
+  /* The style settings (문체 설정) the reader chose, as one line for the writer. Length is handled apart (it sets
+     the target character count); the rest — genre, mood, point of view, how much dialogue — go in as written. */
+  const STYLE_LENGTHS = { short: { scene: "900~1300자", whole: "1500~2000자" }, "": { scene: "1500~2000자", whole: "2500~3500자" }, long: { scene: "2200~3000자", whole: "3500~5000자" } };
+  function styleLine(style = {}) {
+    const S = style || {},
+      parts = [];
+    if (cleanText(S.genre, 40)) parts.push(`장르는 ${cleanText(S.genre, 40)}`);
+    if (cleanText(S.mood, 40)) parts.push(`분위기는 ${cleanText(S.mood, 40)}`);
+    if (cleanText(S.pov, 40)) parts.push(`시점은 ${cleanText(S.pov, 40)}`);
+    if (cleanText(S.dialogue, 40)) parts.push(`대사는 ${cleanText(S.dialogue, 40)}`);
+    return parts.length ? `문체 설정 (지켜 줘): ${parts.join(", ")}.\n` : "";
+  }
+  const sceneLength = (style, whole) => (STYLE_LENGTHS[style?.length] || STYLE_LENGTHS[""])[whole ? "whole" : "scene"];
   /* The idea helper: one or two sentences to start a story from, for the characters as they are. The subject
      is a place and an event, or a ready-made theme (topics.js); the characters are never bent to fit it. */
   const IDEA_WRITER = `너는 일반 독자용 만화의 이야기 아이디어를 내는 작가야. 한국어로 써.
@@ -2990,19 +3150,20 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
   async function writeIdea(subject = {}) {
     if (!cleanText(subject.theme, 60) && !(cleanText(subject.place, 60) && cleanText(subject.event, 60)))
       throw new ApiError("소재를 먼저 골라 줘.", { provider: "" });
-    const r = await novelaiChat(
+    const r = await writerChat(
       [
         { role: "system", content: IDEA_WRITER },
         { role: "user", content: ideaPrompt(subject) },
       ],
-      { maxTokens: 400, temperature: 0.95 },
+      { maxTokens: 600, temperature: 0.95, provider: subject.provider, subject: "아이디어", direct: true },
     );
     const text = ideaText(r.text);
-    if (!text) throw new ApiError("NovelAI가 빈 아이디어를 보냈어. 다시 눌러 줘.", { provider: "NovelAI", kind: "empty", retryable: true });
+    if (!text) throw new ApiError("빈 아이디어가 왔어. 다시 눌러 줘.", { provider: r.model ? "" : "NovelAI", kind: "empty", retryable: true });
     return { ...r, text };
   }
   /* One block per scene of a plot written in PLOT_FORMAT; a plot in another shape is one block.
      Scene heads may come with markdown (**1. …**, ### 1. …) or as "장면 1:"; a time like 12:30 is not a head. */
+  const VOICES = /^\s*(?:#{1,4}\s*)?(?:\*\*)?\s*(?:등장인물\s*|인물\s*)?말투\s*(?:\*\*)?\s*[:：]/m;
   const SCENE_HEAD = String.raw`\s*(?:#{1,4}\s*)?(?:\*\*)?\s*(?:장면\s*\d{1,2}\s*[.):]|\d{1,2}[.)]\s)`;
   function plotScenes(plot) {
     const text = String(plot ?? "").trim();
@@ -3010,61 +3171,83 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
     const head = new RegExp("^" + SCENE_HEAD),
       blocks = text.split(new RegExp(`\n(?=${SCENE_HEAD})`)).map((b) => b.trim()).filter(Boolean);
     if (blocks.filter((b) => head.test(b)).length < 2) return [text];
-    // A title or note before scene 1 goes with scene 1, so nothing in the plot is left out.
-    if (!head.test(blocks[0])) blocks.splice(0, 2, `${blocks[0]}\n${blocks[1]}`);
+    // A title or note before scene 1 goes with scene 1, so nothing in the plot is left out. The 말투 block is
+    // not a scene's work: it is about the whole story and reaches every scene with the full plot (V6.18).
+    if (!head.test(blocks[0])) {
+      if (VOICES.test(blocks[0])) blocks.shift();
+      else blocks.splice(0, 2, `${blocks[0]}\n${blocks[1]}`);
+    }
     return blocks;
   }
-  async function writePlot({ idea, cast, scenes = "4~6", furry = false, nonhuman = [] }) {
+  async function writePlot({ idea, cast, scenes = "4~6", furry = false, nonhuman = [], style = {}, provider } = {}) {
     const text = cleanText(idea, 5000);
-    if (!text) throw new ApiError("아이디어를 먼저 적어 줘.", { provider: "NovelAI" });
-    return novelaiChat(
+    if (!text) throw new ApiError("아이디어를 먼저 적어 줘.", { provider: "" });
+    return writerChat(
       [
-        { role: "system", content: WRITER_RULES },
+        { role: "system", content: PLOT_SYSTEM },
         // The idea comes last, right before the answer, so it is what the model has most in mind.
-        { role: "user", content: `아래 아이디어로 만화 플롯을 장면 ${scenes}개로 짜 줘.\n${IDEA_RULES}\n${castLine(cast, { furry, nonhuman })}${furryLine({ furry }, cast)}\n${PLOT_FORMAT}\n\n아이디어:\n${text}` },
+        { role: "user", content: `아래 아이디어로 이야기 플롯을 장면 ${scenes}개로 짜 줘.\n${IDEA_RULES}\n${styleLine(style)}${castLine(cast, { furry, nonhuman })}${furryLine({ furry }, cast)}\n${PLOT_FORMAT}\n\n아이디어:\n${text}` },
       ],
-      { maxTokens: 2048, temperature: 0.8 },
+      { maxTokens: 4096, temperature: 0.8, provider, subject: "플롯" },
     );
   }
-  async function revisePlot({ idea, plot, notes, cast, furry = false, nonhuman = [] }) {
+  async function revisePlot({ idea, plot, notes, cast, furry = false, nonhuman = [], style = {}, provider } = {}) {
     const current = cleanText(plot, 20000),
       wish = cleanText(notes, 2000);
-    if (!current) throw new ApiError("고칠 플롯이 없어. 먼저 플롯을 만들어 줘.", { provider: "NovelAI" });
-    if (!wish) throw new ApiError("수정사항을 적어 줘.", { provider: "NovelAI" });
-    return novelaiChat(
+    if (!current) throw new ApiError("고칠 플롯이 없어. 먼저 플롯을 만들어 줘.", { provider: "" });
+    if (!wish) throw new ApiError("수정사항을 적어 줘.", { provider: "" });
+    return writerChat(
       [
-        { role: "system", content: WRITER_RULES },
+        { role: "system", content: PLOT_SYSTEM },
         {
           role: "user",
-          content: `수정사항을 반영해서 플롯 전체를 다시 써 줘. 수정사항과 상관없는 장면은 글자 그대로 둬.\n${IDEA_RULES}\n${castLine(cast, { furry, nonhuman })}${furryLine({ furry }, cast)}\n${PLOT_FORMAT}\n\n아이디어:\n${cleanText(idea, 5000)}\n\n지금 플롯:\n${current}\n\n수정사항:\n${wish}`,
+          content: `수정사항을 반영해서 플롯 전체를 다시 써 줘. 수정사항과 상관없는 장면은 글자 그대로 둬.\n${IDEA_RULES}\n${styleLine(style)}${castLine(cast, { furry, nonhuman })}${furryLine({ furry }, cast)}\n${PLOT_FORMAT}\n\n아이디어:\n${cleanText(idea, 5000)}\n\n지금 플롯:\n${current}\n\n수정사항:\n${wish}`,
         },
       ],
-      { maxTokens: 2048, temperature: 0.6 },
+      { maxTokens: 4096, temperature: 0.6, provider, subject: "플롯" },
     );
   }
-  /* One scene of the novel. `before` is the end of what is already written, so the scenes join up.
+  /* One scene of the novel. `before` is what is already written, so the scenes join up and nothing promised,
+     carried or known is forgotten: Grok reads a long stretch of it (its window is large), NovelAI the last part.
      The cast list comes right before the scene, where the model looks last (V6.16: put first, it was
      passed over, and a scene opened on "a boy" with invented hair and clothes). */
-  async function writeScene({ idea, plot, scene, index, total, before = "", cast, furry = false, nonhuman = [] }) {
-    const tail = String(before ?? "").slice(-1500),
+  async function writeScene({ idea, plot, scene, index, total, before = "", cast, furry = false, nonhuman = [], style = {}, provider } = {}) {
+    const prov = provider || writerProviderId(),
+      tail = String(before ?? "").slice(prov === "grok" ? -12000 : -3000),
       people = castLine(cast, { furry, nonhuman }),
       rules = [
-        `${total > 1 ? "이 장면만" : "이 플롯 전체를"} 소설 문장으로 써 줘. ${total > 1 ? "700~1200자" : "1500~2000자"}.`,
-        "장면 첫머리에 장소와 시간을 밝혀.",
+        `${total > 1 ? "이 장면만" : "이 플롯 전체를"} 소설 문장으로 써 줘. ${sceneLength(style, total <= 1)}.`,
         people
           ? "인물이 처음 나올 때 이름을 밝히고, 위 등장인물 목록에 적힌 생김새대로만 짧게 묘사해. ‘한 소년’, ‘누군가’처럼 이름 없이 부르지 말고, 목록에 없는 생김새는 지어내지 마. 등장인물의 성격과 말투를 목록대로 지켜."
-          : "인물이 처음 나올 때 생김새와 옷차림을 짧게 묘사해. 아이디어에 나온 인물의 성격과 말투를 지켜.",
-        "대사는 큰따옴표로 써.",
+          : "인물이 처음 나올 때 이름과 생김새를 이야기 속에서 자연스럽게 보여 줘. 아이디어에 나온 인물의 성격과 말투를 지켜.",
+        "서두르지 말고 한 장면을 충분히 펼쳐. 꼭 들어갈 일은 순서대로 다 쓰고, 다음 장면 일은 미리 쓰지 마.",
+        "인물이 원하는 걸 쉽게 얻게 하지 마. 앞에서 한 약속·가진 물건·있는 곳을 잊지 말고, 인물은 직접 보거나 들은 것만 알아.",
+        "플롯의 ‘말투’대로 인물마다 말투를 다르게 해. 서로 이미 아는 걸 설명하는 대사나 속마음을 다 털어놓는 대사는 빼. 대사는 큰따옴표로 써.",
       ];
-    return novelaiChat(
+    return writerChat(
       [
-        { role: "system", content: WRITER_RULES },
+        { role: "system", content: NOVEL_SYSTEM },
         {
           role: "user",
-          content: `아이디어:\n${cleanText(idea, 5000)}\n\n전체 플롯:\n${cleanText(plot, 20000)}\n\n${tail ? `바로 앞에 쓴 글의 끝부분:\n${tail}\n\n` : ""}${people ? `${people}\n` : furryLine({ furry }, cast)}이번에 쓸 부분 (${index + 1}/${total}):\n${cleanText(scene, 4000)}\n\n${rules.join(" ")}`,
+          content: `아이디어:\n${cleanText(idea, 5000)}\n\n전체 플롯:\n${cleanText(plot, 20000)}\n\n${tail ? `바로 앞에 쓴 글의 끝부분:\n${tail}\n\n` : ""}${styleLine(style)}${people ? `${people}\n` : furryLine({ furry }, cast)}이번에 쓸 부분 (${index + 1}/${total}):\n${cleanText(scene, 4000)}\n\n${rules.join(" ")}`,
         },
       ],
-      { maxTokens: 2048, temperature: 0.85 },
+      { maxTokens: 6144, temperature: 0.85, provider: prov, subject: "소설" },
+    );
+  }
+  /* A scene that came back short gets carried on in the same voice, rather than left thin. `soFar` is the scene
+     as written so far; the answer is the continuation only, to be appended. */
+  async function continueScene({ idea, plot, scene, soFar, cast, furry = false, nonhuman = [], style = {}, provider } = {}) {
+    const people = castLine(cast, { furry, nonhuman });
+    return writerChat(
+      [
+        { role: "system", content: NOVEL_SYSTEM },
+        {
+          role: "user",
+          content: `아이디어:\n${cleanText(idea, 5000)}\n\n이 장면의 할 일:\n${cleanText(scene, 4000)}\n\n${styleLine(style)}${people ? `${people}\n` : furryLine({ furry }, cast)}지금까지 쓴 이 장면:\n${String(soFar ?? "").slice(-3000)}\n\n위 장면을 이어서 더 써 줘. 처음부터 다시 쓰지 말고, 끊긴 데서 자연스럽게 이어지는 부분만 써. 같은 장면 안에서 대사, 망설임, 감각을 더해 ${sceneLength(style, false)}가 되게 채워. 다음 장면으로 넘어가지 마.`,
+        },
+      ],
+      { maxTokens: 4096, temperature: 0.85, provider, subject: "소설" },
     );
   }
   /* ---- 소설 고치기: the novel revised by notes, part by part ----
@@ -3107,19 +3290,19 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
   const SAME = /^\s*["'“”‘’「]?\s*그대로\s*(?:[.!。]|입니다|이야|야)?\s*["'“”‘’」]?\s*$/;
   /* One part, revised. `novel` is the whole novel as it stands (the parts before this one already revised),
      for the story around it. → { text: the part to put back (its own blank lines kept), same, cut, model } */
-  async function reviseNovelPart({ idea, plot, novel, part, index, total, notes, cast, furry = false, nonhuman = [] }) {
+  async function reviseNovelPart({ idea, plot, novel, part, index, total, notes, cast, furry = false, nonhuman = [], provider } = {}) {
     const wish = cleanText(notes, 2000),
       body = String(part ?? "");
     if (!body.trim()) return { text: body, same: true, cut: false, model: writerModel };
-    if (!wish) throw new ApiError("소설 수정사항을 적어 줘.", { provider: "NovelAI" });
+    if (!wish) throw new ApiError("소설 수정사항을 적어 줘.", { provider: "" });
     const whole = String(novel ?? ""),
       at = Math.max(0, whole.indexOf(body.trim())),
       // the novel around the part; a very long one is shown from a little before the part to a little after it
       around = whole.length <= 16000 ? whole : whole.slice(Math.max(0, at - 9000), at + body.length + 5000),
       people = castLine(cast, { furry, nonhuman });
-    const r = await novelaiChat(
+    const r = await writerChat(
       [
-        { role: "system", content: WRITER_RULES },
+        { role: "system", content: NOVEL_SYSTEM },
         {
           role: "user",
           content: [
@@ -3149,7 +3332,7 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
             .join("\n"),
         },
       ],
-      { maxTokens: 2048, temperature: 0.6 },
+      { maxTokens: 6144, temperature: 0.6, provider, subject: "소설" },
     );
     const answer = String(r.text ?? "")
       .replace(/^\s*(?:고칠|고친)\s*부분[^\n:]*[:：]\s*/, "")
@@ -3162,6 +3345,44 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
     const lead = body.match(/^\s*/)[0],
       trail = body.match(/\s*$/)[0];
     return { ...r, text: lead + answer + trail, same: false };
+  }
+  /* ---- 소설 점검: after the novel is written, read it against the plot and the cast and list only the
+     contradictions (a forgotten promise, a character knowing what they could not, a changed place or object,
+     a look or voice that drifted, a missing plot event). The found problems are handed to 소설 고치기 as the
+     notes, so the reader can fix them. → { notes: the problems, one per line, or "", ok, model } */
+  const NOVEL_OK = /^\s*["'“”‘’「]?\s*없(?:음|어|다)\s*[.!。]?\s*["'“”‘’」]?\s*$/;
+  async function checkNovel({ idea, plot, novel, cast, furry = false, nonhuman = [], provider } = {}) {
+    const text = cleanText(novel, 40000);
+    if (!text.trim()) throw new ApiError("점검할 소설이 없어. 먼저 소설을 써 줘.", { provider: "" });
+    const people = castLine(cast, { furry, nonhuman });
+    const r = await writerChat(
+      [
+        { role: "system", content: "너는 한국어 소설을 꼼꼼히 읽고 앞뒤가 맞는지 보는 편집자야. 고쳐 쓰지 말고, 어긋난 곳만 짚어." },
+        {
+          role: "user",
+          content: [
+            "아래 소설을 플롯·등장인물과 대조해서, 앞뒤가 안 맞는 곳만 찾아 줘.",
+            "이런 것만 봐: 잊힌 약속이나 목표, 인물이 보거나 듣지 않은 걸 아는 것, 바뀐 장소·물건·시간, 처음과 달라진 생김새나 말투, 플롯에 있는데 빠진 사건.",
+            "문장이 어색하다거나 더 재밌게 같은 취향 문제는 적지 마.",
+            "",
+            ...(cleanText(plot, 20000) ? ["플롯:", cleanText(plot, 20000), ""] : []),
+            people ? people.trimEnd() : furryLine({ furry }, cast).trimEnd(),
+            "",
+            "소설:",
+            text,
+            "",
+            "찾은 문제마다 한 줄씩 적어: 어느 장면/누구의 무엇이 어떻게 어긋나는지, 어떻게 고치면 되는지. 번호나 꾸밈말 없이 짧게.",
+            "어긋난 곳이 하나도 없으면 다른 말 없이 ‘없음’이라고만 답해.",
+          ]
+            .filter((line, i, all) => line !== "" || all[i - 1] !== "")
+            .join("\n"),
+        },
+      ],
+      { maxTokens: 3072, temperature: 0.4, effort: "medium", provider, subject: "소설" },
+    );
+    const answer = String(r.text ?? "").trim();
+    const ok = !answer || NOVEL_OK.test(answer);
+    return { ...r, notes: ok ? "" : answer, ok };
   }
 
   return {
@@ -3245,6 +3466,12 @@ Return ONLY JSON matching the schema: {"note":"","summary":"","camera":"","compo
     sfxKnown,
     revisePlot,
     writeScene,
+    continueScene,
+    checkNovel,
+    styleLine,
+    writerModels,
+    writerAutoModel,
+    GROK_WRITER,
     plotScenes,
     writerText,
     glmDecode,

@@ -22,7 +22,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   // ---- keys: stay on the device, can be session-only, can be wiped
   let store = memoryStorage();
   B.configure({ storage: store, reset: true });
-  eq(B.keys.status(), { gemini: false, novelai: false, model: "", grok: false, grokModel: "", planner: "gemini" }, "empty at first");
+  eq(B.keys.status(), { gemini: false, novelai: false, model: "", grok: false, grokModel: "", planner: "gemini", writer: "novelai", writerGrok: "", writerNai: "" }, "empty at first");
   B.keys.set({ gemini: " g-key ", novelai: "Bearer n-token", geminiModel: "" });
   eq([B.keys.get("gemini"), B.keys.get("novelai")], ["g-key", "n-token"], "trimmed, Bearer prefix removed");
   ok(store.getItem("manga-studio-keys-v1").includes("n-token"), "remembered when asked");
@@ -684,7 +684,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   eq([r.text, r.model, r.cut], [plotText, "glm-4-6", false], "the plot comes back without the model's thinking");
   ok(calls[0].url === "https://text.novelai.net/oa/v1/chat/completions" && calls[0].options.headers.Authorization === "Bearer pst-writer-777" && !calls[0].url.includes("pst-writer"), "NovelAI's chat endpoint with the token in a header, never in the URL");
   ok(plotCall.model === "glm-4-6" && plotCall.max_tokens === 2048 && plotCall.enable_thinking === false && plotCall.messages.length === 2 && plotCall.messages[0].role === "system", "an instruction-following model, the longest answer NovelAI allows, no thinking to eat it, rules as the system message");
-  ok(/일반 독자용 만화의 원작/.test(plotCall.messages[0].content) && /옷차림, 눈에 보이는 행동, 짧은 대사/.test(plotCall.messages[0].content), "the writer rules: general audience, written so it can be drawn");
+  ok(/이야기의 플롯\(줄거리 설계\)을 짜는 작가/.test(plotCall.messages[0].content) && /소설 문장으로 길게 풀어 쓰지 마/.test(plotCall.messages[0].content), "the plotter rules: general audience, fill the shape, not prose");
   ok(plotCall.messages[1].content.includes("이 등장인물로 써 (이름 그대로, 생김새는 적힌 태그만 우리말로 풀어서, 적히지 않은 머리색·옷·종족·나이는 지어내지 말고, 성격과 말투는 그대로 살려서):\n- 꼬마: boy\n- 낚싯대 (소품): rod\n") && plotCall.messages[1].content.includes("1. 장면 제목 — 장소, 시간"), "asked to, the request carries the cast: names and looks, and the plot format");
   ok(plotCall.messages[1].content.endsWith("아이디어:\n바닷가 꼬마가 거대한 문어를 낚다가 친구가 되는 이야기\n/nothink") && plotCall.messages[1].content.includes("아이디어에 나온 인물(이름, 성격, 말투, 관계), 장소, 시대, 사건은 바꾸지 말고 그대로 살려."),
     "the idea comes last, with the rule that its people, places and events are kept");
@@ -756,7 +756,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   r = await B.writeIdea({ cast: ideaCast, place: "해저 왕국", event: "감정에 반응하는 마법" });
   eq([r.text, r.model], ["해저 왕국 축제를 돕던 누리와 세라 앞에서 산호가 마법을 터뜨린다.", "glm-4-6"], "the idea comes back as one plain paragraph: no label, no quotes, no line breaks");
   const ideaBody = JSON.parse(calls[0].options.body), ideaAsk = ideaBody.messages[1].content;
-  ok(calls[0].url === "https://text.novelai.net/oa/v1/chat/completions" && ideaBody.max_tokens === 400 && ideaBody.messages[0].content.startsWith("너는 일반 독자용 만화의 이야기 아이디어를 내는 작가야."), "it is one short NovelAI text request, for a general-audience manga");
+  ok(calls[0].url === "https://text.novelai.net/oa/v1/chat/completions" && ideaBody.max_tokens === 600 && ideaBody.messages[0].content.startsWith("너는 일반 독자용 만화의 이야기 아이디어를 내는 작가야."), "it is one short NovelAI text request, for a general-audience manga");
   ok(ideaAsk.includes("장소: 해저 왕국\n사건: 감정에 반응하는 마법\n") && ideaAsk.includes("- 누리: green lizardfolk, scales, red scarf\n  성격·말투: 장난꾸러기. 반말\n  관계: 세라와 같은 마을\n- 세라: fox furry") && !ideaAsk.includes("낚싯대"),
     "it carries the place, the event and every character with look, personality and ties (props are left out)");
   ok(["소재를 등장인물에 맞춰. 소재에 맞추려고 등장인물의 성격, 말투, 종족, 몸의 특징을 바꾸지 마.", "위 등장인물 2명을 모두, 적힌 이름 그대로 등장시켜. 빠뜨리지 말고, 주요 인물을 새로 만들지도 마.", "관계가 적혀 있지 않은 인물끼리는 관계를 정하지 마", "자연스러운 이유와 사건이 일어나는 계기", "결말은 쓰지 마.", "한두 문장"].every((s) => ideaAsk.includes(s)) && !ideaAsk.includes("다른 방향으로"),
@@ -781,7 +781,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   calls.length = 0;
   script = [chat("통째로 쓴 소설")];
   await B.writeScene({ idea: "i", plot: "자유 줄거리", scene: "자유 줄거리", index: 0, total: 1 });
-  ok(JSON.parse(calls[0].options.body).messages[1].content.includes("이 플롯 전체를 소설 문장으로 써 줘. 1500~2000자"), "a plot without scenes is written in one go, longer");
+  ok(JSON.parse(calls[0].options.body).messages[1].content.includes("이 플롯 전체를 소설 문장으로 써 줘. 2500~3500자"), "a plot without scenes is written in one go, longer");
   // a model that is gone: the list of models decides, once
   calls.length = 0;
   script = [response(404, { statusCode: 404, message: "Model not found" }), response(200, { object: "list", data: [{ id: "glm-4-5" }, { id: "llama-3-erato-v1" }] }), chat("새 모델로 쓴 플롯")];
@@ -842,7 +842,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
   eq([r.text, r.from], ["1. 출항 — 부두, 아침\n등장: 누리\n\n2. 입질 — 바다", "choices[0].message.reasoning_text"], "text under an unexpected name is found, and where it was is reported");
   script = [reply({ content: { type: "text", text: "1. 출항" } })];
   eq((await B.writePlot({ idea: "x" })).text, "1. 출항", "text sent as one part object is read");
-  script = [response(200, { id: "c", object: "chat.completion", model: "glm-4-6", prompt: "[gMASK]<sop><|system|>\n너는 일반 독자용 만화의 원작을 쓰는 작가야. 한국어로 써.\n만화로 그리기 좋게 써<|user|>\n아이디어:\n바닷가 꼬마 이야기", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "" } }], usage: { prompt_tokens: 120, completion_tokens: 1 } })];
+  script = [response(200, { id: "c", object: "chat.completion", model: "glm-4-6", prompt: "[gMASK]<sop><|system|>\n너는 한국어로 이야기의 플롯(줄거리 설계)을 짜는 작가야. 일반 독자용으로 써.\n요청한 형식만 채우고<|user|>\n아이디어:\n바닷가 꼬마 이야기", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "" } }], usage: { prompt_tokens: 120, completion_tokens: 1 } })];
   e = await B.writePlot({ idea: "바닷가 꼬마 이야기" }).catch((x) => x);
   ok(/답은 왔는데 본문 칸이 비어 있었어/.test(e.message) && e.message.includes("구조: id(1) object(15) model(7) prompt(") && e.message.includes("choices[0].message.content(0)") && e.message.includes("usage.prompt_tokens"),
     `our own request coming back is not taken for the answer; the reply's layout is shown: ${e.message}`);
@@ -949,7 +949,7 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
     const asked16 = JSON.parse(calls[0].options.body).messages[1].content;
     ok(asked16.includes(`고칠 부분 (2/${cuts16.length}):\n${second.trim()}\n\n수정사항:\n대사를 더 급하게`) && asked16.includes("소설 전체 (참고용):\n" + novel16.slice(0, 40)) && asked16.includes("다른 말 없이 ‘그대로’라고만 답해") && asked16.includes("앞의 1부분은 이미 고쳤어") && asked16.includes("이 등장인물로 써") && asked16.includes("동물 수인(퍼리)") && asked16.includes("전체 플롯:\n1. 동굴"),
       "the request: the plot, the whole novel, the cast, the part, the notes, and the rules (answer ‘그대로’ if nothing applies; do not repeat what earlier parts already did)");
-    ok(JSON.parse(calls[0].options.body).max_tokens === 2048 && JSON.parse(calls[0].options.body).temperature === 0.6, "one answer's length; as steady as a plot revision");
+    ok(JSON.parse(calls[0].options.body).max_tokens === 2048 && JSON.parse(calls[0].options.body).temperature === 0.6, "NovelAI's longest answer (2,048 tokens, its limit), and as steady (low temperature) as a plot revision");
     calls.length = 0;
     await assert.rejects(ask16({ notes: "  " }), /소설 수정사항을 적어/); checks++;
     eq([(await ask16({ part: "  \n" })).same, calls.length], [true, 0], "an empty part is not sent");
@@ -978,6 +978,106 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
     script = [grokList(xaiModels), priced({ ok: true }, { cost_in_usd_ticks: 1 })];
     ok((await B.checkGrok()).ok, "the page's bookkeeping never stops an answer");
     B.onCost(null);
+    // ---- V6.18: Grok as the prose writer, the style settings, continuation, and 소설 점검 ----
+    B.configure({ storage: memoryStorage(), reset: true });
+    B.keys.set({ grok: "xai-test-0000", grokModel: "grok-4.7" });
+    eq(B.keys.status().writer, "grok", "with a Grok key and no saved choice, Grok writes");
+    const gtext = (text, finish = "stop", model = "grok-4.5") => response(200, { model, choices: [{ index: 0, finish_reason: finish, message: { role: "assistant", content: text } }], usage: { total_tokens: 100 } });
+    calls.length = 0;
+    script = [gtext("말투:\n- 하람: 반말 / 예) \"가자!\"\n\n1. 출항 — 부두, 아침\n등장: 하람\n\n2. 입질 — 바다")];
+    r = await B.writePlot({ idea: "바닷가 아이", style: { genre: "코미디", length: "long" } });
+    const gbody = JSON.parse(calls[0].options.body);
+    ok(calls[0].url === "https://api.x.ai/v1/chat/completions" && calls[0].options.headers.Authorization === "Bearer xai-test-0000" && !calls[0].url.includes("xai-test"), "the writer goes to Grok by default, key in a header");
+    ok(gbody.response_format.type === "text" && !gbody.response_format.json_schema && gbody.reasoning_effort === "low" && gbody.max_completion_tokens === 4096 && gbody.model === "grok-4.5" && gbody.deferred === true,
+      "Grok writes plain prose with thinking kept low, room for a whole plot, on grok-4.5 first, handed over so a phone can leave the page");
+    ok(/플롯\(줄거리 설계\)/.test(gbody.messages[0].content) && gbody.messages[1].content.includes("문체 설정 (지켜 줘): 장르는 코미디") && gbody.messages[1].content.endsWith("아이디어:\n바닷가 아이"), "the style line and idea reach Grok; no /nothink is appended for Grok");
+    ok(["맨 앞에 ‘말투:’ 칸을 두고", "시작 → 사건 → 방해 → 선택 → 반전 → 마무리", "원하는 것:", "방해:", "끝:", "약속은 마무리에서 반드시 매듭지어", "뻔한 전개는 인물의 성격에 맞게 한 번 비틀어"].every((t) => gbody.messages[1].content.includes(t)),
+      "the plot asks for the voices first, the arc, and a want, an obstacle and a change in every scene");
+    eq([r.model, r.cut], ["grok-4.5", false], "the plot comes back with the Grok model that wrote it");
+    eq(B.plotScenes(r.text), ["1. 출항 — 부두, 아침\n등장: 하람", "2. 입질 — 바다"], "the 말투 block is not a scene of its own, nor glued onto scene 1");
+    eq(B.plotScenes("제목: 바다\n\n1. 출항\n\n2. 입질"), ["제목: 바다\n1. 출항", "2. 입질"], "a title before scene 1 still goes with scene 1");
+    calls.length = 0;
+    script = [gtext("부두의 아침. \"가자!\"")];
+    await B.writeScene({ idea: "i", plot: "1. 출항", scene: "1. 출항", index: 0, total: 3, before: "옛".repeat(500) + "새".repeat(12000), style: { length: "short", pov: "3인칭" } });
+    const gscene = JSON.parse(calls[0].options.body);
+    ok(gscene.max_completion_tokens === 6144 && gscene.messages[1].content.includes("이 장면만 소설 문장으로 써 줘. 900~1300자") && gscene.messages[1].content.includes("시점은 3인칭") && !gscene.messages[1].content.includes("장소와 시간을 밝혀"),
+      "a Grok scene: a bigger budget, the short length, the chosen point of view, and no manga place-and-time rule");
+    ok(gscene.messages[1].content.includes("바로 앞에 쓴 글의 끝부분:\n" + "새".repeat(12000) + "\n\n") && !gscene.messages[1].content.includes("옛"), "Grok reads the last 12,000 characters already written, so promises and things carried are not forgotten");
+    ok(["속마음을 다 털어놓는 대사는 빼", "플롯의 ‘말투’대로", "인물이 원하는 걸 쉽게 얻게 하지 마", "다음 장면 일은 미리 쓰지 마"].every((t) => gscene.messages[1].content.includes(t)) && /끝에 교훈이나 요약을 붙이지 말고/.test(gscene.messages[0].content) && /행동이나 대사로 시작해/.test(gscene.messages[0].content),
+      "the scene rules: voices from the plot, no confessing dialogue, nothing won easily, no running ahead; the novelist starts on action and ends without a moral");
+    calls.length = 0;
+    script = [gtext("끊긴 데서 이어지는 부분이야.")];
+    const cont = await B.continueScene({ idea: "i", plot: "p", scene: "1. 출항", soFar: "짧게 끝난 장면이었다." });
+    ok(cont.text === "끊긴 데서 이어지는 부분이야." && JSON.parse(calls[0].options.body).messages[1].content.includes("이어서 더 써") && JSON.parse(calls[0].options.body).messages[1].content.includes("지금까지 쓴 이 장면:\n짧게 끝난 장면이었다."), "a short scene is carried on from where it stopped");
+    calls.length = 0;
+    script = [gtext("2번째 장면: 아픈 동생을 두고 주인공이 그냥 잠들어 버림 — 앞의 약속과 어긋남.")];
+    const bad = await B.checkNovel({ idea: "i", plot: "p", novel: "한참 긴 소설 본문. ".repeat(6) });
+    const checkBody = JSON.parse(calls[0].options.body);
+    ok(!bad.ok && /어긋남/.test(bad.notes) && checkBody.reasoning_effort === "medium" && checkBody.max_completion_tokens === 3072 && checkBody.messages[1].content.includes("앞뒤가 안 맞는 곳만"), "소설 점검 reads harder (medium) and hands back the contradictions it finds as notes");
+    calls.length = 0;
+    script = [gtext("없음")];
+    const good = await B.checkNovel({ idea: "i", plot: "p", novel: "짧은 소설" });
+    ok(good.ok && good.notes === "", "when nothing is wrong it answers ‘없음’ and leaves the notes empty");
+    // grok-4.5 is not there for this key: the planner's model writes, and 4.5 is not asked again this visit
+    B.configure({ reset: true });
+    calls.length = 0;
+    script = [response(404, { code: "Some requested entity was not found", error: "The model grok-4.5 does not exist or your team does not have access to it." }), gtext("1. 다시", "stop", "grok-4.7"), gtext("2. 또", "stop", "grok-4.7")];
+    r = await B.writePlot({ idea: "x" });
+    eq([r.model, calls.length, JSON.parse(calls[1].options.body).model], ["grok-4.7", 2, "grok-4.7"], "a missing grok-4.5 falls back to the planner's model");
+    await B.writePlot({ idea: "y" });
+    eq([calls.length, JSON.parse(calls[2].options.body).model, B.writerAutoModel("grok")], [3, "grok-4.7", "grok-4.7"], "and it is not tried again this visit");
+    // a model chosen for writing goes first
+    B.configure({ reset: true });
+    B.keys.set({ writerGrok: "grok-4.6" });
+    calls.length = 0;
+    script = [gtext("1. 고른 모델", "stop", "grok-4.6")];
+    r = await B.writePlot({ idea: "x" });
+    eq([r.model, JSON.parse(calls[0].options.body).model, B.keys.status().writerGrok], ["grok-4.6", "grok-4.6", "grok-4.6"], "a model chosen for writing (소설 쓰는 모델) is used");
+    assert.throws(() => B.keys.set({ writerGrok: "grok 4!" }), /소설 쓰는 모델 이름/); checks++;
+    B.keys.remove("writerGrok");
+    // the list for the 모델 picker: a key without grok-4.5 shows what it has, and "자동" then means the planner's model
+    B.configure({ reset: true });
+    calls.length = 0;
+    script = [grokList([{ id: "grok-4.7", aliases: [], input_modalities: ["text", "image"], output_modalities: ["text"] }, { id: "grok-imagine-image", aliases: [], input_modalities: ["text"], output_modalities: ["image"] }])];
+    eq([await B.writerModels("grok"), B.writerAutoModel("grok")], [["grok-4.7"], "grok-4.7"], "the picker lists the key's text models; without 4.5 on the list, 자동 means the planner's model");
+    B.configure({ reset: true });
+    script = [grokList([{ id: "grok-4.7", aliases: [] }, { id: "grok-4.5", aliases: [] }])];
+    eq([await B.writerModels("grok"), B.writerAutoModel("grok")], [["grok-4.7", "grok-4.5"], "grok-4.5"], "with 4.5 on the list, 자동 means 4.5");
+    script = [response(500, { error: "x" })];
+    B.configure({ reset: true });
+    eq(await B.writerModels("grok"), [], "no list, no names (the picker keeps 자동 only)");
+    // a saved writer choice overrides the key default; NovelAI then needs its own token
+    B.keys.set({ writer: "novelai" });
+    eq(B.keys.status().writer, "novelai", "a saved 소설 쓰는 AI choice wins over the key default");
+    await assert.rejects(B.writePlot({ idea: "x" }), /NovelAI 토큰을/); checks++;
+    // on NovelAI: at most 2,048 tokens of answer, and the last 3,000 characters of what was written
+    B.keys.set({ novelai: "pst-not-a-real-token-0000" });
+    calls.length = 0;
+    script = [chat("부두의 아침.")];
+    await B.writeScene({ idea: "i", plot: "1. 출항", scene: "1. 출항", index: 1, total: 3, before: "옛".repeat(500) + "새".repeat(3000) });
+    const nscene = JSON.parse(calls[0].options.body);
+    ok(calls[0].url === "https://text.novelai.net/oa/v1/chat/completions" && nscene.max_tokens === 2048 && nscene.messages[1].content.includes("바로 앞에 쓴 글의 끝부분:\n" + "새".repeat(3000) + "\n\n") && !nscene.messages[1].content.includes("옛"),
+      "a NovelAI scene asks for no more than NovelAI gives (2,048 tokens) and reads the last 3,000 characters");
+    eq(B.writerAutoModel("novelai"), "glm-4-6", "자동 on NovelAI is GLM-4.6");
+    // a NovelAI model chosen for writing (e.g. one the list shows) goes first; one the token cannot use falls back to GLM-4.6
+    B.keys.set({ writerNai: "xialong-test" });
+    calls.length = 0;
+    script = [response(404, { statusCode: 404, message: "Model not found" }), chat("1. GLM으로")];
+    r = await B.writePlot({ idea: "x" });
+    eq([JSON.parse(calls[0].options.body).model, JSON.parse(calls[1].options.body).model, r.model], ["xialong-test", "glm-4-6", "glm-4-6"], "a chosen NovelAI model is tried first and falls back to GLM-4.6");
+    calls.length = 0;
+    script = [chat("1. 바로 GLM")];
+    await B.writePlot({ idea: "x" });
+    eq([calls.length, JSON.parse(calls[0].options.body).model], [1, "glm-4-6"], "and is not tried again this visit");
+    B.keys.remove("writerNai");
+    calls.length = 0;
+    script = [response(200, { object: "list", data: [{ id: "glm-4-6" }, { id: "xialong-test" }] })];
+    eq(await B.writerModels("novelai"), ["glm-4-6", "xialong-test"], "the NovelAI picker lists what the token's model list says");
+    // calling with provider:"grok" ignores the saved NovelAI choice (the Grok key is in)
+    calls.length = 0;
+    script = [gtext("1. 다시 Grok")];
+    await B.writePlot({ idea: "x", provider: "grok" });
+    ok(calls[0].url === "https://api.x.ai/v1/chat/completions", "an explicit provider on the call wins over the saved choice");
   }
   console.log(`PASS: ${checks} backend assertions (prompts, parsing, NovelAI request, ZIP, keys, errors, Grok, story writer).`);
 })().catch((e) => { console.error(e); process.exit(1); });

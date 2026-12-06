@@ -1492,6 +1492,7 @@ ${
   }
   function showShare() {
     document.body.classList.toggle("is-guest", !!share);
+    renderWriterAI(); // the note under the writer leaves out money for a guest
     document.querySelectorAll("[data-share-chip]").forEach((el) => {
       el.hidden = true; // always hidden for guests so they don't notice
     });
@@ -2195,6 +2196,7 @@ ${
     // Buttons and notes name the AI that will actually be used ("Gemini로", "Grok으로").
     document.querySelectorAll("[data-ai]").forEach((el) => (el.textContent = ai[el.dataset.ai] ?? ai.name));
     showSpend();
+    renderWriterAI(); // with a new key the writer's default AI may change
   }
   function openKeys(message = "") {
     status();
@@ -2273,6 +2275,47 @@ ${
     $("writer-use-cast").checked = w.useCast;
     $("writer-use-cast").disabled = !names.length && !w.useCast;
     $("writer-cast-names").textContent = names.length ? `(${names.join(", ")})` : "(목록이 비어 있어)";
+    renderWriterAI();
+  }
+  /* The AI picker, its model and 문체 설정 follow the project (the model is kept on this device); also run when the
+     keys or the sharing change, since the default AI and the note under it depend on them. */
+  function renderWriterAI() {
+    const w = state.writer,
+      prov = w.provider || B.keys.status().writer || "grok";
+    if ($("writer-ai").value !== prov) $("writer-ai").value = prov;
+    renderWriterModels(prov);
+    for (const [id, key] of [["writer-length", "length"], ["writer-genre", "genre"], ["writer-mood", "mood"], ["writer-pov", "pov"], ["writer-dialogue", "dialogue"]])
+      if ($(id).value !== (w.style?.[key] || "")) $(id).value = w.style?.[key] || "";
+    $("writer-ai-hint").textContent =
+      prov === "novelai"
+        ? "NovelAI 구독의 텍스트 생성을 써서 Anlas가 안 들어. ‘⚙ API 연결’의 NovelAI 토큰을 써."
+        : // a guest on lent keys is not told about money (V6.17)
+          `Grok으로 써.${share ? "" : " 소설 한 편에 몇백 원쯤 들어."} ‘⚙ API 연결’의 Grok 키를 써. 다 쓰면 앞뒤가 안 맞는 곳도 한 번 점검해.`;
+  }
+  /* 소설 쓰는 모델: "자동" (what the backend tries first) and the models the chosen AI lists for this key, fetched
+     once a visit when the writer is opened. The choice is kept on this device, like the planner's. */
+  const writerModelLists = { grok: null, novelai: null };
+  let writerModelWait = "";
+  const writerModelKey = (prov) => (prov === "grok" ? "writerGrok" : "writerNai");
+  function renderWriterModels(prov) {
+    const sel = $("writer-model"),
+      chosen = B.keys.status()[writerModelKey(prov)] || "",
+      auto = B.writerAutoModel(prov),
+      ids = [...new Set([...(chosen ? [chosen] : []), ...(writerModelLists[prov] || [])])],
+      html = `<option value="">자동${auto ? ` (${esc(auto)})` : ""}</option>${ids.map((id) => `<option value="${esc(id)}">${esc(id)}</option>`).join("")}`;
+    if (sel.dataset.html !== html) (sel.innerHTML = html), (sel.dataset.html = html);
+    if (sel.value !== chosen) sel.value = chosen;
+  }
+  async function loadWriterModels(prov) {
+    const st = B.keys.status();
+    if (writerModelLists[prov] || writerModelWait === prov || !(prov === "grok" ? st.grok : st.novelai)) return;
+    writerModelWait = prov;
+    try {
+      writerModelLists[prov] = await B.writerModels(prov);
+    } finally {
+      writerModelWait = "";
+    }
+    renderWriter(false);
   }
   /* The idea helper (소재 도우미): who is in this story, and the material drawn or chosen for them (topics.js).
      Nothing here asks an AI; only "이 소재로 쓰기" does. */
@@ -3260,8 +3303,8 @@ ${
         await job();
         writerNote = "";
       } catch (e) {
-        if (e.provider) writerNote = "⚠ " + e.message; // NovelAI's answer, kept on screen; a missing idea is only a toast
-        toast(e.message || "NovelAI 요청이 실패했어.", true);
+        if (e.provider) writerNote = "⚠ " + e.message; // the AI's answer, kept on screen; a missing idea is only a toast
+        toast(e.message || "요청이 실패했어.", true);
       } finally {
         setBusy(false);
         renderWriter();
@@ -3276,7 +3319,19 @@ ${
           ? state.globals.cast.filter((c) => c.name && !w.helper.skip.includes(c.id))
           : state.globals.cast.filter((c) => c.name && c.name.length >= 2 && text.includes(c.name)),
         nonhuman = M ? cast.filter((c) => c.kind === "character" && M.nonhuman(c)).map((c) => c.id) : [];
-      return { cast, furry: state.globals.furry === true, nonhuman };
+      return { cast, furry: state.globals.furry === true, nonhuman, style: w.style, provider: w.provider || undefined };
+    };
+    // Which AI writes now: the saved choice, or the backend's default (Grok when its key is in, else NovelAI).
+    const writerProvider = () => state.writer.provider || B.keys.status().writer || "grok";
+    // "Grok이 쓰는 중", "NovelAI가 쓰는 중": the particle follows the name.
+    const writerSubj = (prov = writerProvider()) => (prov === "novelai" ? "NovelAI가" : "Grok이");
+    // 소설 점검 is done by Grok whenever its key is in (it is a careful reading, and a short answer), else by NovelAI.
+    const checkProvider = () => (B.keys.status().grok ? "grok" : "novelai");
+    // Found problems are added under what is already in 소설 수정사항, never over it.
+    const addNovelNotes = (w, found) => {
+      const had = $("novel-notes").value.trim();
+      w.novelNotes = ((had ? had + "\n" : "") + found).slice(0, 2000);
+      $("novel-notes").value = w.novelNotes;
     };
     // What went to the writer last time, under it: a novel that ignores the cast is often one that never got it.
     const sentNote = (w, who) => {
@@ -3339,13 +3394,13 @@ ${
     /* The only place the helper asks the AI. A failed request leaves the idea as it was; a replaced idea is
        kept for "이전 아이디어". */
     const askIdea = (subject) =>
-      writerCall("NovelAI가 아이디어를 쓰는 중…", async () => {
+      writerCall(`${writerSubj()} 아이디어를 쓰는 중…`, async () => {
         const w = writer(),
           people = helperPeople();
         w.idea = $("story-idea").value.slice(0, 5000);
         const again = JSON.stringify(w.ideaFrom) === JSON.stringify(subject) && w.idea.trim(),
           before = historyEntry(),
-          r = await B.writeIdea({ ...subject, cast: people, avoid: again ? w.idea : "", furry: state.globals.furry === true, nonhuman: M ? people.filter((c) => M.nonhuman(c)).map((c) => c.id) : [] });
+          r = await B.writeIdea({ ...subject, cast: people, avoid: again ? w.idea : "", furry: state.globals.furry === true, nonhuman: M ? people.filter((c) => M.nonhuman(c)).map((c) => c.id) : [], provider: w.provider || undefined });
         remember(before);
         const replaced = w.idea.trim() && w.idea.trim() !== r.text;
         if (replaced) w.ideaPrev = w.idea;
@@ -3377,6 +3432,45 @@ ${
       persist();
       renderWriter(false);
     };
+    // The AI that writes: saved in the project and in the keys (so the backend's default follows it too).
+    $("writer-ai").onchange = (e) => {
+      const val = e.target.value === "novelai" ? "novelai" : "grok";
+      writer().provider = val;
+      try {
+        B.keys.set({ writer: val });
+      } catch {
+        /* ignore */
+      }
+      persist();
+      renderWriter(false);
+      loadWriterModels(val);
+    };
+    $("writer-model").onchange = (e) => {
+      const prov = writerProvider(),
+        key = writerModelKey(prov),
+        val = e.target.value;
+      try {
+        if (val) B.keys.set({ [key]: val });
+        else B.keys.remove(key);
+      } catch (err) {
+        toast(err.message, true);
+      }
+      renderWriter(false);
+    };
+    // The model list is fetched when the writer is opened, once a visit.
+    $("writer").addEventListener("toggle", () => $("writer").open && (renderWriterAI(), loadWriterModels(writerProvider())));
+    // 문체 설정: genre, mood, point of view, dialogue amount, length. Each goes straight to the writer.
+    for (const [id, key] of [
+      ["writer-length", "length"],
+      ["writer-genre", "genre"],
+      ["writer-mood", "mood"],
+      ["writer-pov", "pov"],
+      ["writer-dialogue", "dialogue"],
+    ])
+      $(id).onchange = (e) => {
+        writer().style[key] = e.target.value;
+        persist();
+      };
     const addPlot = (w, r, notes) => {
       writerFrom = /^(content|token_ids)$/.test(r.from || "content") ? "" : r.from;
       w.plots.push({ text: r.text.slice(0, 20000), notes });
@@ -3386,7 +3480,7 @@ ${
       persist();
     };
     $("gen-plot").onclick = () =>
-      writerCall("NovelAI가 플롯을 짜는 중…", async () => {
+      writerCall(`${writerSubj()} 플롯을 짜는 중…`, async () => {
         const w = writer();
         w.idea = $("story-idea").value.slice(0, 5000);
         if (!w.idea.trim()) throw Error("아이디어를 먼저 적어 줘.");
@@ -3399,7 +3493,7 @@ ${
         toast(`플롯을 만들었어 (${w.model}).${r.cut ? " 길이 제한에 걸려 끝이 잘렸을 수 있어." : ""} 고칠 게 있으면 수정사항에 적고 ‘플롯 고치기’를 눌러 줘.${sentNote(w, who)}`);
       });
     $("revise-plot").onclick = () =>
-      writerCall("NovelAI가 플롯을 고치는 중…", async () => {
+      writerCall(`${writerSubj()} 플롯을 고치는 중…`, async () => {
         const w = writer(),
           notes = $("plot-notes").value.trim();
         if (!w.plots.length) throw Error("고칠 플롯이 없어. 먼저 ‘플롯 만들기’를 눌러 줘.");
@@ -3414,7 +3508,7 @@ ${
         toast(`플롯 ${w.plots.length}번째 버전이야.${r.cut ? " 길이 제한에 걸려 끝이 잘렸을 수 있어." : ""} 마음에 안 들면 ‘◀ 이전’으로 돌아가.`);
       });
     $("gen-novel").onclick = () =>
-      writerCall("NovelAI가 소설을 쓰는 중…", async () => {
+      writerCall(`${writerSubj()} 소설을 쓰는 중…`, async () => {
         const w = writer(),
           plot = w.plots[w.plotIndex]?.text || "";
         if (!plot.trim()) throw Error("먼저 플롯을 만들거나 적어 줘.");
@@ -3422,7 +3516,10 @@ ${
         const before = historyEntry(),
           scenes = B.plotScenes(plot),
           who = writerWho(w, `${w.idea}\n${plot}`),
-          missing = sentNote(w, who);
+          missing = sentNote(w, who),
+          subj = writerSubj(),
+          // About how long a scene should be, from the 길이 setting, so a thin scene can be carried on.
+          minLen = { short: 700, "": 1200, long: 1800 }[w.style?.length] || 1200;
         let novel = "",
           cut = false,
           written = 0;
@@ -3431,10 +3528,20 @@ ${
         try {
           for (const [i, scene] of scenes.entries()) {
             if (batch.stop) break;
-            $("busy-label").textContent = `NovelAI가 소설을 쓰는 중 ${i + 1}/${scenes.length}`;
+            $("busy-label").textContent = scenes.length > 1 ? `${subj} 소설을 쓰는 중 ${i + 1}/${scenes.length}` : `${subj} 소설을 쓰는 중…`;
             const r = await B.writeScene({ idea: w.idea, plot, scene, index: i, total: scenes.length, before: novel, ...who });
+            let sceneText = r.text;
+            // A scene that came back short (and was not cut at the length limit) is carried on, up to twice,
+            // rather than left thin — the reason a short setting still reads as a real scene.
+            for (let more = 0; more < 2 && !r.cut && !batch.stop && sceneText.length < minLen; more++) {
+              $("busy-label").textContent = `${subj} 이어서 쓰는 중${scenes.length > 1 ? ` ${i + 1}/${scenes.length}` : ""}…`;
+              const c = await B.continueScene({ idea: w.idea, plot, scene, soFar: sceneText, ...who });
+              if (c.cut || !c.text.trim() || sceneText.includes(c.text.trim())) break;
+              sceneText += (/\n$/.test(sceneText) ? "" : "\n") + c.text;
+              if (c.cut) break;
+            }
             if (!written) (remember(before), (w.novelPrev = "")); // one undo step for the whole novel, taken when it starts to change
-            novel = (novel ? novel + "\n\n" : "") + r.text;
+            novel = (novel ? novel + "\n\n" : "") + sceneText;
             written++;
             cut ||= r.cut;
             w.model = r.model;
@@ -3452,14 +3559,28 @@ ${
           $("stop-batch").hidden = true;
         }
         if (written < scenes.length) return toast(`장면 ${written}/${scenes.length}개까지 쓰고 멈췄어. 쓴 부분은 남겨 뒀어.`);
-        toast(`소설을 썼어: 장면 ${scenes.length}개, ${novel.length.toLocaleString()}자.${cut ? " 어떤 장면은 길이 제한에 걸려 끝이 잘렸을 수 있어." : ""} 고칠 게 있으면 소설 수정사항에 적고 ‘소설 고치기’를 눌러 줘.${missing}`);
+        // Read once more against the plot and the cast (V6.18): what does not add up goes into 소설 수정사항.
+        // A failed check leaves the novel as written; it can be run again with 🔎 소설 점검.
+        let checked = " 고칠 게 있으면 소설 수정사항에 적고 ‘소설 고치기’를 눌러 줘.";
+        try {
+          $("busy-label").textContent = `${writerSubj(checkProvider())} 앞뒤가 맞는지 점검하는 중…`;
+          const c = await B.checkNovel({ idea: w.idea, plot, novel: w.novel, ...who, provider: checkProvider() });
+          if (!c.ok) {
+            addNovelNotes(w, c.notes);
+            persist();
+            checked = " 앞뒤가 안 맞는 곳을 ‘소설 수정사항’에 적어 뒀어. 보고 ‘소설 고치기’를 눌러.";
+          } else checked = " 앞뒤가 어긋난 곳은 못 찾았어." + checked;
+        } catch (e) {
+          checked = ` 앞뒤 점검은 못 했어 (${e.message}). ‘🔎 소설 점검’으로 다시 할 수 있어.`;
+        }
+        toast(`소설을 썼어: 장면 ${scenes.length}개, ${novel.length.toLocaleString()}자.${cut ? " 어떤 장면은 길이 제한에 걸려 끝이 잘렸을 수 있어." : ""}${checked}${missing}`);
       });
     /* 소설 고치기: the novel on screen, revised by the notes part by part (about 1,200 characters each; one answer
        holds about 2,000). A part the notes do not touch stays word for word. One undo step, and the novel as
        it was before stays one tap away (↶ 고치기 전 소설). */
     $("novel-notes").oninput = () => ((writer().novelNotes = $("novel-notes").value.slice(0, 2000)), persist());
     $("revise-novel").onclick = () =>
-      writerCall("NovelAI가 소설을 고치는 중…", async () => {
+      writerCall(`${writerSubj()} 소설을 고치는 중…`, async () => {
         const w = writer(),
           notes = $("novel-notes").value.trim();
         w.novel = $("story-output").value.slice(0, 60000);
@@ -3477,8 +3598,9 @@ ${
         batch = { stop: false, stopLabel: "지금 고치는 부분까지만 하고 멈출게…" };
         $("stop-batch").hidden = parts.length < 2;
         try {
+          const subj = writerSubj();
           for (let i = 0; i < parts.length && !batch.stop; i++) {
-            $("busy-label").textContent = parts.length > 1 ? `NovelAI가 소설을 고치는 중 ${i + 1}/${parts.length}` : "NovelAI가 소설을 고치는 중…";
+            $("busy-label").textContent = parts.length > 1 ? `${subj} 소설을 고치는 중 ${i + 1}/${parts.length}` : `${subj} 소설을 고치는 중…`;
             const r = await B.reviseNovelPart({ idea: w.idea, plot, novel: parts.join(""), part: parts[i], index: i, total: parts.length, notes, ...who });
             asked++;
             w.model = r.model;
@@ -3512,6 +3634,22 @@ ${
             .join(" "),
           !changed,
         );
+      });
+    // 소설 점검: read the novel against the plot and cast, and put any contradictions into 소설 수정사항.
+    $("check-novel").onclick = () =>
+      writerCall(`${writerSubj(checkProvider())} 소설을 점검하는 중…`, async () => {
+        const w = writer(),
+          plot = w.plots[w.plotIndex]?.text || "";
+        w.novel = $("story-output").value.slice(0, 60000);
+        if (!w.novel.trim()) throw Error("점검할 소설이 없어. 먼저 소설을 써 줘.");
+        const who = writerWho(w, `${w.idea}\n${plot}\n${w.novel}`);
+        sentNote(w, who);
+        const r = await B.checkNovel({ idea: w.idea, plot, novel: w.novel, ...who, provider: checkProvider() });
+        persist();
+        if (r.ok) return toast("앞뒤가 어긋나는 곳은 못 찾았어. 큰 모순은 없어 보여.");
+        addNovelNotes(w, r.notes);
+        persist();
+        toast("앞뒤가 안 맞는 곳을 ‘소설 수정사항’에 적어 뒀어. 보고 ‘소설 고치기’를 눌러.");
       });
     $("novel-back").onclick = () => {
       const w = writer();

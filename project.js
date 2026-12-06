@@ -319,6 +319,15 @@
       novelNotes: text(w.novelNotes, 2000), // 소설 수정사항
       novelPrev: text(w.novelPrev, 60000), // the novel before the last 소설 고치기 (↶ 고치기 전 소설)
       model: text(w.model, 80),
+      // The AI that writes (빈 값 = 키에 따라 자동), and the 문체 설정 (장르·분위기·시점·대사량·길이).
+      provider: w.provider === "grok" || w.provider === "novelai" ? w.provider : "",
+      style: {
+        genre: text(w.style?.genre, 40),
+        mood: text(w.style?.mood, 40),
+        pov: text(w.style?.pov, 40),
+        dialogue: text(w.style?.dialogue, 40),
+        length: ["short", "long"].includes(w.style?.length) ? w.style.length : "",
+      },
       useCast: w.useCast === true, // write with the project's cast list (off: the idea decides who is in it)
       // The idea helper: what is drawn or chosen (names from topics.js), which characters sit this story out,
       // the idea that was replaced last (to get it back), and the subject the current idea was written from.

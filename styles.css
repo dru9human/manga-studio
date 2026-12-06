@@ -1879,6 +1879,24 @@ body.text-editing[data-pane="page"]:not(.is-busy) .toast {
 .idea-tools:not(:has(button:not([hidden]))) {
   display: none;
 }
+/* V6.18 소설 쓰기: the writer's AI and style settings, two to a row */
+.writer-opts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 6px 0;
+}
+.writer-opts .mini-label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.writer-style {
+  margin: 4px 0;
+}
+.writer-style > summary {
+  font-size: 0.86em;
+}
 /* V6.13 ✦ AI로 고치기: the request dialog and the result above the page */
 .fix-dialog textarea {
   min-height: 84px;
