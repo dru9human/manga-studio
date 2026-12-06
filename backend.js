@@ -181,10 +181,10 @@
   /* The AI that writes the idea, plot and novel. Grok by default when its key is in, NovelAI otherwise.
      A saved choice (⚙ API 연결) wins. */
   const WRITERS = ["grok", "novelai"];
+  /* NovelAI writes the novel (V6.18.1). Grok's prose did not come through in use, so it is no longer the
+     default or a choice on the page; a call that names provider "grok" still reaches it (kept for a later try). */
   function writerProviderId() {
-    const chosen = keys.get("writer");
-    if (WRITERS.includes(chosen)) return chosen;
-    return keys.get("grok") ? "grok" : "novelai";
+    return "novelai";
   }
   /* The AI that splits the story, finds the cast and places the lettering. Without a saved choice it is
      the one that has a key (Gemini when both or neither do, as before). */

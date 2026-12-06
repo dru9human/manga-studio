@@ -2277,20 +2277,14 @@ ${
     $("writer-cast-names").textContent = names.length ? `(${names.join(", ")})` : "(목록이 비어 있어)";
     renderWriterAI();
   }
-  /* The AI picker, its model and 문체 설정 follow the project (the model is kept on this device); also run when the
-     keys or the sharing change, since the default AI and the note under it depend on them. */
+  /* NovelAI writes the novel (V6.18.1: Grok no longer does). Its model and 문체 설정 follow the project (the model
+     is kept on this device); also run when the keys or the sharing change, since the model list depends on the token. */
   function renderWriterAI() {
-    const w = state.writer,
-      prov = w.provider || B.keys.status().writer || "grok";
-    if ($("writer-ai").value !== prov) $("writer-ai").value = prov;
-    renderWriterModels(prov);
+    const w = state.writer;
+    renderWriterModels("novelai");
     for (const [id, key] of [["writer-length", "length"], ["writer-genre", "genre"], ["writer-mood", "mood"], ["writer-pov", "pov"], ["writer-dialogue", "dialogue"]])
       if ($(id).value !== (w.style?.[key] || "")) $(id).value = w.style?.[key] || "";
-    $("writer-ai-hint").textContent =
-      prov === "novelai"
-        ? "NovelAI 구독의 텍스트 생성을 써서 Anlas가 안 들어. ‘⚙ API 연결’의 NovelAI 토큰을 써."
-        : // a guest on lent keys is not told about money (V6.17)
-          `Grok으로 써.${share ? "" : " 소설 한 편에 몇백 원쯤 들어."} ‘⚙ API 연결’의 Grok 키를 써. 다 쓰면 앞뒤가 안 맞는 곳도 한 번 점검해.`;
+    $("writer-ai-hint").textContent = "NovelAI 구독의 텍스트 생성으로 써서 Anlas가 안 들어. ‘⚙ API 연결’의 NovelAI 토큰을 써. 다 쓰면 앞뒤가 안 맞는 곳도 한 번 점검해.";
   }
   /* 소설 쓰는 모델: "자동" (what the backend tries first) and the models the chosen AI lists for this key, fetched
      once a visit when the writer is opened. The choice is kept on this device, like the planner's. */
@@ -3319,14 +3313,13 @@ ${
           ? state.globals.cast.filter((c) => c.name && !w.helper.skip.includes(c.id))
           : state.globals.cast.filter((c) => c.name && c.name.length >= 2 && text.includes(c.name)),
         nonhuman = M ? cast.filter((c) => c.kind === "character" && M.nonhuman(c)).map((c) => c.id) : [];
-      return { cast, furry: state.globals.furry === true, nonhuman, style: w.style, provider: w.provider || undefined };
+      return { cast, furry: state.globals.furry === true, nonhuman, style: w.style, provider: "novelai" };
     };
-    // Which AI writes now: the saved choice, or the backend's default (Grok when its key is in, else NovelAI).
-    const writerProvider = () => state.writer.provider || B.keys.status().writer || "grok";
-    // "Grok이 쓰는 중", "NovelAI가 쓰는 중": the particle follows the name.
-    const writerSubj = (prov = writerProvider()) => (prov === "novelai" ? "NovelAI가" : "Grok이");
-    // 소설 점검 is done by Grok whenever its key is in (it is a careful reading, and a short answer), else by NovelAI.
-    const checkProvider = () => (B.keys.status().grok ? "grok" : "novelai");
+    // NovelAI writes, revises and checks the novel (V6.18.1). A project saved with "grok" as its writer is read the
+    // same way; the field is kept so an older file still opens unchanged.
+    const writerProvider = () => "novelai";
+    const writerSubj = () => "NovelAI가";
+    const checkProvider = () => "novelai";
     // Found problems are added under what is already in 소설 수정사항, never over it.
     const addNovelNotes = (w, found) => {
       const had = $("novel-notes").value.trim();
@@ -3400,7 +3393,7 @@ ${
         w.idea = $("story-idea").value.slice(0, 5000);
         const again = JSON.stringify(w.ideaFrom) === JSON.stringify(subject) && w.idea.trim(),
           before = historyEntry(),
-          r = await B.writeIdea({ ...subject, cast: people, avoid: again ? w.idea : "", furry: state.globals.furry === true, nonhuman: M ? people.filter((c) => M.nonhuman(c)).map((c) => c.id) : [], provider: w.provider || undefined });
+          r = await B.writeIdea({ ...subject, cast: people, avoid: again ? w.idea : "", furry: state.globals.furry === true, nonhuman: M ? people.filter((c) => M.nonhuman(c)).map((c) => c.id) : [], provider: "novelai" });
         remember(before);
         const replaced = w.idea.trim() && w.idea.trim() !== r.text;
         if (replaced) w.ideaPrev = w.idea;
@@ -3432,22 +3425,8 @@ ${
       persist();
       renderWriter(false);
     };
-    // The AI that writes: saved in the project and in the keys (so the backend's default follows it too).
-    $("writer-ai").onchange = (e) => {
-      const val = e.target.value === "novelai" ? "novelai" : "grok";
-      writer().provider = val;
-      try {
-        B.keys.set({ writer: val });
-      } catch {
-        /* ignore */
-      }
-      persist();
-      renderWriter(false);
-      loadWriterModels(val);
-    };
     $("writer-model").onchange = (e) => {
-      const prov = writerProvider(),
-        key = writerModelKey(prov),
+      const key = writerModelKey("novelai"),
         val = e.target.value;
       try {
         if (val) B.keys.set({ [key]: val });

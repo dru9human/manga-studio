@@ -1299,8 +1299,7 @@ def run_desktop(browser, url, mocks):
     # --- the story writer: idea → plot → revision → versions → novel scene by scene → the story box
     others = (len(mocks.gemini), len(mocks.grok), len(mocks.novelai))
     page.click("#writer summary")
-    ok(page.input_value("#writer-ai") == "grok", "with a Grok key in, Grok is the writer by default")
-    page.select_option("#writer-ai", "novelai")  # exercise the NovelAI text path below; the Grok path is checked after
+    ok(page.locator("#writer-ai").count() == 0 and "NovelAI" in page.inner_text("#writer-ai-hint"), "NovelAI writes the novel even with a Grok key in (V6.18.1: no AI picker)")
     ok(page.inner_text("#plot-version") == "아직 없음" and page.is_disabled("#plot-prev") and page.is_disabled("#plot-next"), "the writer starts empty")
     page.evaluate("document.querySelector('#toast').textContent = ''")
     page.click("#gen-plot")
@@ -1354,8 +1353,10 @@ def run_desktop(browser, url, mocks):
     page.wait_for_function("document.querySelector('#toast').textContent.includes('소설을 썼어')", timeout=30000)
     page.wait_for_selector("#busy-status", state="hidden")
     ok(any("지금 소설을 새로 쓴 소설로 바꿀까" in d for d in dialogs), "writing again asks before replacing the novel")
-    scenes = [r["body"]["messages"][1]["content"] for r in mocks.writer[start:]]
+    sent = [r["body"]["messages"][1]["content"] for r in mocks.writer[start:]]
+    scenes = sent[:-1]  # V6.18: the last request is the 앞뒤 점검 of the finished novel
     ok(len(scenes) == 3 and all("이 장면만 소설 문장으로" in t for t in scenes) and [t.count("이번에 쓸 부분 (") for t in scenes] == [1, 1, 1], "the novel is written one scene at a time")
+    ok("앞뒤가 안 맞는 곳만" in sent[-1] and "소설:\n장면 1 본문." in sent[-1], "then the whole novel is checked once against the plot")
     ok(all("- 누리: 사람이 아님 · green lizardfolk" in t and "성격과 말투를 목록대로 지켜" in t and t.index("이 등장인물로 써") > t.index("전체 플롯:") for t in scenes), "with the cast list on, each scene knows how the characters look")
     ok("바로 앞에 쓴 글의 끝부분:\n장면 1 본문." in scenes[1] and "바로 앞에 쓴 글" not in scenes[0] and "내일 또 놀자!" in scenes[0], "each scene sees the end of the one before, and the plot as edited by hand")
     novel = page.input_value("#story-output")
@@ -1417,10 +1418,7 @@ def run_desktop(browser, url, mocks):
     saved = json.loads(saved_text)["writer"]
     ok([v["notes"] for v in saved["plots"]] == ["", note] and saved["novel"] == novel and saved["model"] == "glm-4-6", "the project file keeps the writer's work")
     ok(NOVELAI_TOKEN not in saved_text and GROK_KEY not in saved_text and GEMINI_KEY not in saved_text, "and holds no key")
-    grok_new = mocks.grok[others[1]:]
-    ok((len(mocks.gemini), len(mocks.novelai)) == (others[0], others[2]) and [g["method"] for g in grok_new].count("POST") == 1
-       and all(g["method"] == "GET" or "앞뒤가 안 맞는 곳만" in g["body"]["messages"][1]["content"] for g in grok_new),
-       "the writer used NovelAI's text API; nothing went to Gemini or the image API, and Grok only read the finished novel once (앞뒤 점검)")
+    ok((len(mocks.gemini), len(mocks.grok), len(mocks.novelai)) == others, "the writer used only NovelAI's text API, the 앞뒤 점검 included: nothing went to Gemini, Grok or the image API")
     page.screenshot(path=str(SHOTS / "desktop_writer.png"), full_page=False)
     # NovelAI's second real reply had its text under another name: it is found, and where is shown
     mocks.writer_script = [{"content": "", "reasoning_text": Mocks.PLOT.replace("내일 또 와.", "다른 칸에서 온 플롯")}]
@@ -1494,26 +1492,15 @@ def run_desktop(browser, url, mocks):
     ok(page.locator("#cast-list img[data-cast-sheet-img='1']").count() == 1 and page.input_value("#cast-list .cast-item >> nth=0 >> [data-cast-field='personality']") == "착하지만 지독한 장난꾸러기.\n반말, 바다 말장난",
        "the sheet and the personality are kept with the project")
 
-    # --- V6.18: the same writer on Grok — routed to xAI as plain prose, not NovelAI
+    # --- V6.18: 소설 점검 by hand reads the novel for contradictions (nothing wrong here → a calm toast); on NovelAI
     page.click("#writer summary")  # the reload above collapsed the writer; open it before touching its controls
-    page.select_option("#writer-ai", "grok")
-    ok(state_now(page)["writer"]["provider"] == "grok" and "Grok" in page.inner_text("#writer-ai-hint"), "the writer AI is switched to Grok and remembered")
-    gstart = len(mocks.grok)
-    page.evaluate("document.querySelector('#toast').textContent = ''")
-    page.click("#gen-plot")
-    page.wait_for_function("document.querySelector('#plot-version').textContent.startsWith('6/6')", timeout=20000)
-    page.wait_for_selector("#busy-status", state="hidden")
-    greq = mocks.grok[-1]
-    ok(greq["url"] == "https://api.x.ai/v1/chat/completions" and greq["body"]["response_format"]["type"] == "text" and "json_schema" not in greq["body"]["response_format"]
-       and greq["body"]["reasoning_effort"] == "low" and "플롯(줄거리 설계)" in greq["body"]["messages"][0]["content"], "on Grok the plot is asked of xAI as plain prose, not a JSON plan")
-    ok("· grok" in page.inner_text("#writer-status").lower() or "grok" in state_now(page)["writer"]["model"].lower(), f"the Grok model shows in the status line: {page.inner_text('#writer-status')}")
-    # 소설 점검: reads the novel for contradictions and fills 소설 수정사항 (nothing wrong here → a calm toast)
+    gstart, wstart = len(mocks.grok), len(mocks.writer)
     page.evaluate("document.querySelector('#toast').textContent = ''")
     page.click("#check-novel")
     page.wait_for_function("document.querySelector('#toast').textContent.includes('모순')", timeout=20000)
     page.wait_for_selector("#busy-status", state="hidden")
-    ok("앞뒤가 안 맞는 곳만" in mocks.grok[-1]["body"]["messages"][1]["content"] and len(mocks.grok) > gstart, "소설 점검 runs on Grok and reads the novel against the plot")
-    page.select_option("#writer-ai", "novelai")  # leave it as the rest of the suite expects
+    ok(len(mocks.writer) == wstart + 1 and "앞뒤가 안 맞는 곳만" in mocks.writer[-1]["body"]["messages"][1]["content"] and len(mocks.grok) == gstart,
+       "소설 점검 runs on NovelAI (V6.18.1) and reads the novel against the plot")
 
     # --- old V5.1 projects (row layouts) still open
     legacy = {"schemaVersion": 5, "title": "old", "story": "옛 프로젝트", "pages": [[{"summary": "a"}, {"summary": "b"}, {"summary": "c"}]],
@@ -3075,7 +3062,6 @@ def run_v616(browser, url, mocks):
 
     # ---- who goes to the writer ----
     page.click("#writer summary")
-    page.select_option("#writer-ai", "novelai")  # V6.18: with a Grok key in, the writer would default to Grok; these cast/furry checks read the NovelAI path (mocks.writer)
     ok(not page.is_checked("#writer-use-cast"), "the cast switch is off at first")
     page.fill("#story-idea", "어느 날 주인공이 동굴을 탐험한다.")
     clear_toast()
@@ -3102,7 +3088,7 @@ def run_v616(browser, url, mocks):
     page.click("#gen-novel")
     toast_has("소설을 썼어")
     busy_done()
-    scenes = [r["body"]["messages"][1]["content"] for r in mocks.writer[start:]]
+    scenes = [r["body"]["messages"][1]["content"] for r in mocks.writer[start:] if "이번에 쓸 부분 (" in r["body"]["messages"][1]["content"]]
     ok(len(scenes) >= 1 and all("이 만화의 인물은 모두 사람이 아니라 동물 수인(퍼리)이야." in t and "- 민우: boy, short white hair" in t and "- 하람: boy" in t and t.index("이 등장인물로 써") > t.index("전체 플롯:") and t.index("이 등장인물로 써") < t.index("이번에 쓸 부분") for t in scenes)
        and "‘소설 고치기’를 눌러 줘" in page.inner_text("#toast") and page.inner_text("#writer-status").endswith("보낸 등장인물: 민우, 하람 (퍼리)"),
        "each scene gets the whole cast (switch on) right before the scene, told they are animal people; the toast points to 소설 고치기")
@@ -3164,11 +3150,6 @@ def run_v616(browser, url, mocks):
     page.screenshot(path=str(SHOTS / "v616_writer.png"))
 
     # ---- what Grok cost ----
-    # (V6.18) the 앞뒤 점검 after each novel above went to Grok, whose key is in: start the bookkeeping over
-    page.click("#api-settings")
-    page.click("#grok-spend-reset")
-    page.click("#close-keys")
-    dialogs.clear()
     mocks.grok_cost = 123000000  # $0.0123
     page.click("#api-settings")
     page.click("#diagnose")
@@ -3373,12 +3354,11 @@ def run_v617(browser, url, mocks):
 
 
 def run_v618(browser, url, mocks):
-    """V6.18: 소설 쓰기 renewed. Grok writes by default (grok-4.5 first), with a model picker for both AIs; 문체 설정
-    and 길이 reach the writer; a short scene is carried on; after the novel, 앞뒤 점검 puts what does not add up
-    into 소설 수정사항; NovelAI asks for no more than it gives."""
+    """V6.18 (V6.18.1: NovelAI only): the model picker lists what the token can use (Xialong too); 문체 설정 and
+    장면 길이 reach the writer; a short scene is carried on; after the novel, 앞뒤 점검 puts what does not add up
+    into 소설 수정사항; NovelAI is asked for no more than it gives; Grok is not asked even with its key in."""
     context = browser.new_context(viewport={"width": 1280, "height": 900})
     mocks.attach(context)
-    mocks.grok_extra_models = [{"id": "grok-4.5", "aliases": [], "input_modalities": ["text", "image"], "output_modalities": ["text"]}]
     page = context.new_page()
     errors, dialogs = [], []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -3395,15 +3375,17 @@ def run_v618(browser, url, mocks):
     clear_toast = lambda: page.evaluate("document.querySelector('#toast').textContent = ''")
     options = lambda: page.evaluate("[...document.querySelectorAll('#writer-model option')].map(o => [o.value, o.textContent])")
     page.evaluate("window.__labels = []; new MutationObserver(() => __labels.push(document.querySelector('#busy-label').textContent)).observe(document.querySelector('#busy-label'), { childList: true, characterData: true, subtree: true })")
-    grok_posts = lambda: [g for g in mocks.grok if g["method"] == "POST" and (g["body"].get("response_format") or {}).get("type") == "text"]
+    grok_start = len(mocks.grok)
 
-    # ---- the AI and its model ----
+    # ---- NovelAI and its model ----
     page.click("#writer summary")
-    ok(page.input_value("#writer-ai") == "grok" and "몇백 원" in page.inner_text("#writer-ai-hint"), "Grok writes by default when its key is in; the owner is told roughly what a novel costs")
-    page.wait_for_function("[...document.querySelectorAll('#writer-model option')].some(o => o.value === 'grok-4.5')", timeout=15000)
-    ok(options()[0] == ["", "자동 (grok-4.5)"] and [v for v, _ in options()[1:]] == ["grok-4.7", "grok-4.5", "grok-420-reasoning"] and page.input_value("#writer-model") == "",
-       f"the model picker: 자동 is grok-4.5, then the key's text models (no coding or picture models): {options()}")
-    # 문체 설정 and 길이
+    hint = page.inner_text("#writer-ai-hint")
+    ok(page.locator("#writer-ai").count() == 0 and "NovelAI" in hint and "Anlas가 안 들어" in hint and "원" not in hint, f"no AI picker: NovelAI writes, at no Anlas cost: {hint}")
+    page.wait_for_function("[...document.querySelectorAll('#writer-model option')].some(o => o.value === 'xialong-v1')", timeout=15000)
+    ok(options()[0] == ["", "자동 (glm-4-6)"] and [v for v, _ in options()[1:]] == ["glm-4-6", "glm-4-5", "xialong-v1"] and page.input_value("#writer-model") == "",
+       f"the model picker: 자동 is GLM-4.6, then what the token's list has, Xialong too: {options()}")
+    ok(len(mocks.writer_lists) >= 1 and all(r["method"] == "GET" for r in mocks.writer_lists), "the list is fetched once the writer is open")
+    # 문체 설정 and 장면 길이
     page.select_option("#writer-length", "short")
     page.locator(".writer-style > summary").click()
     page.select_option("#writer-genre", "판타지")
@@ -3412,54 +3394,52 @@ def run_v618(browser, url, mocks):
     settle(page)
     ok(state_now(page)["writer"]["style"] == {"genre": "판타지", "mood": "", "pov": "1인칭 ‘나’", "dialogue": "많게", "length": "short"}, "the style settings are kept with the project")
     page.fill("#story-idea", "비 오는 밤, 비를 피할 곳을 찾던 두 여행자가 낡은 헛간에서 만난다.")
-    start = len(grok_posts())
+    start = len(mocks.writer)
     clear_toast()
     page.click("#gen-plot")
     toast_has("플롯을 만들었어")
     busy_done()
-    plot_req = grok_posts()[start]["body"]
+    plot_req = mocks.writer[start]["body"]
     asked = plot_req["messages"][1]["content"]
-    ok(len(grok_posts()) == start + 1 and plot_req["model"] == "grok-4.5" and plot_req["reasoning_effort"] == "low" and plot_req["max_completion_tokens"] == 4096,
-       f"the plot is written by grok-4.5 with room for the whole plot: {plot_req['model']}")
+    ok(len(mocks.writer) == start + 1 and plot_req["model"] == "glm-4-6" and plot_req["max_tokens"] == 2048, f"the plot is written by GLM-4.6, asked for no more than NovelAI's 2,048 tokens: {plot_req['model']} {plot_req['max_tokens']}")
     ok("문체 설정 (지켜 줘): 장르는 판타지, 시점은 1인칭 ‘나’, 대사는 많게." in asked and "맨 앞에 ‘말투:’ 칸을 두고" in asked and "시작 → 사건 → 방해 → 선택 → 반전 → 마무리" in asked,
        "the style line, the voices and the arc are asked for")
-    ok("Grok이 플롯을 짜는 중…" in page.evaluate("window.__labels") and not any("Grok가" in l for l in page.evaluate("window.__labels")), "‘Grok이’, with the right particle")
-    ok(page.inner_text("#writer-status").startswith("쓰는 모델: grok-4.5"), f"the status names the model that wrote: {page.inner_text('#writer-status')}")
+    ok("NovelAI가 플롯을 짜는 중…" in page.evaluate("window.__labels"), "‘NovelAI가’ on the busy line")
     # a model chosen by hand is used, and kept on this device; 자동 forgets it
-    page.select_option("#writer-model", "grok-4.7")
-    ok(page.evaluate("JSON.parse(localStorage.getItem('manga-studio-keys-v1')).writerGrok") == "grok-4.7", "the chosen model is kept on this device")
+    page.select_option("#writer-model", "xialong-v1")
+    ok(page.evaluate("JSON.parse(localStorage.getItem('manga-studio-keys-v1')).writerNai") == "xialong-v1", "the chosen model is kept on this device")
     page.fill("#plot-notes", "2번 장면을 더 무섭게")
     clear_toast()
     page.click("#revise-plot")
     toast_has("번째 버전이야")
     busy_done()
-    ok(grok_posts()[-1]["body"]["model"] == "grok-4.7", "the next request uses it")
+    ok(mocks.writer[-1]["body"]["model"] == "xialong-v1" and page.inner_text("#writer-status").startswith("쓰는 모델: xialong-v1"), f"the next request uses it, and the status names it: {page.inner_text('#writer-status')}")
     page.select_option("#writer-model", "")
-    ok("writerGrok" not in page.evaluate("JSON.parse(localStorage.getItem('manga-studio-keys-v1'))"), "자동 forgets it")
+    ok("writerNai" not in page.evaluate("JSON.parse(localStorage.getItem('manga-studio-keys-v1'))"), "자동 forgets it")
 
     # ---- the novel: a short scene is carried on; then 앞뒤 점검 ----
     mocks.short_scenes = 1
     mocks.check_reply = "2번째 장면: 아픈 동생에게 약을 가져가겠다던 약속이 끝까지 안 나옴 — 마지막 장면에서 약을 들고 돌아가게 해."
-    start = len(grok_posts())
+    start = len(mocks.writer)
     clear_toast()
     page.click("#gen-novel")
     toast_has("소설을 썼어")
     busy_done()
-    sent = [g["body"] for g in grok_posts()[start:]]
+    sent = [r["body"] for r in mocks.writer[start:]]
     scenes = [b for b in sent if "이번에 쓸 부분 (" in b["messages"][1]["content"]]
     more = [b for b in sent if "이어서 더 써" in b["messages"][1]["content"]]
     checks_sent = [b for b in sent if "앞뒤가 안 맞는 곳만" in b["messages"][1]["content"]]
     novel = page.input_value("#story-output")
-    ok(len(scenes) == 3 and all("900~1300자" in b["messages"][1]["content"] and b["max_completion_tokens"] == 6144 and b.get("deferred") is True for b in scenes),
-       "three scenes, each asked for the short length, with room to write it, handed over so a phone can leave the page")
+    ok(len(scenes) == 3 and all("900~1300자" in b["messages"][1]["content"] and b["max_tokens"] == 2048 and b["model"] == "glm-4-6" for b in scenes),
+       "three scenes on GLM-4.6, each asked for the short length")
     ok(len(more) == 2 and novel.startswith("장면 1 짧은 본문.") and novel.count("이어 쓴 부분.") == 1 and "지금까지 쓴 이 장면:\n장면 1 짧은 본문." in more[0]["messages"][1]["content"],
        "the short first scene is carried on (a continuation that only repeats is not added twice)")
     ok("바로 앞에 쓴 글의 끝부분:\n장면 1 짧은 본문." in scenes[1]["messages"][1]["content"], "the next scene reads what was written, continuation included")
-    ok(len(checks_sent) == 1 and checks_sent[0]["reasoning_effort"] == "medium" and "소설:\n장면 1 짧은 본문." in checks_sent[0]["messages"][1]["content"] and "플롯:\n" in checks_sent[0]["messages"][1]["content"],
-       "after the last scene the whole novel is read once against the plot")
+    ok(len(checks_sent) == 1 and "소설:\n장면 1 짧은 본문." in checks_sent[0]["messages"][1]["content"] and "플롯:\n" in checks_sent[0]["messages"][1]["content"] and sent[-1] is checks_sent[0],
+       "after the last scene the whole novel is read once against the plot, by NovelAI")
     ok(page.input_value("#novel-notes") == mocks.check_reply and "앞뒤가 안 맞는 곳을 ‘소설 수정사항’에 적어 뒀어" in page.inner_text("#toast") and state_now(page)["writer"]["novelNotes"] == mocks.check_reply,
        f"what does not add up is put into 소설 수정사항, ready for 소설 고치기: {page.inner_text('#toast')}")
-    ok(any("앞뒤가 맞는지 점검하는 중" in l for l in page.evaluate("window.__labels")), "the busy line says the novel is being checked")
+    ok(any("NovelAI가 앞뒤가 맞는지 점검하는 중" in l for l in page.evaluate("window.__labels")), "the busy line says the novel is being checked")
     # 🔎 소설 점검 by hand: what the reader typed stays, the findings go under it
     page.fill("#novel-notes", "첫 장면을 더 길게")
     settle(page)
@@ -3475,31 +3455,23 @@ def run_v618(browser, url, mocks):
     toast_has("‘소설 수정사항’에 적어 뒀어")
     busy_done()
     ok(page.input_value("#novel-notes") == "첫 장면을 더 길게\n3번째 장면: 헛간 주인을 처음 보는데 이름을 앎.", "findings are added under what was typed, never over it")
+    ok([g for g in mocks.grok[grok_start:] if g["method"] == "POST"] == [], "Grok was not asked to write or check anything, though its key is in")
 
-    # ---- NovelAI: its own model list, and no more than it gives ----
-    page.select_option("#writer-ai", "novelai")
-    page.wait_for_function("[...document.querySelectorAll('#writer-model option')].some(o => o.value === 'xialong-v1')", timeout=15000)
-    ok(options()[0] == ["", "자동 (glm-4-6)"] and "xialong-v1" in [v for v, _ in options()] and "Anlas가 안 들어" in page.inner_text("#writer-ai-hint"), f"on NovelAI the picker shows what the token's list has, Xialong too: {options()}")
-    page.select_option("#writer-model", "xialong-v1")
-    start = len(mocks.writer)
-    clear_toast()
-    page.click("#gen-plot")
-    toast_has("플롯을 만들었어")
-    busy_done()
-    nreq = mocks.writer[-1]["body"]
-    ok(len(mocks.writer) == start + 1 and nreq["model"] == "xialong-v1" and nreq["max_tokens"] == 2048 and "NovelAI가 플롯을 짜는 중…" in page.evaluate("window.__labels"),
-       "the chosen NovelAI model writes, asked for no more than NovelAI's 2,048 tokens")
+    # ---- a project saved by V6.18 with Grok as its writer is written by NovelAI ----
+    page.evaluate("() => { const s = JSON.parse(localStorage.getItem('manga-studio-keys-v1')); s.writer = 'grok'; localStorage.setItem('manga-studio-keys-v1', JSON.stringify(s)); }")
     settle(page)
     page.reload()
     page.wait_for_selector("#page-svg polygon.panel-frame")
     page.click("#writer summary")
-    page.wait_for_function("[...document.querySelectorAll('#writer-model option')].some(o => o.value === 'xialong-v1')", timeout=15000)
-    ok(page.input_value("#writer-ai") == "novelai" and page.input_value("#writer-model") == "xialong-v1" and page.input_value("#writer-length") == "short" and page.input_value("#writer-genre") == "판타지",
-       "the AI, its model and the style come back after a reload")
-    page.select_option("#writer-model", "")
-    page.select_option("#writer-ai", "grok")
+    ok(page.input_value("#writer-length") == "short" and page.input_value("#writer-genre") == "판타지", "the style comes back after a reload")
+    start, grok_start = len(mocks.writer), len(mocks.grok)
+    clear_toast()
+    page.click("#gen-plot")
+    toast_has("플롯을 만들었어")
+    busy_done()
+    ok(len(mocks.writer) == start + 1 and [g for g in mocks.grok[grok_start:] if g["method"] == "POST"] == [], "a writer choice of Grok saved by V6.18 is passed over: NovelAI writes")
     page.screenshot(path=str(SHOTS / "v618_writer.png"))
-    mocks.grok_extra_models, mocks.check_reply, mocks.short_scenes = [], "없음", 0
+    mocks.check_reply, mocks.short_scenes = "없음", 0
     ok(not errors, f"no page errors: {errors[:3]}")
     context.close()
 
@@ -3511,31 +3483,12 @@ def run_v618(browser, url, mocks):
     page.wait_for_selector("#quick-make")
     page.tap("#pane-nav [data-pane='story']")
     page.evaluate("document.querySelector('#writer').open = true")
-    page.locator("#writer-ai").scroll_into_view_if_needed()
+    page.locator("#writer-model").scroll_into_view_if_needed()
     page.wait_for_timeout(300)
-    boxes = [page.locator(sel).bounding_box() for sel in ("#writer-ai", "#writer-model", "#writer-length")]
+    boxes = [page.locator(sel).bounding_box() for sel in ("#writer-model", "#writer-length")]
     ok(all(b and b["width"] >= 120 and b["height"] >= 36 and b["x"] + b["width"] <= 390 for b in boxes), f"on a phone the writer's pickers are big enough and stay on screen: {boxes}")
     page.screenshot(path=str(SHOTS / "v618_writer_phone.png"))
     context.close()
-
-    # ---- a guest on lent keys: the note under the writer does not talk about money ----
-    context = browser.new_context(viewport={"width": 1280, "height": 900})
-    mocks.attach(context)
-    context.route("https://script.google.com/**", lambda route: route.fulfill(status=200, content_type="application/json", headers={"access-control-allow-origin": "*"}, body='{"ok":true}'))
-    page = context.new_page()
-    page.goto(url)
-    page.wait_for_selector("#page-svg polygon.panel-frame")
-    page.evaluate("""() => {
-        localStorage.setItem('manga-studio:share', JSON.stringify({ url: 'https://script.google.com/macros/s/' + 'A'.repeat(40) + '/exec', code: 'testcode1234', who: '친구' }));
-        localStorage.setItem('manga-studio-keys-v1', JSON.stringify({ grok: 'xai-test-key-0000' }));
-    }""")
-    page.reload()
-    page.wait_for_selector("#page-svg polygon.panel-frame")
-    page.click("#writer summary")
-    hint = page.inner_text("#writer-ai-hint")
-    ok(page.evaluate("document.body.classList.contains('is-guest')") and hint.startswith("Grok으로 써.") and "원" not in hint, f"a guest is not told what a novel costs: {hint}")
-    context.close()
-
 
 def main():
     if not CHROME:
