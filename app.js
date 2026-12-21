@@ -5634,9 +5634,11 @@ ${
         toast(
           collecting
             ? // the request itself is safe with the AI; only fetching its answer was interrupted
-              step === "retrying"
-              ? `${provider} 답을 다시 받아 오는 중이야.`
-              : `${provider}${provider === "Grok" ? "이" : "가"} 계속 답을 쓰고 있어. ${away ? "이 화면으로 돌아오면" : "연결이 돌아오면"} 받아 올게.`
+              step === "direct"
+              ? `${provider} 답을 받아 올 길이 막혀 있어서 같은 요청을 다시 보냈어. 이번엔 이 화면을 켜 둔 채로 기다려 줘.`
+              : step === "retrying"
+                ? `${provider} 답을 다시 받아 오는 중이야.`
+                : `${provider}${provider === "Grok" ? "이" : "가"} 계속 답을 쓰고 있어. ${away ? "이 화면으로 돌아오면" : "다 되면"} 받아 올게. 그냥 기다리면 돼.`
             : step === "retrying"
               ? `끊긴 ${provider} 요청을 다시 보내는 중이야.`
               : away

@@ -69,6 +69,7 @@
   let fetchImpl = (...args) => root.fetch(...args);
   let retryPause = 1500,
     pollPause = 0,
+    blindLimit = 300000, // how long checks for a handed-over answer may fail in a row before the request is sent the ordinary way
     netListener = null;
   let payloadVariant = "modern";
   let storage = null;
@@ -82,6 +83,7 @@
     if (options.fetch) fetchImpl = options.fetch;
     if ("retryPause" in options) retryPause = Math.max(0, Number(options.retryPause) || 0);
     if ("pollPause" in options) pollPause = Math.max(0, Number(options.pollPause) || 0);
+    if ("blindLimit" in options) blindLimit = Math.max(0, Number(options.blindLimit) || 0);
     if ("onNetwork" in options) netListener = typeof options.onNetwork === "function" ? options.onNetwork : null;
     if (Array.isArray(options.glmTokens)) glmTokens = options.glmTokens;
     if ("storage" in options) storage = options.storage;
@@ -1488,8 +1490,17 @@ ${story}
       if (res.ok) {
         const first = await res.json().catch(() => null);
         if (first?.choices) return { result: first, handedOver: false }; // answered at once
-        if (typeof first?.request_id === "string" && first.request_id) return { result: await grokCollect(first.request_id), handedOver: true };
-        refused = true;
+        if (typeof first?.request_id === "string" && first.request_id) {
+          try {
+            return { result: await grokCollect(first.request_id), handedOver: true };
+          } catch (e) {
+            // V6.19.1: the checks never got through (seen 2026-12-21: every check failed in the browser although
+            // xAI had taken the request). Send it the ordinary way, now and for the rest of the visit.
+            if (e.kind !== "blind") throw e;
+            grokDeferred = false;
+            tell({ provider: "Grok", state: "direct", away: false, collecting: true });
+          }
+        } else refused = true;
       } else {
         const detail = await errorDetail(res);
         if (!/deferred/i.test(detail)) throw grokError(res.status, detail);
@@ -1501,11 +1512,23 @@ ${story}
     if (refused) grokDeferred = false; // the ordinary way works where the deferred one did not
     return { result: await res.json().catch(() => null), handedOver: false };
   }
+  /* One look at a handed-over answer: a single request, no second try and no note of its own (grokCollect decides). */
+  async function peek(url, headers) {
+    const controller = new AbortController(),
+      timer = setTimeout(() => controller.abort(), 60000);
+    try {
+      return await whole(await fetchImpl(url, { headers, signal: controller.signal, cache: "no-store" }));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   async function grokCollect(id) {
     const url = `${XAI_BASE}/chat/deferred-completion/${encodeURIComponent(id)}`,
       headers = { Authorization: "Bearer " + keys.get("grok") };
     let waited = 0,
-      cuts = 0;
+      cuts = 0,
+      blindFor = 0,
+      told = false;
     grokWaiting++;
     try {
       for (;;) {
@@ -1516,11 +1539,22 @@ ${story}
         if (waited > 1800000) throw new ApiError("Grok이 30분이 넘도록 답을 끝내지 못했어. 페이지 수를 줄이거나 스토리를 나눠서 다시 해 줘.", { provider: "Grok", retryable: true });
         let res;
         try {
-          res = await request(url, { headers }, 60000, "Grok", true);
-        } catch (e) {
-          if (++cuts > 5) throw e;
-          continue; // a missed check costs nothing: ask again
+          res = await peek(url, headers);
+        } catch {
+          // A missed check costs nothing: ask again. The request is safe with xAI, so checks that fail in a row
+          // (a phone away from the page, a connection down, or a "not ready" the browser is not allowed to read)
+          // are sat out, with one note on screen; only time on screen counts. Past blindLimit the answer cannot
+          // be had this way.
+          if (pageAway()) continue;
+          blindFor += pause;
+          if (!told) tell({ provider: "Grok", state: "waiting", away: false, collecting: true });
+          told = true;
+          if (blindFor > blindLimit) throw new ApiError("Grok 답이 다 됐는지 확인할 수가 없었어. 다시 눌러 줘.", { provider: "Grok", retryable: true, kind: "blind" });
+          continue;
         }
+        if (told) tell({ provider: "Grok", state: "retrying", away: false, collecting: true });
+        blindFor = 0;
+        told = false;
         if (res.status === 202) continue; // still thinking
         if (res.status === 429) {
           await sleep(pollPause || 10000);

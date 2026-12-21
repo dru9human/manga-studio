@@ -239,5 +239,29 @@ const ask = (extra = {}) => B.planWithAI({ story: STORY, pages: 3, minCuts: 2, m
   B.configure({ fetch: async (url, options = {}) => (url.endsWith("/language-models") ? models : response(200, grok({ ok: true }))) });
   ok((await B.checkGrok()).deferred === false, "or that they come at once");
 
+  // V6.19.1: checks for a handed-over answer that fail in the browser (a "not ready" it may not read) are sat out
+  B.configure({ reset: true });
+  B.keys.set({ grok: "xai-test-0000", grokModel: "grok-4.7", planner: "grok" });
+  const notes = [];
+  let looks = 0;
+  const blindGrok = (readyAfter) => async (url, options = {}) => {
+    calls.push({ method: options.method || "GET", body: options.body ? JSON.parse(options.body) : null });
+    if (options.method === "POST") return JSON.parse(options.body).deferred ? response(200, { request_id: "job-b" }) : response(200, grok({ pages: [{ panels: [{ summary: "바로 보낸 답" }] }] }));
+    if (++looks <= readyAfter) throw new TypeError("Failed to fetch");
+    return response(200, grok({ pages: [{ panels: [{ summary: "기다려 받은 답" }] }] }));
+  };
+  calls.length = 0;
+  B.configure({ fetch: blindGrok(4), blindLimit: 1000, onNetwork: (n) => notes.push(`${n.state}${n.collecting ? "*" : ""}`) });
+  r = await ask({ pages: 1 });
+  eq([r.pages[0].panels[0].summary, calls.filter((c) => c.method === "POST").length, calls.filter((c) => c.method === "GET").length, notes], ["기다려 받은 답", 1, 5, ["waiting*", "retrying*"]],
+    "failed checks are asked again without sending the request twice, with one note when they start and one when the answer is there");
+  calls.length = 0; looks = 0; notes.length = 0;
+  B.configure({ fetch: blindGrok(Infinity), blindLimit: 0 });
+  r = await ask({ pages: 1 });
+  await ask({ pages: 1 });
+  eq([r.pages[0].panels[0].summary, calls.filter((c) => c.method === "POST").map((c) => !!c.body.deferred), notes], ["바로 보낸 답", [true, false, false], ["waiting*", "direct*"]],
+    "checks that never get through: the request is sent the ordinary way, and so is the next one");
+  B.configure({ onNetwork: null, blindLimit: 300000 });
+
   console.log(`PASS: ${checks} planning-in-steps assertions (story blocks, storyboard and page requests, merging, retries, Grok handed-over requests).`);
 })().catch((e) => { console.error(e); process.exit(1); });
