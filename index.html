@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko" data-version="6.18.1" data-updated="2026-12-07T08:27:27+09:00">
+<html lang="ko" data-version="6.19.0" data-updated="2026-12-21T20:49:12+09:00">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -7,18 +7,18 @@
 <meta name="robots" content="noindex">
 <title>Manga Tag Studio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23bba4ff%22/%3E%3Cpath d=%22M8 7h7v18H8zM17 7h7v8h-7zM17 17h7v8h-7z%22 fill=%22%2322202b%22/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=6.18.1">
-<script defer src="vendor/fflate.js?v=6.18.1"></script>
-<script defer src="layout.js?v=6.18.1"></script>
-<script defer src="bubbles.js?v=6.18.1"></script>
-<script defer src="topics.js?v=6.18.1"></script>
-<script defer src="backend.js?v=6.18.1"></script>
-<script defer src="project.js?v=6.18.1"></script>
-<script defer src="app.js?v=6.18.1"></script>
+<link rel="stylesheet" href="styles.css?v=6.19.0">
+<script defer src="vendor/fflate.js?v=6.19.0"></script>
+<script defer src="layout.js?v=6.19.0"></script>
+<script defer src="bubbles.js?v=6.19.0"></script>
+<script defer src="topics.js?v=6.19.0"></script>
+<script defer src="backend.js?v=6.19.0"></script>
+<script defer src="project.js?v=6.19.0"></script>
+<script defer src="app.js?v=6.19.0"></script>
 </head>
 <body data-pane="story">
 <header class="topbar">
-  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.18.1</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
+  <div class="brand"><span class="brandmark" aria-hidden="true">▥</span><div><strong>Manga Tag Studio <span class="version">V6.19.0</span></strong><small>이야기가 페이지가 되는 곳</small></div></div>
   <div class="top-actions"><span id="save-state" class="save-state" role="status">준비 중</span><button id="undo" class="icon-btn" title="실행 취소 · Ctrl+Z" aria-label="실행 취소">↶</button><button id="redo" class="icon-btn" title="다시 실행 · Ctrl+Shift+Z" aria-label="다시 실행">↷</button><span class="divider"></span><button id="import-btn" class="btn subtle" aria-haspopup="menu">파일</button><button id="export-btn" class="btn" aria-haspopup="menu" title="페이지를 PNG 그림으로 저장">저장</button><button id="api-settings" class="btn purple">⚙<span class="wide-only"> API 연결</span></button></div>
 </header>
 <div class="workspace">
@@ -101,7 +101,7 @@
   <hr>
   <details open><summary><span class="eyebrow">02 · FIXED PROMPTS</span><b>고정 프롬프트</b></summary><p class="hint">그림체와 외형은 모든 컷에서 공유해. 태그는 짧을수록 그림이 자연스러워.</p>
     <label class="field-label">기본 그림체<textarea data-global="base" class="field" spellcheck="false" placeholder="비워 둬도 돼"></textarea></label>
-    <div class="cast-head"><h3>등장인물 <span class="muted" id="cast-count"></span></h3><button id="cast-extract" class="btn small purple" type="button">✦ 소설에서 뽑기</button></div>
+    <div class="cast-head"><h3>등장인물 <span class="muted" id="cast-count"></span></h3><span class="cast-head-actions"><button id="cast-sheets" class="btn small subtle" type="button" title="아직 안 그린 레퍼런스 시트를 모두 그려">✦ 빈 시트 그리기</button><button id="cast-extract" class="btn small purple" type="button">✦ 소설에서 뽑기</button></span></div>
     <div id="cast-list" class="cast-list"></div>
     <button id="cast-add" class="btn small subtle full" type="button">＋ 등장인물 추가</button>
     <input id="cast-sheet-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
@@ -137,6 +137,7 @@
     </div>
     <div class="grid2"><label>참조 방식<select id="ref-type"><option value="character">캐릭터</option><option value="character&amp;style">캐릭터 + 그림체</option><option value="style">그림체</option></select></label><label>Strength · <output id="ref-strength-value">0.6</output><input id="ref-strength" type="range" min="0" max="2" step="0.05" value="0.6"></label></div>
     <label class="check"><input type="checkbox" id="ref-style-all"> <span>시트가 없는 컷도 같은 그림체로 그리기 <span class="muted">(인물이 안 나오는 컷, 시트 없는 인물만 나오는 컷)</span></span></label>
+    <label class="check"><input type="checkbox" id="ref-outfit-style"> <span>옷이 바뀐 컷은 기본 시트를 그림체로만 쓰기 <span class="muted">(그 옷의 추가 시트가 없을 때. 기본 시트의 옷이 따라오지 않게)</span></span></label>
     <p class="hint">인물이 안 나오는 컷(소품·배경만)에는 시트를 <b>그림체로만</b> 보내서, 시트 속 인물은 안 나오고 그림체만 맞춰. 그런 컷에는 ‘no humans’와 인물 네거티브도 자동으로 붙어.</p>
     <p class="hint">레퍼런스 그림은 이 기기의 프로젝트에만 저장되고, 그림을 그릴 때 NovelAI로만 보내. 등장인물마다 넣은 <b>레퍼런스 시트</b>가 있으면 그 인물이 나오는 컷엔 그 시트를 먼저 써 (한 컷에 한 장: 여러 장을 섞으면 얼굴이 섞여서, 컷의 첫 인물 것을 써). 여기 그림은 시트가 없는 컷에 써. 위의 ‘생성할 때 사용’과 Strength는 시트에도 똑같이 적용돼. 레퍼런스를 쓰면 컷마다 Anlas가 추가로 들 수 있어. V4 Full은 지원하지 않아.</p>
   </details>
@@ -272,6 +273,7 @@
   <div class="generation-box">
     <h3>이 컷 그리기</h3>
     <div class="row between tiny muted"><span id="resolution-label"></span><button id="preview-json" class="text-btn">요청 JSON 확인</button></div>
+    <p id="reference-used" class="tiny muted reference-used" hidden></p>
     <button id="open-debug" class="btn subtle full" type="button">🔍 프롬프트 살펴보기 <span id="debug-count" class="debug-count" hidden></span></button>
     <button class="anlas-chip" data-anlas type="button" title="눌러서 다시 확인" hidden></button>
     <button id="generate" class="btn primary full">✦ 선택 컷 이미지 1장 생성</button><p id="generate-status" class="hint" role="status">NovelAI 사이트에서 직접 뽑은 그림을 넣어도 돼. 여기서 생성하면 설정에 따라 Anlas가 들 수 있어.</p>

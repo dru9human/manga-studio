@@ -1079,5 +1079,69 @@ function zipOf(name, data) { // minimal single-file ZIP (deflate), enough for th
     await B.writePlot({ idea: "x", provider: "grok" });
     ok(calls[0].url === "https://api.x.ai/v1/chat/completions", "an explicit provider on the call wins over the saved choice");
   }
+  {
+    // ---- V6.19: more sheets of a character, the sheet a panel gets, sheets planned with the cast and drawn here ----
+    const pic = (n) => "data:image/jpeg;base64," + "AAAA".repeat(n);
+    const [haram, rod] = B.normalizeCast([
+      { id: 1, name: "하람", kind: "character", look: "boy, short black hair", outfit: "grey hoodie, jeans", reference: { image: pic(1), width: 10, height: 10, made: "ai", extra: 1 },
+        sheets: [{ id: 1, name: "축구복", slot: "outfit", tags: "blue soccer uniform, white shorts", image: pic(2), made: "ai" }, { id: 1, name: "꼬리", slot: "tag", tags: "fluffy tail, glowing mark", image: pic(3) },
+                 { name: "붕대", slot: "body", tags: "bandaged arm" }, { slot: "nonsense", name: "x" }, {}, { image: "javascript:alert(1)" }, null] },
+      { id: 2, name: "낚싯대", kind: "prop", look: "wooden rod", sheets: [{ name: "x", tags: "y" }], reference: { image: pic(1) } },
+    ]);
+    eq(haram.sheets.map((v) => [v.id, v.name, v.slot, v.tags, !!v.image, v.made || ""]),
+      [[1, "축구복", "outfit", "blue soccer uniform, white shorts", true, "ai"], [2, "꼬리", "tag", "fluffy tail, glowing mark", true, ""], [3, "붕대", "body", "bandaged arm", false, ""], [4, "x", "outfit", "", false, ""]],
+      "extra sheets are cleaned: ids made unique, an unknown kind becomes outfit, empty or non-picture entries dropped");
+    eq([haram.reference.made, "extra" in haram.reference, "sheets" in rod, "reference" in rod], ["ai", false, false, false], "a sheet drawn here is marked; a prop has no sheets");
+    eq(B.normalizeCast([{ id: 1, name: "a", sheets: Array.from({ length: 12 }, (_, i) => ({ name: "s" + i })) }])[0].sheets.length, B.MAX_SHEETS, "at most MAX_SHEETS extra sheets a character");
+    const got = (actor, options) => { const r = B.pickSheet(haram, actor, options); return r ? [r.sheet?.name || "기본", r.styleOnly] : null; };
+    eq(got({ states: [], tags: "running" }), ["기본", false], "nothing special in the panel: the basic sheet, as the character");
+    eq(got({ states: [{ slot: "outfit", tags: "soccer uniform" }] }), ["축구복", false], "the outfit worn has a sheet: that sheet");
+    eq(got({ states: [{ slot: "outfit", tags: "blue pajamas" }] }), ["기본", true], "other clothes and no sheet of them: the basic sheet for its style only");
+    eq(got({ states: [{ slot: "outfit", tags: "blue pajamas" }] }, { outfitStyle: false }), ["기본", false], "that can be switched off");
+    eq(got({ states: [{ slot: "outfit", tags: "grey hoodie, jeans" }] }), ["기본", false], "the normal outfit written again is not a change of clothes");
+    eq(got({ states: [{ slot: "outfit", tags: "soccer uniform" }], tags: "{{wagging fluffy tail}}, smile" }), ["꼬리", false], "the user's own tag sheet goes first when one of its tags is in the panel, emphasis marks or not");
+    eq(got({ states: [{ slot: "removed", tags: "fluffy tail" }, { slot: "body", tags: "bandaged arm" }] }), ["기본", false], "what was taken off is not in the panel; a sheet without a picture cannot be used");
+    eq(B.pickSheet({ ...haram, outfit: "" }, { states: [{ slot: "outfit", tags: "blue pajamas" }] }).styleOnly, false, "no normal outfit on the cast entry: nothing to compare with, the basic sheet stays a character reference");
+    eq([B.pickSheet({ ...haram, reference: undefined }, { states: [] }), B.pickSheet(rod, { states: [] }), B.pickSheet(null, {})], [null, null, null], "no basic sheet and nothing that fits, a prop, nobody: no picture");
+    eq([B.sheetOverlap("blue soccer uniform, white shorts", "soccer uniform"), B.sheetOverlap("soccer uniform", "school uniform"), B.sheetOverlap("white swimsuit", "black swimsuit"), B.sheetOverlap("", "x")], [1, 0.5, 1, 0],
+      "tag lists are compared by their words, colours aside");
+    // the request for a sheet
+    const sg = { base: "anime", width: 832, height: 1216, seed: 5, cast: [haram, rod] };
+    const basic = B.composePrompt(B.sheetBody({ globals: sg, castId: 1 })), outfit = B.sheetBody({ globals: sg, castId: 1, sheetId: 1 });
+    ok(basic.scene === "anime, character sheet, reference sheet, solo, multiple views, front view, from side, from behind, full body, standing, simple background, white background" && basic.characters[0].caption === "boy, short black hair, grey hoodie, jeans",
+      "the basic sheet: the character alone in three views on white, with the look and the normal outfit");
+    ok(B.composePrompt(outfit).characters[0].caption === "boy, short black hair, {{blue soccer uniform}}, {{white shorts}}" && [outfit.globals.width, outfit.globals.height, outfit.globals.seed] + "" === "1216,832,-1" && sg.width === 832,
+      "an outfit sheet leaves the normal outfit out, as a panel would; landscape, a seed of its own, the project's own size untouched");
+    assert.throws(() => B.sheetBody({ globals: sg, castId: 1, sheetId: 2 }), /‘태그’로 고르는 시트는 여기서 그리지 않아/); checks++;
+    assert.throws(() => B.sheetBody({ globals: sg, castId: 1, sheetId: 4 }), /태그로 먼저 적어 줘/); checks++;
+    assert.throws(() => B.sheetBody({ globals: sg, castId: 2 }), /인물을 찾지 못했어/); checks++;
+    assert.throws(() => B.sheetBody({ globals: { cast: [{ id: 1, name: "빈" }] }, castId: 1 }), /고정 외형이 비어 있어/); checks++;
+    // what the planning AIs are told
+    const sheetPrompt = B.storyboardPrompt("s", 1, 2, 3, "rtl", { cast: [haram, rod] });
+    ok(sheetPrompt.includes('"sheets":[{"slot":"outfit","tags":"blue soccer uniform, white shorts"},{"slot":"body","tags":"bandaged arm"}]') && !sheetPrompt.includes("fluffy tail") && !sheetPrompt.includes(pic(2)),
+      "the planner sees the outfit and body sheets as slot and tags; the user's tag sheets and every picture stay here");
+    ok(/A cast entry may list "sheets"[\s\S]*write that state with the sheet's slot and its tags exactly as listed/.test(sheetPrompt), "and is told to write such a state in the sheet's own words");
+    ok(/WHAT IS IN VIEW IS NEVER LEFT OUT\./.test(sheetPrompt) && sheetPrompt.includes("a tail, wings, horns, animal ears, fins, claws, a scar, a wound, a bandage, a tattoo, bare feet") && /its tag MUST be in this panel/.test(sheetPrompt) && /Do not drop it to keep the tags short/.test(sheetPrompt),
+      "a visible body feature may not be dropped from a panel's tags");
+    ok(!B.storyboardPrompt("s", 1, 2, 3, "rtl", castGlobals).includes('"sheets":['), "a cast without extra sheets is listed as before");
+    // 소설에서 뽑기 plans the sheets along with the cast
+    B.configure({ storage: memoryStorage(), reset: true });
+    B.keys.set({ grok: "xai-test-0000", grokModel: "grok-4.7", planner: "grok" });
+    calls.length = 0;
+    script = [grokAnswer({
+      cast: [{ id: 1, name: "하람", kind: "character", look: "ignored" }, { id: 5, name: "여우", kind: "character", look: "red fox", outfit: "" }, { id: 6, name: "공", kind: "prop", look: "soccer ball" }],
+      sheets: [{ cast: 1, slot: "outfit", name: "잠옷", tags: "blue pajamas" }, { cast: 1, slot: "outfit", name: "또 축구복", tags: "soccer uniform" }, { cast: 1, slot: "outfit", name: "평소", tags: "grey hoodie, jeans" },
+               { cast: 5, slot: "body", name: "변신", tags: "nine tails, glowing eyes" }, { cast: 5, slot: "tag", name: "", tags: "red scarf" }, { cast: 5, slot: "body", name: "셋째", tags: "giant size" },
+               { cast: 6, slot: "outfit", name: "공", tags: "x" }, { cast: 99, tags: "y" }, { cast: 5 }, "junk"],
+    })];
+    const found = await B.castWithAI({ story: "하람이 축구를 한다.", globals: { cast: [haram] } });
+    const fox = found.cast.find((c) => c.name === "여우").id;
+    eq(found.sheets, [{ cast: 1, slot: "outfit", name: "잠옷", tags: "blue pajamas" }, { cast: fox, slot: "body", name: "변신", tags: "nine tails, glowing eyes" }, { cast: fox, slot: "outfit", name: "red scarf", tags: "red scarf" }],
+      "planned sheets come back under the editor's ids: not the ones already there or equal to the normal outfit, not for props or unknown ids, two a character at most, never a tag sheet");
+    const castAsk = JSON.stringify(JSON.parse(calls[0].options.body));
+    ok(castAsk.includes("sheets: reference sheets to draw before the panels") && castAsk.includes("COMPLETE change of clothes") && castAsk.includes('\\"sheets\\":[{\\"cast\\":1,\\"slot\\":\\"outfit\\"') && !castAsk.includes("fluffy tail"),
+      "the cast request asks which extra sheets the story calls for, without the user's own tag sheets");
+    eq(B.plannedSheets("nope", found.cast, new Map()), [], "an answer without a sheet list plans none");
+  }
   console.log(`PASS: ${checks} backend assertions (prompts, parsing, NovelAI request, ZIP, keys, errors, Grok, story writer).`);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -45,7 +45,10 @@
   function sweepShown() {
     const keep = new Set();
     for (const p of state.pages[selected[0]] || []) for (const key of ["image", "breakoutImage"]) if (p[key]?.image) keep.add(p[key].image);
-    for (const c of state.globals?.cast || []) if (c.reference?.image) keep.add(c.reference.image);
+    for (const c of state.globals?.cast || []) {
+      if (c.reference?.image) keep.add(c.reference.image);
+      for (const v of c.sheets || []) if (v.image) keep.add(v.image);
+    }
     if (state.reference?.image) keep.add(state.reference.image);
     for (const [text, url] of shownUrls)
       if (!keep.has(text)) {
@@ -617,6 +620,7 @@
     $("ref-remove").disabled = !r.image || busy;
     $("ref-enabled").checked = r.enabled;
     $("ref-style-all").checked = state.settings.styleFromSheet;
+    $("ref-outfit-style").checked = state.settings.outfitStyle;
     $("ref-type").value = r.type;
     $("ref-strength").value = r.strength;
     $("ref-strength-value").textContent = Number(r.strength).toFixed(2);
@@ -817,12 +821,23 @@
      project's picture. NovelAI blends several character references into one face, so a panel gets one.
      A panel in which nobody has a sheet (props only, or people without one) must not get somebody's face:
      there a picture is sent for its drawing style alone, so that the panel still looks like the others. */
+  /* V6.19: a character may have more sheets than the basic one. B.pickSheet finds the one that fits what the
+     character wears or shows in this panel; with other clothes on and no sheet of them, the basic sheet lends
+     its drawing style only. A sheet that shows someone as they are in the panel goes before a style-only one. */
   function panelReference(p) {
     const r = state.reference;
     if (!r.enabled) return null;
     const cast = state.globals.cast,
-      people = (p?.actors || []).map((a) => cast.find((m) => m.id === a.id)).filter((c) => c?.kind === "character");
-    for (const c of people) if (c.reference?.image) return { image: c.reference.image, type: r.type === "style" ? "character" : r.type, name: c.name };
+      people = (p?.actors || []).map((a) => cast.find((m) => m.id === a.id)).filter((c) => c?.kind === "character"),
+      picks = (p?.actors || [])
+        .map((a) => {
+          const c = cast.find((m) => m.id === a.id),
+            pick = c?.kind === "character" ? B.pickSheet(c, a, { outfitStyle: state.settings.outfitStyle }) : null;
+          return pick && { image: pick.image, type: pick.styleOnly ? "style" : r.type === "style" ? "character" : r.type, name: c.name, sheet: pick.sheet?.name || "", ...(pick.styleOnly ? { styleOnly: true, otherClothes: true } : {}) };
+        })
+        .filter(Boolean),
+      chosen = picks.find((v) => !v.styleOnly) || picks[0];
+    if (chosen) return chosen;
     const keepStyle = state.settings.styleFromSheet;
     if (r.image) {
       if (!p || people.length || r.type === "style") return { image: r.image, type: r.type, name: "" };
@@ -832,9 +847,9 @@
     return lender ? { image: lender.reference.image, type: "style", name: lender.name, styleOnly: true } : null;
   }
   /* Each picture is resized once per model family and reused for every panel. */
-  async function referencePayload(p) {
-    const pick = panelReference(p),
-      fit = B.MODELS[state.globals.model]?.referenceFit;
+  const referencePayload = (p) => referenceData(panelReference(p));
+  async function referenceData(pick) {
+    const fit = B.MODELS[state.globals.model]?.referenceFit;
     if (!pick || !fit) return null;
     const key = `${fit}|${pick.image.length}|${pick.image.slice(-64)}`;
     if (!referenceCache.has(key)) {
@@ -869,6 +884,104 @@
       im = await bitmap(result.image);
     sharePicture(pi, ci, result.image, body);
     return safeImage({ ...result, width: im.width, height: im.height });
+  }
+  /* ---- reference sheets drawn here (V6.19) ---- */
+  /* A picture as a sheet is kept: up to 1,536 px, on white (a transparent sheet would turn black), as JPEG to
+     keep the project light. */
+  async function sheetPicture(source) {
+    const im = await bitmap(source),
+      k = Math.min(1, 1536 / Math.max(im.width, im.height)),
+      canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(im.width * k));
+    canvas.height = Math.max(1, Math.round(im.height * k));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(im, 0, 0, canvas.width, canvas.height);
+    const clean = safeImage({ image: canvas.toDataURL("image/jpeg", 0.92), width: canvas.width, height: canvas.height });
+    return { image: clean.image, width: clean.width, height: clean.height };
+  }
+  /* The sheets still to draw, as [cast id, sheet id] (0 = the basic sheet), basic ones first since the others
+     lean on them: characters with a look and no basic sheet, and outfit or body sheets with tags and no picture.
+     The user's own tag sheets are never drawn here. */
+  function missingSheets() {
+    const people = state.globals.cast.filter((c) => c.kind === "character");
+    return [
+      ...people.filter((c) => !c.reference?.image && (c.look || c.outfit).trim()).map((c) => [c.id, 0]),
+      ...people.flatMap((c) => (c.sheets || []).filter((v) => !v.image && v.tags.trim() && B.PLANNED_SLOTS.includes(v.slot)).map((v) => [c.id, v.id])),
+    ];
+  }
+  /* One sheet, drawn by NovelAI from the cast entry. Another outfit or body state is drawn with the basic sheet
+     as its character reference, so it is the same person; a basic sheet takes the project's reference picture,
+     if there is one, for its drawing style only. */
+  async function drawSheet(castId, sheetId = 0) {
+    const c = state.globals.cast.find((m) => m.id === castId),
+      body = B.sheetBody({ globals: state.globals, castId, sheetId }),
+      r = state.reference;
+    body.reference = await referenceData(sheetId && c.reference?.image ? { image: c.reference.image, type: "character" } : !sheetId && r.enabled && r.image ? { image: r.image, type: "style" } : null);
+    const result = await B.generateImage(body),
+      picture = { ...(await sheetPicture(result.image)), made: "ai" };
+    if (sheetId) Object.assign(c.sheets.find((v) => v.id === sheetId), picture);
+    else c.reference = picture;
+  }
+  const sheetLabel = ([castId, sheetId]) => {
+    const c = state.globals.cast.find((m) => m.id === castId);
+    return `${c?.name || ""} ${sheetId ? c?.sheets?.find((v) => v.id === sheetId)?.name || "추가 시트" : "기본 시트"}`;
+  };
+  /* Several sheets one after another, like a batch of panels: can be stopped, waits and tries again when the
+     server is busy, one undo for all of it. */
+  async function drawSheets(jobs, { ask = true } = {}) {
+    if (busy || !jobs.length) return;
+    if (!B.keys.get("novelai")) return openKeys("레퍼런스 시트를 그리려면 NovelAI 토큰이 필요해.");
+    const basics = jobs.filter(([, sid]) => !sid).length;
+    if (ask && !confirm(`레퍼런스 시트 ${jobs.length}장을 NovelAI로 그릴까?${jobs.length > 1 ? ` (기본 ${basics}장, 옷·몸 상태 ${jobs.length - basics}장)` : ` (${sheetLabel(jobs[0]).trim()})`}\n한 장에 컷 한 장만큼 들어. 설정에 따라 Anlas가 들 수 있어.\n‘취소’를 눌러도 나중에 ‘✦ 빈 시트 그리기’나 시트마다 있는 ‘✦ 그리기’로 그릴 수 있어.`)) return;
+    batch = { stop: false };
+    const pause = async (ms) => {
+      for (let t = 0; t < ms && !batch.stop; t += 250) await sleep(250);
+    };
+    let done = 0,
+      failure = null;
+    const anlasBefore = await refreshAnlas();
+    remember();
+    setBusy(true, `시트 그리는 중 0/${jobs.length}`);
+    $("stop-batch").hidden = false;
+    try {
+      for (const job of jobs) {
+        if (batch.stop) break;
+        for (let attempt = 0; ; attempt++) {
+          $("busy-label").textContent = `시트 그리는 중 ${done + 1}/${jobs.length} · ${sheetLabel(job)}`;
+          try {
+            await drawSheet(...job);
+            break;
+          } catch (e) {
+            if (!e.retryable || attempt >= 4 || batch.stop) throw e;
+            const wait = (window.MangaStudioTest?.retryWait ?? 15) * (attempt + 1);
+            $("busy-label").textContent = `잠시 쉬는 중 (${wait}초 뒤 다시 시도) · ${done}/${jobs.length} 완료`;
+            await pause(wait * 1000);
+            if (batch.stop) throw e;
+          }
+        }
+        done++;
+        renderCast();
+        persist();
+        if (done < jobs.length) await pause(900);
+      }
+    } catch (e) {
+      failure = e;
+    } finally {
+      batch = null;
+      $("stop-batch").hidden = true;
+      if (!done) undoStack.pop();
+      setBusy(false);
+      referenceCache.clear();
+      renderCast();
+      refresh();
+      if (done) changed();
+      const anlasAfter = await refreshAnlas(),
+        spent = anlasBefore != null && anlasAfter != null ? anlasBefore - anlasAfter : null,
+        summary = `시트 ${done}/${jobs.length}장을 그렸어.${spent == null ? "" : spent > 0 ? ` Anlas ${spent.toLocaleString()} 사용.` : " Anlas는 안 들었어."}`;
+      toast(failure ? `${summary} 멈춘 이유: ${failure.message}` : `${summary}${done ? " 별로면 시트의 ‘✦ 다시 그리기’를 눌러 줘." : ""}`, !!failure);
+    }
   }
   /* The same text the app sends to NovelAI, split the way NovelAI's own screen has it. */
   /* A fresh panel: the first two characters are in it, and it stays in the scene of the selected panel. */
@@ -1004,6 +1117,12 @@ ${story}`;
     const g = generationBody().globals;
     $("resolution-label").textContent =
       `${g.width} × ${g.height} · ${state.autoRatio ? "컷 비율 자동" : "직접 설정"}`;
+    // V6.19: which reference picture this panel is drawn with, and why
+    const ref = B.MODELS[state.globals.model]?.referenceFit ? panelReference(panel()) : null;
+    $("reference-used").hidden = !ref;
+    $("reference-used").textContent = ref
+      ? `레퍼런스: ${ref.name ? `${ref.name} · ${ref.sheet ? `‘${ref.sheet}’ 시트` : "기본 시트"}` : "프로젝트 레퍼런스"}${ref.otherClothes ? " (옷이 달라서 그림체만)" : ref.styleOnly || ref.type === "style" ? " (그림체만)" : ""}`
+      : "";
   }
   function renderSizeControls() {
     const b = L.geometry(layout(), state.settings).boxes[selected[1]],
@@ -1069,6 +1188,7 @@ ${story}`;
     $("cast-count").textContent = `${cast.length}/${B.MAX_CAST}`;
     if (state.writer) renderWriter(false);
     $("cast-add").disabled = busy || cast.length >= B.MAX_CAST;
+    $("cast-sheets").hidden = !missingSheets().length;
     $("cast-list").innerHTML = cast.length
       ? cast
           .map(
@@ -1080,7 +1200,19 @@ ${story}`;
   <label class="mini-label">기본 차림 · 평소 입는 옷<input data-cast-field="outfit" value="${esc(c.outfit)}" spellcheck="false" placeholder="dark jacket, blue jeans (없으면 비워 둬)"></label>
   <label class="mini-label">성격 · 말투 <span class="muted">소설 쓰기에 써</span><textarea data-cast-field="personality" class="field cast-nature" rows="2" placeholder="예: 착하지만 지독한 장난꾸러기. 반말, 바다 말장난을 좋아함. 화나면 짓궂은 장난으로 갚음">${esc(c.personality || "")}</textarea></label>
   <label class="mini-label">관계 <span class="muted">적은 것만 써. 비워 두면 AI가 관계를 지어내지 않아</span><textarea data-cast-field="relation" class="field cast-nature" rows="2" placeholder="예: 주인공과 같은 마을에서 자란 사이. 상인에게는 단골손님">${esc(c.relation || "")}</textarea></label>
-  <div class="cast-sheet">${c.reference ? `<img data-cast-sheet-img="${c.id}" alt="${esc(c.name)} 레퍼런스 시트">` : ""}<div class="cast-sheet-actions"><button class="btn small subtle" data-cast-sheet-upload type="button">${c.reference ? "레퍼런스 시트 바꾸기" : "＋ 레퍼런스 시트"}</button>${c.reference ? `<button class="btn small subtle" data-cast-sheet-remove type="button">빼기</button>` : ""}</div></div>` : ""
+  <div class="cast-sheets">
+  <div class="cast-sheet">${c.reference ? `<img data-cast-sheet-img="${c.id}" alt="${esc(c.name)} 레퍼런스 시트">` : `<span class="sheet-empty" aria-hidden="true">기본</span>`}<div class="cast-sheet-body"><span class="tiny muted">기본 시트${c.reference?.made === "ai" ? " · AI가 그림" : ""}</span><div class="cast-sheet-actions"><button class="btn small subtle" data-cast-sheet-draw type="button" title="고정 외형과 기본 차림으로 NovelAI가 그려">${c.reference ? "✦ 다시 그리기" : "✦ 그리기"}</button><button class="btn small subtle" data-cast-sheet-upload type="button">${c.reference ? "레퍼런스 시트 바꾸기" : "＋ 레퍼런스 시트"}</button>${c.reference ? `<button class="btn small subtle" data-cast-sheet-remove type="button">빼기</button>` : ""}</div></div></div>${(c.sheets || [])
+    .map(
+      (v) => `
+  <div class="cast-sheet extra" data-sheet="${v.id}">${v.image ? `<img data-sheet-img="${c.id}:${v.id}" alt="${esc(c.name)} ${esc(v.name)} 시트">` : `<span class="sheet-empty" aria-hidden="true">없음</span>`}<div class="cast-sheet-body">
+    <div class="cast-sheet-row"><input data-sheet-field="name" value="${esc(v.name)}" maxlength="30" placeholder="이름 (축구복)" aria-label="시트 이름"><select data-sheet-field="slot" aria-label="이 시트를 쓰는 때">${[["tag", "태그가 있으면"], ["outfit", "이 옷일 때"], ["body", "이 몸 상태일 때"]].map(([k, t]) => `<option value="${k}"${v.slot === k ? " selected" : ""}>${t}</option>`).join("")}</select></div>
+    <input data-sheet-field="tags" value="${esc(v.tags)}" maxlength="300" spellcheck="false" placeholder="${v.slot === "tag" ? "컷에 있으면 쓸 태그 (tail, wings)" : v.slot === "body" ? "몸 상태 태그 (bandaged arm)" : "옷 태그 (blue soccer uniform)"}" aria-label="쓰는 때 태그">
+    <div class="cast-sheet-actions">${v.slot === "tag" ? "" : `<button class="btn small subtle" data-sheet-draw type="button" title="기본 시트를 레퍼런스로 넣고 이 태그로 NovelAI가 그려">${v.image ? "✦ 다시 그리기" : "✦ 그리기"}</button>`}<button class="btn small subtle" data-sheet-upload type="button">${v.image ? "내 그림으로 바꾸기" : "＋ 내 그림"}</button><button class="btn small subtle" data-sheet-remove type="button" aria-label="${esc(v.name || "추가 시트")} 지우기">지우기</button></div>
+  </div></div>`,
+    )
+    .join("")}
+  ${(c.sheets || []).length < B.MAX_SHEETS ? `<button class="btn small subtle" data-sheet-add type="button">＋ 추가 시트</button>` : ""}
+  </div>` : ""
   }${
     cast.length > 1
       ? `
@@ -1098,6 +1230,11 @@ ${story}`;
     for (const img of $("cast-list").querySelectorAll("[data-cast-sheet-img]")) {
       const c = cast.find((m) => m.id === Number(img.dataset.castSheetImg));
       if (c?.reference) img.src = shown(c.reference.image);
+    }
+    for (const img of $("cast-list").querySelectorAll("[data-sheet-img]")) {
+      const [cid, sid] = img.dataset.sheetImg.split(":").map(Number),
+        v = cast.find((m) => m.id === cid)?.sheets?.find((o) => o.id === sid);
+      if (v?.image) img.src = shown(v.image);
     }
   }
   function renderActors() {
@@ -3742,6 +3879,7 @@ ${
         delete c.personality;
         delete c.relation;
         delete c.reference;
+        delete c.sheets;
         delete c.negative;
       }
       if (field === "kind") renderCast(); // a prop has no outfit, personality or sheet
@@ -3799,7 +3937,8 @@ ${
       changed();
     });
     // A character's reference sheet: kept in this project on this device, sent only to NovelAI with that character's panels.
-    let sheetFor = 0;
+    let sheetFor = 0,
+      sheetSlot = 0; // which of that character's sheets the chosen file is for (0 = the basic one)
     $("cast-list").addEventListener("click", (e) => {
       const up = e.target.closest("[data-cast-sheet-upload]"),
         off = e.target.closest("[data-cast-sheet-remove]"),
@@ -3807,6 +3946,7 @@ ${
       if (!c || busy) return;
       if (up) {
         sheetFor = c.id;
+        sheetSlot = 0;
         $("cast-sheet-file").click();
         return;
       }
@@ -3816,11 +3956,62 @@ ${
       changed();
       toast(`‘${c.name}’의 레퍼런스 시트를 뺐어.`);
     });
+    // V6.19: more sheets of a character (another outfit, a body state, or the user's own by tag), and sheets drawn here.
+    const sheetOf = (el) => castOf(el)?.sheets?.find((v) => v.id === Number(el.closest("[data-sheet]")?.dataset.sheet));
+    $("cast-list").addEventListener("click", (e) => {
+      const hit = (name) => e.target.closest(`[data-${name}]`),
+        c = (hit("sheet-add") || hit("sheet-upload") || hit("sheet-remove") || hit("sheet-draw") || hit("cast-sheet-draw")) && castOf(e.target);
+      if (!c || busy) return;
+      if (hit("cast-sheet-draw")) return drawSheets([[c.id, 0]], { ask: !!c.reference });
+      if (hit("sheet-add")) {
+        remember();
+        c.sheets = [...(c.sheets || []), { id: Math.max(0, ...(c.sheets || []).map((v) => v.id)) + 1, name: "새 시트", slot: "tag", tags: "" }];
+        renderCast();
+        changed();
+        const input = $("cast-list").querySelector(`[data-cast="${c.id}"] [data-sheet="${c.sheets.at(-1).id}"] [data-sheet-field="name"]`);
+        if (!window.matchMedia?.("(pointer: coarse)").matches) (input.focus(), input.select());
+        return;
+      }
+      const v = sheetOf(e.target);
+      if (!v) return;
+      if (hit("sheet-draw")) {
+        if (!v.tags.trim()) return toast("먼저 이 시트의 태그를 적어 줘 (예: blue soccer uniform).", true);
+        return drawSheets([[c.id, v.id]], { ask: !!v.image });
+      }
+      if (hit("sheet-upload")) {
+        sheetFor = c.id;
+        sheetSlot = v.id;
+        $("cast-sheet-file").click();
+        return;
+      }
+      if (v.image && !confirm(`‘${c.name}’의 ‘${v.name || "추가 시트"}’ 시트를 지울까?`)) return;
+      remember();
+      c.sheets = c.sheets.filter((o) => o !== v);
+      if (!c.sheets.length) delete c.sheets;
+      referenceCache.clear();
+      renderCast();
+      renderPrompt();
+      changed();
+    });
+    for (const type of ["input", "change"])
+      $("cast-list").addEventListener(type, (e) => {
+        const field = e.target.dataset.sheetField,
+          v = field && sheetOf(e.target);
+        if (!v || (type === "change") !== (field === "slot")) return;
+        if (field === "slot") {
+          v.slot = B.SHEET_SLOTS.includes(e.target.value) ? e.target.value : "tag";
+          renderCast(); // the placeholder and the draw button follow the kind
+        } else v[field] = e.target.value.slice(0, field === "name" ? 30 : 300);
+        renderPrompt();
+        changed();
+      });
+    $("cast-sheets").onclick = () => drawSheets(missingSheets());
     $("cast-sheet-file").onchange = async (e) => {
       const file = e.target.files?.[0],
-        c = state.globals.cast.find((m) => m.id === sheetFor);
+        c = state.globals.cast.find((m) => m.id === sheetFor),
+        extra = sheetSlot ? c?.sheets?.find((v) => v.id === sheetSlot) : null;
       try {
-        if (!file || !c) return;
+        if (!file || !c || (sheetSlot && !extra)) return;
         if (file.size > 30_000_000 || !["image/png", "image/jpeg", "image/webp"].includes(file.type))
           return toast("30MB 이하 PNG·JPEG·WebP를 골라 줘.", true);
         const source = await new Promise((resolve, reject) => {
@@ -3829,32 +4020,29 @@ ${
           r.onerror = () => reject(Error("파일 읽기에 실패했어."));
           r.readAsDataURL(file);
         });
-        // Up to 1,536 px, on white (a transparent sheet would turn black), as JPEG to keep the project light.
-        const im = await bitmap(source),
-          k = Math.min(1, 1536 / Math.max(im.width, im.height)),
-          canvas = document.createElement("canvas");
-        canvas.width = Math.max(1, Math.round(im.width * k));
-        canvas.height = Math.max(1, Math.round(im.height * k));
-        const ctx = canvas.getContext("2d");
-        ctx.fillStyle = "#fff";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(im, 0, 0, canvas.width, canvas.height);
-        const clean = safeImage({ image: canvas.toDataURL("image/jpeg", 0.92), width: canvas.width, height: canvas.height });
+        const clean = await sheetPicture(source);
         remember();
-        c.reference = { image: clean.image, width: clean.width, height: clean.height };
+        if (extra) {
+          delete extra.made;
+          Object.assign(extra, clean);
+        } else c.reference = clean;
+        referenceCache.clear();
         renderCast();
+        renderPrompt();
         changed();
         const fits = B.MODELS[state.globals.model]?.referenceFit;
         toast(
-          `‘${c.name}’의 레퍼런스 시트를 넣었어. 이 기기의 프로젝트에만 저장되고, ‘${c.name}’이(가) 나오는 컷을 그릴 때 NovelAI로만 보내.${
-            fits ? "" : " 지금 모델은 레퍼런스를 못 써서, 지원하는 모델로 바꿔야 효과가 있어."
-          }`,
+          extra
+            ? `‘${c.name}’의 ‘${extra.name || "추가 시트"}’ 시트를 넣었어. ${extra.tags.trim() ? "" : "‘쓰는 때 태그’를 적어야 그 컷에서 써. "}이 기기의 프로젝트에만 저장되고, 그 컷을 그릴 때 NovelAI로만 보내.`
+            : `‘${c.name}’의 레퍼런스 시트를 넣었어. 이 기기의 프로젝트에만 저장되고, ‘${c.name}’이(가) 나오는 컷을 그릴 때 NovelAI로만 보내.${
+                fits ? "" : " 지금 모델은 레퍼런스를 못 써서, 지원하는 모델로 바꿔야 효과가 있어."
+              }`,
         );
       } catch (err) {
         toast(err.message || "그림을 읽지 못했어.", true);
       } finally {
         e.target.value = "";
-        sheetFor = 0;
+        sheetFor = sheetSlot = 0;
       }
     };
     $("version-reload").onclick = reloadFresh;
@@ -3880,20 +4068,33 @@ ${
       const ai = B.planner();
       if (!ai.ready) return openKeys(`소설에서 등장인물을 뽑으려면 ${ai.name} 키가 필요해. 키가 없으면 ‘＋ 등장인물 추가’로 직접 넣어 줘.`);
       setBusy(true, `${ai.i} 소설에서 등장인물을 찾는 중…`);
+      let found = false;
       try {
         const before = state.globals.cast.length,
           r = await B.castWithAI({ story: state.story, globals: state.globals, fillBlank: state.settings.fillBlankCast });
         remember();
         state.globals.cast = r.cast;
+        // V6.19: the sheets the story calls for (another outfit, a body state) are filed with their character, not yet drawn
+        for (const plan of r.sheets || []) {
+          const c = state.globals.cast.find((m) => m.id === plan.cast);
+          if (c) c.sheets = [...(c.sheets || []), { id: Math.max(0, ...(c.sheets || []).map((v) => v.id)) + 1, name: plan.name, slot: plan.slot, tags: plan.tags }];
+        }
         renderCast();
         renderActors();
         changed();
-        toast(r.cast.length > before ? `등장인물 ${r.cast.length - before}개를 더했어. 생김새와 색을 확인하고 고쳐 줘.` : "새로 더할 등장인물이 없었어. 비어 있던 생김새만 채웠어.");
+        const planned = (r.sheets || []).length;
+        toast(
+          (r.cast.length > before ? `등장인물 ${r.cast.length - before}개를 더했어. 생김새와 색을 확인하고 고쳐 줘.` : "새로 더할 등장인물이 없었어. 비어 있던 생김새만 채웠어.") +
+            (planned ? ` 이야기에 필요한 추가 시트 ${planned}장도 적어 뒀어.` : ""),
+        );
+        found = true;
       } catch (e) {
         toast(e.message, true);
       } finally {
         setBusy(false);
       }
+      // Sheets come before the panels: offer to draw the ones that are missing (one question for all of them).
+      if (found && B.keys.get("novelai")) drawSheets(missingSheets());
     };
     // ---- actors of the selected panel ----
     const actorOf = (el) => Number(el.closest("[data-actor]")?.dataset.actor);
@@ -5403,6 +5604,11 @@ ${
     };
     $("ref-style-all").onchange = () => {
       state.settings.styleFromSheet = $("ref-style-all").checked;
+      persist();
+    };
+    $("ref-outfit-style").onchange = () => {
+      state.settings.outfitStyle = $("ref-outfit-style").checked;
+      renderPrompt();
       persist();
     };
     $("ref-enabled").onchange = () => {

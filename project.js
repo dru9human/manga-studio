@@ -77,6 +77,7 @@
     // ✦ AI로 고치기: show the story AI the panel's current picture, and draw the panel again right after the fix.
     fixPicture: true,
     styleFromSheet: true, // a panel in which nobody has a reference sheet still gets one, for its drawing style only
+    outfitStyle: true, // V6.19: other clothes than the normal outfit and no sheet of them: the basic sheet lends its style only
     fixRedraw: true,
     // How much narration and inner thought the planner writes: "less" | "normal" | "more".
     narration: "normal",
@@ -285,6 +286,7 @@
     settings.planSplit = obj.settings?.planSplit === "once" ? "once" : "auto";
     settings.fixPicture = obj.settings?.fixPicture !== false;
     settings.styleFromSheet = obj.settings?.styleFromSheet !== false;
+    settings.outfitStyle = obj.settings?.outfitStyle !== false;
     settings.fixRedraw = obj.settings?.fixRedraw !== false;
     settings.narration = ["less", "normal", "more"].includes(obj.settings?.narration) ? obj.settings.narration : "normal";
     settings.effort = ["low", "medium", "high"].includes(obj.settings?.effort) ? obj.settings.effort : "low";

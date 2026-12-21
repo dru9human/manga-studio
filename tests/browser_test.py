@@ -124,6 +124,7 @@ class Mocks:
         self.grok_extra_models = []  # more models for xAI's list (V6.18: grok-4.5 for the writer)
         self.check_reply = "없음"  # what 소설 점검 answers
         self.short_scenes = 0  # how many of the next scenes come back short (V6.18: they are carried on)
+        self.cast_sheets = None  # V6.19: the extra reference sheets the cast answer plans
         self.effect_requests = []  # the picture pass for sound effects and marks
         self.fix_requests, self.fix_answers = [], []  # ✦ AI로 고치기: what was asked, and answers to force
         self.detail = False  # True: pictures as heavy as real ones (about half a megabyte), for the memory checks
@@ -265,6 +266,8 @@ class Mocks:
         elif "list its cast" in text:
             self.cast_requests.append(text)
             answer = {"cast": [{"id": 1, "name": "x", "kind": "character", "look": "ignored"}, {"id": 9, "name": "여우", "kind": "character", "look": "red fox, white belly"}, {"id": 11, "name": "등대", "kind": "prop", "look": "white lighthouse"}]}
+            if self.cast_sheets is not None:
+                answer["sheets"] = self.cast_sheets
         elif "Reply with the JSON" in text:
             answer = {"ok": True}
         else:
@@ -3490,6 +3493,130 @@ def run_v618(browser, url, mocks):
     page.screenshot(path=str(SHOTS / "v618_writer_phone.png"))
     context.close()
 
+def run_v619(browser, url, mocks):
+    """V6.19: reference sheets. ‘소설에서 뽑기’ plans the extra sheets a story needs and offers to draw the missing
+    ones before any panel is planned; a character has a basic sheet and more (another outfit, a body state, or the
+    user's own by tag); each panel gets the sheet that fits what the character wears or shows."""
+    context = browser.new_context(viewport={"width": 1280, "height": 900})
+    mocks.attach(context)
+    mocks.cast_sheets = [{"cast": 1, "slot": "outfit", "name": "축구복", "tags": "blue soccer uniform, white shorts"}, {"cast": 9, "slot": "body", "name": "변신", "tags": "nine tails, glowing eyes"},
+                         {"cast": 1, "slot": "outfit", "name": "평소 옷", "tags": "grey hoodie, jeans"}, {"cast": 11, "slot": "outfit", "name": "등대 옷", "tags": "x"}]
+    page = context.new_page()
+    errors, dialogs = [], []
+    answer = {"sheets": True}  # what to say when asked whether to draw sheets
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("dialog", lambda d: (dialogs.append(d.message), d.accept() if answer["sheets"] or "레퍼런스 시트" not in d.message else d.dismiss()))
+    page.goto(url)
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    page.evaluate(f"localStorage.setItem('manga-studio-keys-v1', JSON.stringify({{ grok: {json.dumps(GROK_KEY)}, novelai: {json.dumps(NOVELAI_TOKEN)}, planner: 'grok', grokModel: 'grok-4.7' }}))")
+    page.reload()
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    actor = lambda tags, states=(): [{"id": 1, "tags": tags, "states": [{"slot": k, "tags": v} for k, v in states], "side": "auto"}]
+    project = {"schemaVersion": 5, "title": "sheets", "story": "하람이 축구복으로 갈아입고 여우와 공을 찬다. " * 4,
+               "pages": [[{"summary": "평소", "actors": actor("walking")}, {"summary": "축구", "actors": actor("kicking ball", [("outfit", "soccer uniform")])},
+                          {"summary": "잠옷", "actors": actor("yawning", [("outfit", "blue pajamas")])}, {"summary": "꼬리", "actors": actor("wagging fluffy tail")}]],
+               "globals": {"base": "anime", "cast": [{"id": 1, "name": "하람", "kind": "character", "look": "boy, short black hair", "outfit": "grey hoodie, jeans"}]}}
+    page.set_input_files("#import-file", {"name": "sheets.json", "mimeType": "application/json", "buffer": json.dumps(project).encode()})
+    page.wait_for_function("document.querySelectorAll('#cast-list .cast-item').length === 1 && document.querySelectorAll('#page-svg .panel-group').length === 4")
+    cast = lambda: state_now(page)["globals"]["cast"]
+    toast_has = lambda text: page.wait_for_function(f"document.querySelector('#toast').textContent.includes({json.dumps(text)})", timeout=30000)
+    used = lambda cut: (page.click(f"#page-svg .panel-group[data-cut='{cut}']"), page.inner_text("#reference-used") if page.locator("#reference-used").is_visible() else "")[1]
+    ok(page.locator("#cast-sheets").is_visible() and used(0) == "", "a character without a sheet: the draw-all button is offered, and a panel has no reference yet")
+
+    # ---- 소설에서 뽑기: the cast, the sheets the story calls for, then one question and the drawing ----
+    answer["sheets"] = False
+    drawn = len(mocks.novelai)
+    page.click("#cast-extract")
+    toast_has("추가 시트 2장도 적어 뒀어")
+    wait_idle(page)
+    people = cast()
+    ok([c["name"] for c in people] == ["하람", "여우", "등대"] and [(v["name"], v["slot"], v["tags"], "image" in v) for v in people[0]["sheets"]] == [("축구복", "outfit", "blue soccer uniform, white shorts", False)]
+       and [(v["name"], v["slot"]) for v in people[1]["sheets"]] == [("변신", "body")] and "sheets" not in people[2],
+       f"the planned sheets are filed with their characters, not drawn yet; the normal outfit and a prop get none: {[c.get('sheets') for c in people]}")
+    ok(any(d.startswith("레퍼런스 시트 4장을 NovelAI로 그릴까? (기본 2장, 옷·몸 상태 2장)") for d in dialogs) and len(mocks.novelai) == drawn, f"one question for all four; ‘취소’ draws nothing: {dialogs[-1:]}")
+    ok("sheets: reference sheets to draw before the panels" in mocks.cast_requests[-1] and mocks.grok[-1]["body"]["response_format"]["type"] == "json_object", "the cast request asks for the sheets")
+    answer["sheets"] = True
+    dialogs.clear()
+    page.click("#cast-sheets")
+    toast_has("시트 4/4장을 그렸어")
+    wait_idle(page)
+    reqs = mocks.novelai[drawn:]
+    ok(len(reqs) == 4 and all((r["parameters"]["width"], r["parameters"]["height"]) == (1216, 832) and r["input"].startswith("anime, character sheet, reference sheet, solo, multiple views") for r in reqs), "four sheets, landscape, each a character alone in several views")
+    caps = [r["parameters"]["v4_prompt"]["caption"]["char_captions"][0]["char_caption"] for r in reqs]
+    ok(caps == ["boy, short black hair, grey hoodie, jeans", "red fox, white belly", "boy, short black hair, {{blue soccer uniform}}, {{white shorts}}", "red fox, white belly, {{nine tails}}, {{glowing eyes}}"],
+       f"basic sheets first (look and normal outfit), then the others with their tags in place of the normal outfit: {caps}")
+    ok(["director_reference_images" in r["parameters"] for r in reqs] == [False, False, True, True] and reqs[2]["parameters"]["director_reference_descriptions"][0]["caption"]["base_caption"] == "character",
+       "an outfit or body sheet is drawn with the basic sheet as its character reference, so it is the same person")
+    people = cast()
+    ok(people[0]["reference"].get("made") == "ai" and people[0]["reference"]["image"].startswith("data:image/jpeg") and people[0]["sheets"][0].get("made") == "ai" and people[1]["sheets"][0]["image"].startswith("data:image/jpeg")
+       and page.locator("#cast-list img[data-cast-sheet-img='1']").count() == 1 and page.locator("#cast-list img[data-sheet-img='1:1']").evaluate("i => i.naturalWidth") == 1216 and not page.locator("#cast-sheets").is_visible(),
+       "the sheets are kept as JPEG with their characters and shown; nothing is left to draw")
+    page.click("#undo")
+    ok("reference" not in cast()[0] and "image" not in cast()[0]["sheets"][0], "one undo takes the whole batch of sheets back")
+    page.click("#redo")
+    ok(cast()[0]["reference"].get("made") == "ai", "and redo brings them again")
+
+    # ---- which sheet a panel gets ----
+    ok(used(0) == "레퍼런스: 하람 · 기본 시트" and used(1) == "레퍼런스: 하람 · ‘축구복’ 시트" and used(2) == "레퍼런스: 하람 · 기본 시트 (옷이 달라서 그림체만)" and used(3) == "레퍼런스: 하람 · 기본 시트",
+       f"normal clothes: the basic sheet; the soccer uniform: its sheet; pajamas without a sheet: the basic one for its style only: {[used(i) for i in range(4)]}")
+    kinds = []
+    for cut in range(3):
+        page.click(f"#page-svg .panel-group[data-cut='{cut}']")
+        page.click("#generate")
+        page.wait_for_function("document.querySelector('#generate-status').textContent.includes('완료')", timeout=30000)
+        wait_idle(page)
+        kinds.append((mocks.novelai[-1]["parameters"]["director_reference_descriptions"][0]["caption"]["base_caption"], mocks.novelai[-1]["parameters"]["director_reference_images"][0]))
+    ok([k for k, _ in kinds] == ["character", "character", "style"] and kinds[0][1] != kinds[1][1] and kinds[0][1] == kinds[2][1],
+       "the requests carry it out: the soccer panel sends another picture than the first, the pajama panel the basic one as style")
+    page.locator("details:has(#ref-outfit-style) > summary").click() if not page.locator("#ref-outfit-style").is_visible() else None
+    page.uncheck("#ref-outfit-style")
+    ok(used(2) == "레퍼런스: 하람 · 기본 시트" and state_now(page)["settings"]["outfitStyle"] is False, "switched off, other clothes keep the basic sheet as a character reference")
+    page.check("#ref-outfit-style")
+
+    # ---- the user's own sheet, chosen by a tag ----
+    haram = page.locator("#cast-list .cast-item").first
+    haram.locator("[data-sheet-add]").click()
+    row = haram.locator("[data-sheet='2']")
+    ok(row.locator("[data-sheet-field='slot']").input_value() == "tag" and row.locator("[data-sheet-draw]").count() == 0 and row.locator("[data-sheet-upload]").inner_text() == "＋ 내 그림",
+       "a sheet added by hand is chosen by tag and is put in, not drawn here")
+    row.locator("[data-sheet-field='name']").fill("꼬리")
+    row.locator("[data-sheet-field='tags']").fill("fluffy tail, glowing mark")
+    ok(used(3) == "레퍼런스: 하람 · 기본 시트", "without a picture it is not used yet")
+    own = io.BytesIO()
+    Image.new("RGB", (640, 480), (200, 60, 160)).save(own, "PNG")
+    with page.expect_file_chooser() as chooser:
+        haram.locator("[data-sheet='2'] [data-sheet-upload]").click()
+    chooser.value.set_files({"name": "tail.png", "mimeType": "image/png", "buffer": own.getvalue()})
+    page.wait_for_selector("#cast-list img[data-sheet-img='1:2']")
+    mine = cast()[0]["sheets"][1]
+    ok((mine["name"], mine["slot"], mine["tags"], mine["width"], "made" in mine) == ("꼬리", "tag", "fluffy tail, glowing mark", 640, False) and "‘꼬리’ 시트를 넣었어" in page.inner_text("#toast"), "the picture is kept with its name and tags, as the user's own")
+    ok(used(3) == "레퍼런스: 하람 · ‘꼬리’ 시트" and used(0) == "레퍼런스: 하람 · 기본 시트", "a panel with one of its tags gets it; the others do not")
+    # the planner is told about the outfit sheet, never about the user's own
+    plan_start = len(mocks.grok)
+    page.click("#ai-plan")
+    wait_idle(page)
+    asked = " ".join(g["text"] for g in mocks.grok[plan_start:])
+    ok('"sheets":[{"slot":"outfit","tags":"blue soccer uniform, white shorts"}]' in asked.replace('\\"', '"') and "fluffy tail" not in asked and "glowing mark" not in asked,
+       "the planner sees the outfit sheet's tags; the user's tag sheet stays on this device")
+    # a sheet is taken away again; the pictures survive a reload
+    settle(page)
+    page.reload()
+    page.wait_for_selector("#page-svg polygon.panel-frame")
+    ok(len(cast()[0].get("sheets", [])) == 2 and page.locator("#cast-list img[data-sheet-img='1:2']").count() == 1, "the sheets come back after a reload")
+    page.locator("#cast-list .cast-item").first.locator("[data-sheet='2'] [data-sheet-remove]").click()
+    ok(len(cast()[0]["sheets"]) == 1 and any("‘꼬리’ 시트를 지울까" in d for d in dialogs), "a sheet with a picture is removed after asking")
+    # one sheet drawn again by its own button
+    drawn = len(mocks.novelai)
+    page.locator("#cast-list .cast-item").first.locator("[data-sheet='1'] [data-sheet-draw]").click()
+    toast_has("시트 1/1장을 그렸어")
+    wait_idle(page)
+    ok(len(mocks.novelai) == drawn + 1 and "{{blue soccer uniform}}" in mocks.novelai[-1]["parameters"]["v4_prompt"]["caption"]["char_captions"][0]["char_caption"], "✦ 다시 그리기 draws that one sheet again")
+    page.screenshot(path=str(SHOTS / "v619_sheets.png"), full_page=False)
+    mocks.cast_sheets = None
+    ok(not errors, f"no page errors: {errors[:3]}")
+    context.close()
+
+
 def main():
     if not CHROME:
         print("SKIP: no Chrome/Chromium found")
@@ -3514,6 +3641,7 @@ def main():
         run_v616(browser, url, mocks)
         run_v617(browser, url, mocks)
         run_v618(browser, url, mocks)
+        run_v619(browser, url, mocks)
         browser.close()
     server.shutdown()
     print(f"PASS: {checks} browser checks (desktop + phone, Gemini/Grok/NovelAI mocked). Screenshots in {SHOTS}")
